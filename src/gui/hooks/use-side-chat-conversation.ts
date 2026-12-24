@@ -8,12 +8,15 @@ import {
 import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
-import { createRequestId } from "../../protocol/request-id.ts"
+import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
 import {
-  type InputContent,
-  type InputDraft,
-  inputContent,
-} from "../../protocol/user-input.ts"
+  answerNativePermission,
+  cancelConversationTurn,
+  configureEngineSession,
+  nativeQueue,
+  respondToEnginePermission,
+  revertNativeInput,
+} from "../lib/conversation-actions.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -205,15 +208,14 @@ export function useSideChatConversation({
     setReverting(true)
     setError(undefined)
     try {
-      const response = await client.request("session/revert", {
+      const revised = await revertNativeInput(client, {
         sessionId,
         atInputId,
         reason: "edit",
         content,
-        ...(selectedModel ? { modelSelection: selectedModel } : {}),
+        modelSelection: selectedModel,
       })
-      if (session.latestRolloutId() !== response.session.rolloutId)
-        session.resync()
+      if (session.latestRolloutId() !== revised.rolloutId) session.resync()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -226,9 +228,11 @@ export function useSideChatConversation({
     setError(undefined)
     setStopping(activeTurnId)
     try {
-      await client.request(
-        engineId ? "engineSession/cancel" : "session/turn/cancel",
-        { sessionId, turnId: activeTurnId },
+      await cancelConversationTurn(
+        client,
+        engineId ? "engine" : "native",
+        sessionId,
+        activeTurnId,
       )
     } catch (cause) {
       setError(String(cause))
@@ -246,6 +250,10 @@ export function useSideChatConversation({
       return false
     }
   }
+  const queue =
+    !engineId && sessionId && session.queued[0]?.sessionId === sessionId
+      ? nativeQueue(client, sessionId)
+      : undefined
   const pane = engineId
     ? {
         kind: "engine" as const,
@@ -274,14 +282,7 @@ export function useSideChatConversation({
             return
           }
           try {
-            if (
-              !(await client.request("engineSession/configure", {
-                sessionId,
-                configId,
-                value,
-              }))
-            )
-              throw new Error("The engine did not accept this setting.")
+            await configureEngineSession(client, { sessionId, configId, value })
           } catch (cause) {
             setError(String(cause))
           }
@@ -294,15 +295,12 @@ export function useSideChatConversation({
           if (!sessionId) return
           setError(undefined)
           try {
-            if (
-              !(await client.request("engineSession/respondPermission", {
-                sessionId,
-                turnId,
-                requestId,
-                optionId,
-              }))
-            )
-              throw new Error("The permission request is no longer pending.")
+            await respondToEnginePermission(client, {
+              sessionId,
+              turnId,
+              requestId,
+              optionId,
+            })
           } catch (cause) {
             setError(String(cause))
           }
@@ -322,54 +320,24 @@ export function useSideChatConversation({
       }
     : {
         kind: "native" as const,
-        queue:
-          sessionId && session.queued[0]?.sessionId === sessionId
-            ? {
-                queued: session.queued,
-                cancelQueuedInput: (inputId: string) =>
-                  queueAction(
-                    client.request("session/input/cancel", {
-                      sessionId,
-                      inputId,
-                      reason: "user_cancel",
-                    }),
-                  ),
-                startQueuedInput: (inputId: string) =>
-                  queueAction(
-                    client.request("session/queue/start", {
-                      sessionId,
-                      inputId,
-                    }),
-                  ),
-                reorderQueuedInputs: (inputIds: readonly string[]) =>
-                  queueAction(
-                    client.request("session/queue/reorder", {
-                      sessionId,
-                      inputIds,
-                    }),
-                  ),
-                updateQueuedInput: async (
-                  inputId: string,
-                  draft: InputDraft,
-                ) => {
-                  const item = session.queued.find(
-                    (entry) => entry.id === inputId,
-                  )
-                  if (!item) return false
-                  return queueAction(
-                    client.request("session/queue/update", {
-                      sessionId,
-                      inputId,
-                      requestId: createRequestId(),
-                      content: inputContent(
-                        draft,
-                        item.input.content.references,
-                      ),
-                    }),
-                  )
-                },
-              }
-            : undefined,
+        queue: queue
+          ? {
+              queued: session.queued,
+              cancelQueuedInput: (inputId: string) =>
+                queueAction(queue.cancel(inputId)),
+              startQueuedInput: (inputId: string) =>
+                queueAction(queue.start(inputId)),
+              reorderQueuedInputs: (inputIds: readonly string[]) =>
+                queueAction(queue.reorder(inputIds)),
+              updateQueuedInput: async (inputId: string, draft: InputDraft) => {
+                const item = session.queued.find(
+                  (entry) => entry.id === inputId,
+                )
+                if (!item) return false
+                return queueAction(queue.update(item, draft))
+              },
+            }
+          : undefined,
         historyRevision: session.historyRevision,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,
@@ -388,12 +356,7 @@ export function useSideChatConversation({
           setError(undefined)
           try {
             setResolving(id)
-            client.answerPermission(id, {
-              behavior,
-              reason: {
-                kind: behavior === "allow" ? "user_allowed" : "user_denied",
-              },
-            })
+            answerNativePermission(client, id, behavior)
           } catch (cause) {
             setError(String(cause))
             setResolving(undefined)

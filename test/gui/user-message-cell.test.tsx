@@ -257,8 +257,12 @@ it("keeps the edited draft until replacement history is activated in the same se
       historyEndSeqExclusive: 2,
     })
     await response
-    await Promise.resolve()
-    fakeRef.current.streams.at(-1)?.emitSnapshot({
+  })
+  const stream = fakeRef.current.streams.at(-1)
+  if (!stream || stream.closed || stream.sessionId !== replacement.id)
+    throw new Error("Expected a subscription for the replacement history")
+  act(() => {
+    stream.emitSnapshot({
       session: replacement,
       events: [
         createEventEnvelope({

@@ -29,6 +29,7 @@ import {
   readEarlierTurns,
   readTurnActivity,
 } from "../lib/session-turn-history.ts"
+import { answerNativePermission } from "../lib/conversation-actions.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { type AppRpcClient, createAppRpcClient } from "../lib/rpc-client.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
@@ -631,12 +632,7 @@ function ChildTrace({
           })
           setPermissionError(undefined)
           try {
-            client.answerPermission(permissionRequestId, {
-              behavior,
-              reason: {
-                kind: behavior === "allow" ? "user_allowed" : "user_denied",
-              },
-            })
+            answerNativePermission(client, permissionRequestId, behavior)
           } catch (cause) {
             dispatch({
               type: "permission_retry",

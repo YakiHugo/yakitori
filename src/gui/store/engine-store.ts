@@ -53,6 +53,11 @@ import {
   subscribeClientState,
   writeActiveSessionRecord,
 } from "./client-state-store.ts"
+import {
+  cancelConversationTurn,
+  configureEngineSession as applyEngineSetting,
+  respondToEnginePermission,
+} from "../lib/conversation-actions.ts"
 import { useNoticeStore } from "./notice-store.ts"
 import {
   beginFirstInput,
@@ -1637,7 +1642,7 @@ export async function cancelEngineTurn(turnId: string) {
     error: undefined,
   })
   try {
-    await client().request("engineSession/cancel", { sessionId, turnId })
+    await cancelConversationTurn(client(), "engine", sessionId, turnId)
     if (revision === captured) await refreshEngineSelection()
   } catch (error) {
     if (
@@ -1661,14 +1666,12 @@ export async function answerEnginePermission(
   const captured = revision
   useEngineStore.setState({ error: undefined })
   try {
-    const accepted = await client().request("engineSession/respondPermission", {
+    await respondToEnginePermission(client(), {
       sessionId,
       turnId,
       requestId,
       optionId,
     })
-    if (!accepted)
-      throw new Error("This permission request is no longer pending.")
     await refreshEngineSelection()
   } catch (error) {
     if (revision === captured) useEngineStore.setState({ error: String(error) })
@@ -1771,12 +1774,7 @@ export async function configureEngineSession(configId: string, value: string) {
   if (approval) pendingModeChanges.set(approval, change)
   useEngineStore.setState({ error: undefined })
   try {
-    const accepted = await client().request("engineSession/configure", {
-      sessionId,
-      configId,
-      value,
-    })
-    if (!accepted) throw new Error("The engine did not accept this setting.")
+    await applyEngineSetting(client(), { sessionId, configId, value })
     if (
       approval &&
       pendingModeChanges.get(approval) === change &&
