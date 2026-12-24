@@ -16,6 +16,14 @@ struct ParkedWindow: Codable {
 
     var originalServerOrigin: CGPoint { CGPoint(x: original.minX + serverOriginOffset.x, y: original.minY + serverOriginOffset.y) }
     var parkedServerOrigin: CGPoint { CGPoint(x: parked.minX + serverOriginOffset.x, y: parked.minY + serverOriginOffset.y) }
+
+    // Our display is mounted below and to the right of all real displays.
+    // On macOS 26, disconnecting it can leave exactly a 40 × 32 pt grip in
+    // the bottom-right corner. A general offscreen test would steal user moves.
+    func matchesDisplayRescue(_ frame: CGRect, on display: CGRect) -> Bool {
+        parked.minX >= display.maxX && parked.minY >= display.maxY &&
+            frame.size == parked.size && frame.minX == display.maxX - 40 && frame.minY == display.maxY - 32
+    }
 }
 
 enum IsolationFiles {
@@ -99,14 +107,20 @@ enum WindowRestoration {
         return .complete
     }
     if frame.origin == record.original.origin { return finish() }
-    // Real user movement, or WindowServer rescue after service death, ends our
-    // ownership. Do not overwrite a position chosen after concealment.
+    // Real user movement ends our ownership. A display-loss clamp is still
+    // ours only if both AX and WindowServer identify that exact placement.
     let axStillParked = abs(frame.minX - record.parked.minX) < 2 && abs(frame.minY - record.parked.minY) < 2
     let serverStillParked = current.map { abs($0.minX - record.parkedServerOrigin.x) < 2 && abs($0.minY - record.parkedServerOrigin.y) < 2 } ?? false
     // AX's coordinate conversion can lag a desktop transfer while WindowServer
     // still reports our exact parked origin. That disagreement is a transition,
     // not evidence that the user chose a new position.
-    guard axStillParked || serverStillParked else { return .complete }
+    if !axStillParked && !serverStillParked {
+        guard displayLost, try !displayIsOnline(record.parkedDisplay),
+              let current, current.minX == frame.minX + record.serverOriginOffset.x,
+              current.minY == frame.minY + record.serverOriginOffset.y,
+              try displays().contains(where: { record.matchesDisplayRescue(frame, on: $0.frame) })
+        else { return .complete }
+    }
     var point = record.original.origin
     guard let encoded = AXValueCreate(.cgPoint, &point),
           AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, encoded) == .success,
