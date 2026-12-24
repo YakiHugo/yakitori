@@ -125,6 +125,10 @@ import Foundation
             serverOriginOffset: CGPoint(x: -1, y: -1), originalSpace: 5, parkedDisplay: 6, displayServicePID: 43)
         precondition(parked.originalServerOrigin == CGPoint(x: 139, y: 289))
         precondition(parked.parkedServerOrigin == CGPoint(x: 1499, y: 1099))
+        let rescued = CGRect(x: 560, y: 868, width: 640, height: 552)
+        precondition(parked.matchesDisplayRescue(rescued, on: display.frame))
+        precondition(!parked.matchesDisplayRescue(rescued.offsetBy(dx: -30, dy: 0), on: display.frame))
+        precondition(!parked.matchesDisplayRescue(parked.original, on: display.frame))
         let scroll = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 13, wheel2: -7, wheel3: 0)!
         scroll.location = CGPoint(x: -200, y: 100)
         let nativeScroll = NSEvent(cgEvent: try windowPointerEvent(scroll, window: window))!
