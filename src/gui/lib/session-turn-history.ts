@@ -1,9 +1,6 @@
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import type {
-  SessionTurnSummary,
-  SessionTurnsResponse,
-} from "../../protocol/session-turns.ts"
+import type { SessionTurnSummary } from "../../protocol/session-turns.ts"
 
 import {
   archiveExecutionTurn,
@@ -13,7 +10,11 @@ import {
   prependExecutionState,
   reduceExecutionView,
 } from "../../shared/execution-view.ts"
-import type { SessionStreamSnapshot } from "../../shared/rpc-client.ts"
+import {
+  ApiRequestError,
+  type AppRpcClient,
+  type SessionStreamSnapshot,
+} from "../../shared/rpc-client.ts"
 
 export type { SessionStreamSnapshot }
 
@@ -194,12 +195,40 @@ export function hydrateSessionExecution(
   }
 }
 
-export function turnHistoryPage(
-  response: Extract<SessionTurnsResponse, { view: "summary" }>,
+type HistoryTarget = Readonly<{ sessionId: string; rolloutId: string }>
+
+export async function readEarlierTurns(
+  client: AppRpcClient,
+  target: HistoryTarget & { before: number },
 ) {
+  const response = await client.request("session/turns/list", {
+    ...target,
+    view: "summary",
+  })
+  if (response.view !== "summary")
+    throw new ApiRequestError("Expected a Turn summary page.")
+  if (response.nextBefore !== undefined && response.nextBefore >= target.before)
+    throw new ApiRequestError("Earlier history did not advance.")
   return {
     turns: response.turns,
     historyBefore: response.nextBefore,
-    historyAfter: response.nextAfter,
   }
+}
+
+export async function readTurnActivity(
+  client: AppRpcClient,
+  target: HistoryTarget & { turnId: string; before: number | "unloaded" },
+) {
+  const { before, ...identity } = target
+  const page = await client.request("session/turn/activity", {
+    ...identity,
+    ...(before === "unloaded" ? {} : { before }),
+  })
+  if (
+    before !== "unloaded" &&
+    page.nextBefore !== undefined &&
+    page.nextBefore >= before
+  )
+    throw new ApiRequestError("Earlier activity did not advance.")
+  return page
 }

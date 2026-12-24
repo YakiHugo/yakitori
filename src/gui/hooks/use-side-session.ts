@@ -15,6 +15,8 @@ import {
   applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
+  readEarlierTurns,
+  readTurnActivity,
   reduceSessionExecution,
 } from "../lib/session-turn-history.ts"
 import { openEngineSessionStream } from "../store/engine-session-stream.ts"
@@ -201,20 +203,17 @@ export function useSideSession(
       reading.current = true
       setLoading(true)
       try {
-        const page = await client.request("session/turns/list", {
+        const page = await readEarlierTurns(client, {
           sessionId: id,
           rolloutId: session.rolloutId,
-          view: "summary",
           before,
         })
-        if (page.view !== "summary")
-          throw new Error("Expected a session summary page.")
         if (
           currentNative.current?.session.rolloutId !== session.rolloutId ||
           currentNative.current.before !== before
         )
           return false
-        const earlier = sidePage(session, page.turns, page.nextBefore)
+        const earlier = sidePage(session, page.turns, page.historyBefore)
         options?.beforePrepend()
         setNative((state) =>
           state?.session.rolloutId === session.rolloutId &&
@@ -244,11 +243,11 @@ export function useSideSession(
     if (before === undefined || before === "loaded") return
     const { rolloutId } = native.session
     try {
-      const page = await client.request("session/turn/activity", {
+      const page = await readTurnActivity(client, {
         sessionId: id,
         rolloutId,
         turnId,
-        ...(typeof before === "number" ? { before } : {}),
+        before,
       })
       setNative((state) =>
         state?.session.rolloutId === rolloutId &&

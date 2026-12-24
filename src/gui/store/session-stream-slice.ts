@@ -19,18 +19,15 @@ import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,
 } from "../input-recovery-memory.ts"
-import {
-  ApiRequestError,
-  getAppRpcClient,
-  type SessionStream,
-} from "../lib/rpc-client.ts"
+import { getAppRpcClient, type SessionStream } from "../lib/rpc-client.ts"
 import {
   applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
   reduceSessionExecution,
   sessionDisplayEvents,
-  turnHistoryPage,
+  readEarlierTurns,
+  readTurnActivity,
 } from "../lib/session-turn-history.ts"
 import type { RetainedSessionStream } from "./background-session-streams.ts"
 import { persistModelSelections } from "./session-composer-slice.ts"
@@ -81,18 +78,11 @@ export function createSessionStream(context: SessionContext) {
     if (!selection || before === undefined || rolloutId === undefined) return
     const cached = get().streamCache.earlierHistoryPage
     if (cached && isCurrentEarlierPage(cached)) return cached
-    const response = getAppRpcClient(selection.apiBase)
-      .request("session/turns/list", {
-        sessionId: selection.sessionId,
-        rolloutId,
-        before,
-        view: "summary",
-      })
-      .then((history) => {
-        if (history.view !== "summary")
-          throw new ApiRequestError("Expected a Turn summary page.")
-        return turnHistoryPage(history)
-      })
+    const response = readEarlierTurns(getAppRpcClient(selection.apiBase), {
+      sessionId: selection.sessionId,
+      rolloutId,
+      before,
+    })
     const page = {
       selection,
       rolloutId,
@@ -814,13 +804,12 @@ export function createSessionStream(context: SessionContext) {
       const key = JSON.stringify([selection.revision, rolloutId, turnId])
       const ongoing = activityLoads.get(key)
       if (ongoing) return ongoing
-      const request = getAppRpcClient(selection.apiBase)
-        .request("session/turn/activity", {
-          sessionId: selection.sessionId,
-          rolloutId,
-          turnId,
-          ...(before === "unloaded" ? {} : { before }),
-        })
+      const request = readTurnActivity(getAppRpcClient(selection.apiBase), {
+        sessionId: selection.sessionId,
+        rolloutId,
+        turnId,
+        before,
+      })
         .then((page) => {
           if (
             !isCurrentSelection(selection) ||
@@ -828,12 +817,6 @@ export function createSessionStream(context: SessionContext) {
             get().execution.deferredTurnActivity[turnId] !== before
           )
             return
-          if (
-            before !== "unloaded" &&
-            page.nextBefore !== undefined &&
-            page.nextBefore >= before
-          )
-            throw new ApiRequestError("Earlier activity did not advance.")
           set((current) => ({
             execution: appendTurnActivityPage(
               current.execution,
@@ -853,7 +836,7 @@ export function createSessionStream(context: SessionContext) {
     loadEarlierHistory: async (options) => {
       const page = readEarlierHistory()
       if (!page) return false
-      const { selection, before } = page
+      const { selection } = page
       const sessionId = selection.sessionId
       const key = `history:${sessionId}`
       const loading = get().streamCache.earlierHistoryLoads.get(sessionId)
@@ -865,12 +848,6 @@ export function createSessionStream(context: SessionContext) {
       try {
         const response = await page.response
         if (!isCurrentEarlierPage(page)) return false
-        if (
-          response.historyBefore !== undefined &&
-          response.historyBefore >= before
-        ) {
-          throw new ApiRequestError("Earlier history did not advance.")
-        }
         options?.beforePrepend?.()
         if (!isCurrentEarlierPage(page)) return false
         if (get().streamCache.earlierHistoryPage === page)
