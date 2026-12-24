@@ -57,15 +57,31 @@ describe("durable Turn execution contracts", () => {
     "assistant",
     "tool",
   ] as const)("stops at a rejected %s journal entry without dispatching or repeating an unrecorded action", async (role) => {
-    const provider = createFauxProvider([
-      {
-        stopReason: ModelStopReason.ToolUse,
-        content: [{ type: "tool_call", id: "change", name: "save", input: {} }],
-      },
-      { content: [{ type: "text", text: "unexpected continuation" }] },
-    ])
+    const failedWrite = deferred()
+    let requests = 0
+    const stream: StreamFn = async function* () {
+      requests++
+      const first = {
+        type: "tool_call" as const,
+        id: "change",
+        name: "save",
+        input: {},
+      }
+      yield { type: "output_item", itemId: "early", content: [first] }
+      await failedWrite.promise
+      // Even a provider that ignores cancellation cannot trigger another write.
+      const late = { ...first, id: "late" }
+      yield { type: "output_item", itemId: "late", content: [late] }
+      yield {
+        type: "response",
+        response: {
+          stopReason: ModelStopReason.ToolUse,
+          content: [first, late],
+        },
+      }
+    }
     const effects: string[] = []
-    const runtime = await createRuntime(provider.stream, [
+    const runtime = await createRuntime(stream, [
       {
         ...tool("save"),
         effect: "mutate",
@@ -81,7 +97,10 @@ describe("durable Turn execution contracts", () => {
         BEGIN SELECT RAISE(ABORT, 'journal write failed'); END`)
     const thread = await runtime.createThread()
     await thread.startIfIdle(input("apply", "write_failure"))
-    const events = await throughTerminal(thread)
+    const events = await throughTerminal(thread, (event) => {
+      if (event.type === "session.error" && event.operation === "persistence")
+        failedWrite.resolve()
+    })
     expect(events.at(-1)?.type).toBe("turn.failed")
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -89,11 +108,24 @@ describe("durable Turn execution contracts", () => {
         operation: "persistence",
       }),
     )
-    expect(provider.callCount).toBe(1)
+    expect(requests).toBe(1)
     const history = thread.snapshot().context.history
     expect(history.some((item) => item.item.role === role)).toBe(false)
+    if (role === "tool")
+      expect(thread.agentStatus).toMatchObject({
+        errored: expect.stringContaining("may already have taken effect"),
+      })
+    expect(
+      history.flatMap(({ item }) =>
+        item.role === "assistant"
+          ? item.content
+              .filter((block) => block.type === "tool_call")
+              .map((call) => call.id)
+          : [],
+      ),
+    ).toEqual(role === "tool" ? ["change"] : [])
     await runtime.manager.shutdown()
-    const reopened = await createRuntime(provider.stream)
+    const reopened = await createRuntime(stream)
     const resumed = await reopened.manager.resumeThread(thread.id)
     expect(resumed?.snapshot().context.history).toEqual(history)
     expect(effects).toEqual(role === "tool" ? ["saved"] : [])
@@ -1419,11 +1451,15 @@ function input(text: string, submissionId: string): SubmitTurnInput {
 
 const terminalEvents = ["turn.completed", "turn.interrupted", "turn.failed"]
 
-async function throughTerminal(thread: AgentThread) {
+async function throughTerminal(
+  thread: AgentThread,
+  observe?: (event: SessionEvent) => void,
+) {
   const events: SessionEvent[] = []
   for (;;) {
     const event = await thread.nextEvent()
     assert(event !== undefined, "Session ended before its terminal event")
+    observe?.(event)
     events.push(event)
     if (terminalEvents.includes(event.type)) return events
   }
