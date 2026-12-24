@@ -1,0 +1,30 @@
+.workspace-change-binary {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+
+.workspace-change-stats {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.workspace-change-additions {
+  color: var(--color-emerald-600);
+}
+
+.workspace-change-deletions {
+  color: var(--color-red-600);
+}
+
+.dark .workspace-change-additions {
+  color: var(--color-emerald-400);
+}
+
+.dark .workspace-change-deletions {
+  color: var(--color-red-400);
+}
