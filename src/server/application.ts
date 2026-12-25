@@ -299,6 +299,35 @@ export async function createYakitoriApplication(
         const root = await resolveProjectConfigRoot(projectStore, input.cwd)
         return createSessionUserConfig(root).readSnapshot(input)
       },
+      readFile: async (cwd) => {
+        if (cwd === undefined) return userConfig.readFile()
+        const root = await resolveProjectConfigRoot(projectStore, cwd)
+        return createSessionUserConfig(root).readFile(cwd)
+      },
+      writeFile: async (input) => {
+        const result =
+          input.cwd === undefined
+            ? await userConfig.writeFile({
+                ...input,
+                projectRoots: await registeredProjectRoots(projectStore),
+              })
+            : await createSessionUserConfig(
+                await resolveProjectConfigRoot(projectStore, input.cwd),
+              ).writeFile(input)
+        if (input.cwd === undefined) {
+          preferences = result.configuration.preferences
+          publishActivity?.()
+          await engineRegistry.reload()
+          if (
+            result.configuration.mcpServers?.[computerUseServerName]
+              ?.enabled === false
+          )
+            await computerPreview?.stopAll()
+        }
+        await publishSessionConfigurations()
+        broadcastNotification(configChangedMethod, {})
+        return result
+      },
       write: async (preference) => {
         const result = await userConfig.write(preference)
         await publishSessionConfigurations()

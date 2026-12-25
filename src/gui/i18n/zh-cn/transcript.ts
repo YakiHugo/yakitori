@@ -81,7 +81,6 @@ export const zhCNTranscript = {
   "No output returned.": "未返回输出。",
   "Old line": "原行号",
   "Open in browser": "在浏览器中打开",
-  "Open in editor": "在编辑器中打开",
   "Open PDF:": "打开 PDF：",
   "Original patch": "原始补丁",
   "Partial diff": "部分差异",

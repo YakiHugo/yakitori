@@ -124,12 +124,7 @@ export const zhCNSettings = {
   "Restore inheritance for {0} in {1} before deleting the global server.":
     "请先恢复 {1} 中 {0} 的全局继承，再删除全局服务器。",
   "A server with this name already exists.": "已存在同名服务器。",
-  "Configuration path copied.": "已复制配置文件路径。",
-  "Could not open configuration.": "无法打开配置文件。",
-  "This file will be created when you save a setting.":
-    "首次保存设置时会创建此文件。",
   "Open config.toml": "打开 config.toml",
-  "Copy config.toml path": "复制 config.toml 路径",
   Global: "全局",
   "Trusted project": "已信任此项目",
   "Project settings are read-only.": "项目设置只读。",

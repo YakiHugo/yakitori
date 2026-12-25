@@ -864,9 +864,10 @@ function McpServerList({
           <div className="mcp-line py-3">
             <code className="mcp-path">{layer?.path}</code>
             <ConfigFileButton
-              path={layer?.path}
-              root={local ? root : undefined}
-              disabled={!layer}
+              cwd={directory}
+              projectId={local ? project?.id : undefined}
+              disabled={busy || !layer || (local && !directory)}
+              onSaved={reload}
             />
             {!error && (
               <Button

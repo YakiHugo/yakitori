@@ -1,6 +1,6 @@
 import { useTranslation } from "../../i18n/use-translation.ts"
-import { Copy, ExternalLink } from "lucide-react"
-import { useState } from "react"
+import { Copy, ExternalLink, FileText } from "lucide-react"
+import { type MouseEvent, useState } from "react"
 import {
   fileActionLabel,
   openFileTarget,
@@ -69,11 +69,15 @@ export function ToolDetailView({
               />
               <div className="space-y-0.5 font-mono text-code">
                 {group.matches.map((match) => (
-                  <FileMatchRow
+                  <FileLink
                     key={`${match.line ?? "line"}:${match.text ?? ""}`}
-                    path={group.path}
-                    line={match.line}
-                    text={match.text}
+                    target={{
+                      kind: "file",
+                      path: group.path,
+                      ...(match.line === undefined ? {} : { line: match.line }),
+                    }}
+                    label={match.text ?? ""}
+                    prefix={match.line?.toString()}
                     workspaceRoot={workspaceRoot}
                   />
                 ))}
@@ -211,51 +215,24 @@ export function ToolFileLocations({
 function FileLink({
   target,
   label = target.path,
+  prefix,
   workspaceRoot,
 }: {
   readonly target: FileTarget
   readonly label?: string
+  readonly prefix?: string | undefined
   readonly workspaceRoot?: string | undefined
 }) {
   const { t } = useTranslation()
-  const rawAction = fileActionLabel()
+  const rawAction = fileActionLabel(target.path, workspaceRoot)
   return (
     <ActionButton
       label={label}
       title={t(rawAction)}
-      copyIcon={rawAction === "Copy path"}
+      icon={rawAction === "Copy path" ? Copy : FileText}
       mono
-      action={() => openFileTarget(target, workspaceRoot)}
-    />
-  )
-}
-
-function FileMatchRow({
-  path,
-  line,
-  text,
-  workspaceRoot,
-}: {
-  readonly path: string
-  readonly line?: number | undefined
-  readonly text?: string | undefined
-  readonly workspaceRoot?: string | undefined
-}) {
-  const { t } = useTranslation()
-  const rawAction = fileActionLabel()
-  return (
-    <ActionButton
-      label={text ?? ""}
-      title={t(rawAction)}
-      copyIcon={rawAction === "Copy path"}
-      mono
-      mutedPrefix={line === undefined ? undefined : String(line)}
-      action={() =>
-        openFileTarget(
-          { kind: "file", path, ...(line === undefined ? {} : { line }) },
-          workspaceRoot,
-        )
-      }
+      mutedPrefix={prefix}
+      action={(event) => openFileTarget(target, workspaceRoot, event)}
     />
   )
 }
@@ -282,7 +259,7 @@ function ActionButton({
   label,
   secondary,
   title,
-  copyIcon = false,
+  icon: Icon = ExternalLink,
   mono = false,
   mutedPrefix,
   action,
@@ -290,14 +267,13 @@ function ActionButton({
   readonly label: string
   readonly secondary?: string | undefined
   readonly title?: string | undefined
-  readonly copyIcon?: boolean | undefined
+  readonly icon?: typeof ExternalLink
   readonly mono?: boolean | undefined
   readonly mutedPrefix?: string | undefined
-  readonly action: () => Promise<void>
+  readonly action: (event: MouseEvent) => Promise<void>
 }) {
   const { t } = useTranslation()
   const [error, setError] = useState<string>()
-  const Icon = copyIcon ? Copy : ExternalLink
   return (
     <button
       type="button"
@@ -307,9 +283,9 @@ function ActionButton({
         mono && "font-mono text-code",
         error !== undefined && "text-destructive",
       )}
-      onClick={() => {
+      onClick={(event) => {
         setError(undefined)
-        void action().catch((reason: unknown) => {
+        void action(event).catch((reason: unknown) => {
           setError(
             reason instanceof Error ? reason.message : t("Could not open"),
           )

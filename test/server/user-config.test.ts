@@ -30,6 +30,63 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 describe("user config", () => {
+  it("preserves the on-disk file when editor text is invalid or based on a stale revision", async () => {
+    await withConfigPath(async (configPath) => {
+      const store = createUserConfigStore({ configPath })
+      const original = "# unfinished\n[preferences"
+      await writeFile(configPath, original)
+      const file = await store.readFile()
+      expect(file.content).toBe(original)
+      const save = (content: string) =>
+        store.writeFile({ content, expectedVersion: file.version })
+      await expect(save("invalid = [")).rejects.toMatchObject({
+        code: "syntax",
+      })
+      await expect(
+        save('[preferences]\nappearance = "neon"'),
+      ).rejects.toBeInstanceOf(ConfigurationError)
+      expect(await readFile(configPath, "utf8")).toBe(original)
+      const repaired = '# notes\r\n[preferences]\r\nappearance = "dark"\r\n'
+      await save(repaired)
+      await expect(save("")).rejects.toBeInstanceOf(ConfigVersionConflictError)
+      expect(await readFile(configPath, "utf8")).toBe(repaired)
+    })
+  })
+
+  it("checks project trust and both file versions when saving TOML from settings", async () => {
+    await withConfigPath(async (configPath) => {
+      const root = dirname(configPath)
+      const store = createUserConfigStore({ configPath, workspaceRoot: root })
+      await writeFile(configPath, "# no trust\n")
+      const save = (file: Awaited<ReturnType<typeof store.readFile>>) =>
+        store.writeFile({
+          cwd: root,
+          project: { expectedUserVersion: file.userVersion ?? "" },
+          expectedVersion: file.version,
+          content: "# project\n",
+        })
+      const untrusted = await store.readFile(root)
+      expect(untrusted.readOnly).toBe(true)
+      await expect(save(untrusted)).rejects.toThrow("not trusted")
+      const trust = `[projects."${root}"]\ntrust_level = "trusted"\n`
+      await writeFile(configPath, trust)
+      const before = await store.readFile(root)
+      await writeFile(configPath, `# newer\n${trust}`)
+      await expect(save(before)).rejects.toBeInstanceOf(
+        ConfigVersionConflictError,
+      )
+      const current = await store.readFile(root)
+      await save(current)
+      await expect(save(current)).rejects.toBeInstanceOf(
+        ConfigVersionConflictError,
+      )
+      expect(
+        await readFile(join(root, ".yakitori", "config.toml"), "utf8"),
+      ).toBe("# project\n")
+      expect(await readFile(configPath, "utf8")).toBe(`# newer\n${trust}`)
+    })
+  })
+
   it("can create and remove a project override without copying inherited connection details or losing comments", async () => {
     await withConfigPath(async (configPath) => {
       const root = dirname(configPath)

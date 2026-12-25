@@ -416,7 +416,9 @@
   .window-shell:has(.settings-page) .window-titlebar {
     background: var(--settings-sidebar-background);
   }
+}
 
+@container settings-pane (width < 768px) {
   .settings-page {
     --settings-top: 20px;
     --settings-gutter: 16px;

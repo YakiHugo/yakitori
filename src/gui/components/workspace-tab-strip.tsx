@@ -60,7 +60,7 @@ export function WorkspaceTabStrip({
   onActivate: (id: string) => void
   onClose: (tab: WorkspaceTab) => void
   onCloseOthers?: (tab: WorkspaceTab) => void
-  onNewTab: () => void
+  onNewTab?: (() => void) | undefined
   sideChats?: readonly ApiSideChatSummary[]
   onManageChat?(id: string, action: "promote" | "delete"): void
 }>) {
@@ -186,7 +186,7 @@ export function WorkspaceTabStrip({
           ) : (
             <span className="workspace-tab-leading">
               <Icon size={14} aria-hidden="true" />
-              {tab.kind === "file" && tab.dirty && (
+              {(tab.kind === "file" || tab.kind === "config") && tab.dirty && (
                 <span
                   className="workspace-tab-dirty-badge"
                   role="status"
@@ -276,7 +276,7 @@ export function WorkspaceTabStrip({
           )
         })}
       </div>
-      {(tabs.length > 1 || !launcherActive) && (
+      {onNewTab && (tabs.length > 1 || !launcherActive) && (
         <button
           type="button"
           className="sidebar-icon workspace-add-tab"

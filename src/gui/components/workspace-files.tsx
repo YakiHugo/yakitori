@@ -22,7 +22,7 @@ import {
   type ResolvedAssetUrl,
   resolveAssetAccess,
 } from "../lib/asset-access.ts"
-import { fileActionLabel, openFileTarget } from "../lib/open-resource.ts"
+import { openFileExternally } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { languageForPath } from "../lib/syntax-highlighter.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
@@ -562,9 +562,8 @@ function FilePreview({
   const open = async () => {
     const id = request.current
     try {
-      await openFileTarget(
+      await openFileExternally(
         {
-          kind: "file",
           path,
           ...(html || lineTarget === undefined
             ? {}
@@ -584,7 +583,7 @@ function FilePreview({
   const absolutePath = path.startsWith("/")
     ? path
     : `${cwd.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`
-  const openLabel = html ? t("Open externally") : fileActionLabel()
+  const openLabel = t("Open externally")
   const image = imageAsset !== undefined
   const mediaUrl = imageAsset?.url
   const imageStage = !skill && isImage && (!isSvg || rendered)
@@ -930,8 +929,8 @@ function FilePreview({
             {window.yakitoriDesktop !== undefined ? (
               <button
                 type="button"
-                title={fileActionLabel()}
-                aria-label={fileActionLabel()}
+                title={openLabel}
+                aria-label={openLabel}
                 onClick={() => void open()}
               >
                 <SquareArrowOutUpRight size={14} />

@@ -448,13 +448,6 @@ function MarkdownLink({
     }
     file.path = `/${segments.filter(Boolean).join("/")}`
   }
-  const lineRange =
-    file.line === undefined
-      ? undefined
-      : {
-          startLine: file.line,
-          ...(file.endLine === undefined ? {} : { endLine: file.endLine }),
-        }
   return (
     <a
       className="markdown-resource-link"
@@ -463,37 +456,13 @@ function MarkdownLink({
       onClick={(event: MouseEvent) => {
         event.preventDefault()
         setOpenError(undefined)
-        if (!event.metaKey && !event.ctrlKey) {
-          if (file.path.startsWith("/")) {
-            const separator = file.path.lastIndexOf("/")
-            useWorkspaceStore
-              .getState()
-              .openFile(
-                file.path.slice(separator + 1),
-                file.path.slice(0, separator) || "/",
-                lineRange,
-              )
-            return
-          }
-          if (workspaceRoot) {
-            useWorkspaceStore
-              .getState()
-              .openFile(file.path, workspaceRoot, lineRange)
-            return
-          }
-        }
-        void openFileTarget(
-          {
-            kind: "file",
-            path: file.path,
-            ...(file.line === undefined ? {} : { line: file.line }),
+        void openFileTarget(file, workspaceRoot, event).catch(
+          (reason: unknown) => {
+            setOpenError(
+              reason instanceof Error ? reason.message : "Could not open file.",
+            )
           },
-          workspaceRoot,
-        ).catch((reason: unknown) => {
-          setOpenError(
-            reason instanceof Error ? reason.message : "Could not open file.",
-          )
-        })
+        )
       }}
     >
       <span className="markdown-link-icon" aria-hidden="true">

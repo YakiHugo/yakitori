@@ -59,7 +59,10 @@ import type {
   ComputerPreviewFrame,
   ComputerPreviewTarget,
 } from "./computer-preview.ts"
-import type { ConfigurationSnapshot } from "./configuration.ts"
+import type {
+  ConfigFileSnapshot,
+  ConfigurationSnapshot,
+} from "./configuration.ts"
 import type { ComputerUseStatus } from "./connections.ts"
 import type { BrowserOwner } from "./desktop-browser.ts"
 import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
@@ -364,6 +367,14 @@ export type RpcMethodParams = Readonly<
       "subscription/read": ApiReadSubscriptionRequest
       "config/read": ConfigReadParams
       "config/write": ConfigWriteParams
+      "config/readFile": Readonly<{ cwd?: string }>
+      "config/writeFile": Readonly<{
+        content: string
+        expectedVersion: string
+        cwd?: string
+        projectId?: string
+        expectedUserVersion?: string
+      }>
       "clientState/read": ClientStateReadParams
       "clientState/write": ClientStateWriteParams
       "userPreference/write": ApiUserModelPreference
@@ -444,6 +455,8 @@ export type RpcMethodResponses = Readonly<
       "subscription/read": ApiReadSubscriptionResponse
       "config/read": ConfigurationSnapshot
       "config/write": ConfigurationSnapshot
+      "config/readFile": ConfigFileSnapshot
+      "config/writeFile": Readonly<{ version: string }>
       "clientState/read": ClientStateReadResponse
       "clientState/write": ClientStateWriteResponse
       "userPreference/write": ApiUpdateUserModelPreferenceResponse
