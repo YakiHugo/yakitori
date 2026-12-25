@@ -747,11 +747,17 @@ function FilePreview({
         {preview?.binary && (!isSvg || !rendered) ? (
           <div className="file-preview-empty">
             <File size={28} aria-hidden="true" />
-            <strong>{t("No text preview")}</strong>
-            <p>
-              {t("Binary file ·")} {fileActionLabel().toLowerCase()}{" "}
-              {t("to view.")}
-            </p>
+            <strong>{t("Binary file")}</strong>
+            {window.yakitoriDesktop !== undefined ? (
+              <button
+                type="button"
+                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                onClick={() => void open()}
+              >
+                <SquareArrowOutUpRight size={13} aria-hidden="true" />
+                <span>{openLabel}</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
         {office ? (
@@ -875,10 +881,19 @@ function FilePreview({
             {t("Load more lines")}
           </button>
         ) : preview?.truncated && !preview.binary && (!isSvg || !rendered) ? (
-          <p className="px-4 py-3 text-muted-foreground">
-            {t("Preview truncated.")} {fileActionLabel()}{" "}
-            {t("to view the full file.")}
-          </p>
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-xs text-muted-foreground">
+            <span>{t("Preview truncated.")}</span>
+            {window.yakitoriDesktop !== undefined ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-foreground underline-offset-2 hover:underline"
+                onClick={() => void open()}
+              >
+                <SquareArrowOutUpRight size={12} aria-hidden="true" />
+                <span>{openLabel}</span>
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
       {preview && !preview.binary && (!isSvg || !rendered) &&

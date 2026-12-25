@@ -193,7 +193,6 @@ function ChangesBrowser({ cwd, apiBase, active = true, target }: ChangesProps) {
         <div className="changes-empty">
           <Check size={24} strokeWidth={1.5} />
           <strong>{t("Working tree clean")}</strong>
-          <p>{t("Saved file changes will appear here.")}</p>
         </div>
       ) : status?.repository ? (
         <div className="changes-layout" data-files={showFiles}>
@@ -253,11 +252,13 @@ function ChangesBrowser({ cwd, apiBase, active = true, target }: ChangesProps) {
                 <strong>
                   {query ? t("No matching files") : `No ${scope} changes`}
                 </strong>
-                <p>
-                  {query
-                    ? t("Try a different filename or directory.")
-                    : t("Choose another change scope to continue reviewing.")}
-                </p>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                  onClick={() => (query ? setQuery("") : setScope("all"))}
+                >
+                  {query ? t("Clear filter") : t("Show all changes")}
+                </button>
               </div>
             )}
           </section>

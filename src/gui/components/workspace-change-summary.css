@@ -38,7 +38,7 @@
   display: grid;
   flex: 1;
   min-width: 0;
-  grid-template-columns: minmax(0, auto) 1fr;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   column-gap: 7px;
   row-gap: 3px;
   align-items: baseline;
@@ -60,6 +60,38 @@
 .workspace-change-binary {
   color: var(--muted-foreground);
   font-size: 10px;
+}
+
+.workspace-change-glyph {
+  grid-column: 3;
+  justify-self: end;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.workspace-change-glyph[data-tone="modified"] {
+  color: var(--dirty-badge);
+}
+
+.workspace-change-glyph[data-tone="added"] {
+  color: var(--color-emerald-600);
+}
+
+.workspace-change-glyph[data-tone="deleted"] {
+  color: var(--color-red-600);
+}
+
+.workspace-change-glyph[data-tone="renamed"] {
+  color: var(--link);
+}
+
+.dark .workspace-change-glyph[data-tone="added"] {
+  color: var(--color-emerald-400);
+}
+
+.dark .workspace-change-glyph[data-tone="deleted"] {
+  color: var(--color-red-400);
 }
 
 .workspace-change-status {

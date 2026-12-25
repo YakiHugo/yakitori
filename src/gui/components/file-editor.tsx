@@ -138,17 +138,24 @@ export function FileEditor({
         <div className="file-preview-identity">
           <strong>
             {path.split("/").at(-1)}
-            {dirty ? " •" : ""}
+            {dirty ? (
+              <>
+                {" •"}
+                <span className="sr-only">{t("Unsaved changes")}</span>
+              </>
+            ) : null}
           </strong>
           <span title={path}>{path}</span>
         </div>
         <button
           type="button"
           className="file-editor-save"
+          title={`${t("Save")} (⌘S)`}
           disabled={!dirty || saving || conflict}
           onClick={() => void save()}
         >
-          <Save size={13} /> {saving ? t("Saving…") : t("Save")}
+          <Save size={13} />{" "}
+          {saving ? t("Saving…") : saved && !dirty ? t("Saved") : t("Save")}
         </button>
       </div>
       <div className="file-preview-toolbar">
@@ -213,18 +220,6 @@ export function FileEditor({
           {t("Loading complete file…")}
         </p>
       ) : null}
-      <div className="file-preview-status">
-        <span>
-          {dirty
-            ? t("Unsaved changes")
-            : loaded
-              ? saved
-                ? t("Saved")
-                : t("Editing")
-              : t("Opening file")}
-        </span>
-        <span>⌘S / Ctrl+S</span>
-      </div>
       {discarding ? (
         <DiscardFileDialog
           name={path.split("/").at(-1) ?? path}
