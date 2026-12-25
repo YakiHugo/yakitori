@@ -64,6 +64,7 @@ const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
 
 export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
+  textOnly?: boolean
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
   enabledTrustedTools: ReadonlySet<string>
@@ -260,7 +261,7 @@ export function createToolRegistry(
       const snapshot = new Map(
         [...selected].map(([name, entry]) => [
           name,
-          { ...entry, runtime: snapshotRuntime(entry.runtime) },
+          { ...entry, runtime: snapshotRuntime(entry.runtime, options.textOnly) },
         ]),
       )
       const deferred = [...snapshot.values()].filter(
@@ -801,7 +802,11 @@ function snapshotDefinition(entry: RegisteredTool): ModelToolDefinition {
   )
 }
 
-function snapshotRuntime(tool: RuntimeTool): RuntimeTool {
+function snapshotRuntime(
+  tool: RuntimeTool,
+  textOnly = false,
+): RuntimeTool {
+  const definition = textOnly ? tool.textOnlyDefinition?.() ?? tool : tool
   const approvalRequirement =
     typeof tool.approvalRequirement === "function"
       ? tool.approvalRequirement.bind(tool)
@@ -813,17 +818,17 @@ function snapshotRuntime(tool: RuntimeTool): RuntimeTool {
   return Object.freeze({
     toolName: deepFreeze(structuredClone(tool.toolName)),
     ...(tool.exposure === undefined ? {} : { exposure: tool.exposure }),
-    ...(tool.search === undefined
+    ...(definition.search === undefined
       ? {}
-      : { search: deepFreeze(structuredClone(tool.search)) }),
+      : { search: deepFreeze(structuredClone(definition.search)) }),
     ...(tool.supportsParallelToolCalls === undefined
       ? {}
       : { supportsParallelToolCalls: tool.supportsParallelToolCalls }),
     ...(tool.composesTools === undefined
       ? {}
       : { composesTools: tool.composesTools }),
-    description: tool.description,
-    inputSchema: deepFreeze(structuredClone(tool.inputSchema)),
+    description: definition.description,
+    inputSchema: deepFreeze(structuredClone(definition.inputSchema)),
     ...(tool.customInputFormat === undefined
       ? {}
       : {

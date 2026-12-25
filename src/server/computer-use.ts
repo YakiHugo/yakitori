@@ -42,6 +42,13 @@ export class ComputerUseUnavailableError extends Error {}
 export const computerModelTools: readonly string[] = ["observe", "input", "app"]
 export const computerInternalTool = "internal"
 
+const searchTerms: Record<string, string> = {
+  observe:
+    "截图 窗口 屏幕 观察 辅助功能 查找控件 screenshot inspect accessibility",
+  input: "点击 键盘 鼠标 输入 打字 批量操作 click keyboard mouse type sequence",
+  app: "启动应用 打开应用 窗口管理 剪贴板 隔离 launch clipboard isolation",
+}
+
 function requestsComputerImage(name: string, input: JsonObject): boolean {
   if (name === "observe") {
     const mode = input.mode ?? (input.action === "observe" ? "both" : "ax")
@@ -248,8 +255,19 @@ export function bindComputerTool(
 ): RuntimeTool {
   const name = tool.toolName.name
   const requirement = tool.approvalRequirement
+  const search = {
+    ...tool.search,
+    searchText: `${tool.search?.searchText ?? ""} CUA desktop 电脑控制 操作电脑 桌面 ${searchTerms[tool.toolName.name] ?? ""}`,
+  }
   return {
     ...tool,
+    ...(nativeHelper
+      ? {
+          search,
+          textOnlyDefinition: () =>
+            textOnlyComputerDefinition({ ...tool, search }),
+        }
+      : {}),
     approvalRequirement:
       typeof requirement === "object" && requirement.kind === "approval"
         ? (input) => ({

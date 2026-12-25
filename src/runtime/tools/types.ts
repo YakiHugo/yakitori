@@ -156,6 +156,8 @@ export type RuntimeTool = Readonly<{
   composesTools?: boolean
   description: string
   inputSchema: JsonObject
+  // Narrow the definition and search terms while keeping execution and permissions.
+  textOnlyDefinition?(): Pick<RuntimeTool, "description" | "inputSchema" | "search">
   customInputFormat?: ModelToolInputFormat
   customInputFallbackKey?: string
   effect: ToolEffect

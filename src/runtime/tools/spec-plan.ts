@@ -186,6 +186,7 @@ export function captureStepContext(
         ? {}
         : { toolPolicy: model.toolPolicy }),
       enabledTrustedTools,
+      textOnly: !documentReading.images,
       ...(input.skillTool ? { skillTool: input.skillTool } : {}),
       ...(input.agentModelOverrides === undefined
         ? {}

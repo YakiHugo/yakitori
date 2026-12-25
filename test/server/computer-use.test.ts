@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
 import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { ComputerControl } from "../../src/server/computer-control.ts"
 import {
   bindComputerTool,
@@ -273,6 +274,55 @@ it("retains observation diagnostics on successful input and observation receipts
     ok: true,
     desktopFailureCodes: ["app_control_not_allowed"],
   })
+})
+
+it("keeps desktop search results scoped to the model when two steps share the same catalog", async () => {
+  const registry = createToolRegistry([])
+  registry.replaceExternalSource("computer", [
+    bindComputerTool(
+      {
+        toolName: { namespace: "computer", name: "observe" },
+        description: "Observe",
+        exposure: "deferred",
+        inputSchema: {
+          type: "object",
+          properties: { mode: { type: "string", enum: ["ax", "vision"] } },
+        },
+        approvalRequirement: { kind: "none" },
+        effect: "observe",
+        execute: async () => ({ ok: true, output: {}, content: "" }),
+      },
+      new ComputerControl(),
+      () => owner,
+      true,
+    ),
+  ])
+  const step = (textOnly: boolean) =>
+    registry.finalize({
+      textOnly,
+      enabledTrustedTools: new Set(),
+      customToolMode: "native",
+      wireProtocol: "openai_deferred",
+    })
+  const text = step(true)
+  const vision = step(false)
+  try {
+    expect(vision.search("CUA")).toMatchObject([
+      {
+        name: "computer__observe",
+        inputSchema: { properties: { mode: { enum: ["ax", "vision"] } } },
+      },
+    ])
+    expect(text.search("查找控件")).toMatchObject([
+      {
+        name: "computer__observe",
+        inputSchema: { properties: { mode: { enum: ["ax"] } } },
+      },
+    ])
+  } finally {
+    await Promise.all([text.release(), vision.release()])
+    await registry.dispose()
+  }
 })
 
 it("can reject image-bearing computer requests before any input or clipboard access", async () => {

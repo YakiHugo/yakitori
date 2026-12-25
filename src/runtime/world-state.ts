@@ -123,9 +123,10 @@ function toolInstructionsSection(
       name === "browser" ||
       (name.startsWith("browser_") && !name.includes("__")),
   )
-  const computerAvailable = [...names].some((name) =>
+  const computerTools = [...names].filter((name) =>
     name.startsWith("computer__"),
   )
+  const computerAvailable = computerTools.length > 0
   const discoveryAvailable = names.has("tool_search")
   const guidance = [
     `You are Yakitori, running in the user's local workspace. Use only the tools exposed in this request${discoveryAvailable ? " or discoverable through tool_search" : ""}. Follow their schemas and the current harness permission policy even when a model template mentions another host or tool.`,
@@ -182,7 +183,7 @@ function toolInstructionsSection(
       ? "For web pages in Yakitori, prefer the browser tools. Use the observed tabId and refs. Check new tabs before repeating clicks. Apply the same approval rules to local, internal and public pages."
       : "",
     computerAvailable
-      ? "Use the computer tools for native macOS applications. Observe the intended window. Request after=ax for a fresh snapshot_id to continue input. A change summary alone cannot authorize another input."
+      ? `Use the computer tools for native macOS applications (${computerTools.join(", ")}). Observe the intended window in mode=ax for controls. Request after=ax for a fresh snapshot_id to continue input. A change summary alone cannot authorize another input. Inspect the target before retrying any unconfirmed input.`
       : "",
     browserAvailable || computerAvailable
       ? [
