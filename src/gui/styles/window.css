@@ -5,6 +5,10 @@
   padding-top: 40px;
   overflow: hidden;
   --sidebar-background: color-mix(in oklab, var(--muted) 75%, var(--background));
+  --pane-transition-duration: 180ms;
+  --pane-transition-easing: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --window-nav-pad-left: 10px;
+  --window-nav-collapsed-width: calc(var(--window-nav-pad-left) + 92px);
   background: var(--sidebar-background);
 }
 .window-titlebar {
@@ -17,17 +21,41 @@
   min-width: 0;
   background: var(--background);
 }
+/* Sync the titlebar's left sidebar surface and divider 1:1 with .sidebar-frame. */
+.window-titlebar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--sidebar-background);
+  border-right: 0 solid transparent;
+  pointer-events: none;
+  transition:
+    width var(--pane-transition-duration) var(--pane-transition-easing),
+    border-right-color var(--pane-transition-duration) ease;
+}
+.window-shell[data-sidebar-overlay="false"]
+  .window-titlebar[data-sidebar-open="true"]::before {
+  width: var(--sidebar-width, 275px);
+  border-right: 1px solid color-mix(in oklab, var(--foreground) 6%, transparent);
+}
 .window-navigation {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  padding-left: 10px;
+  padding-left: var(--window-nav-pad-left);
 }
-.sidebar-toggle {
-  margin-right: auto;
+.window-titlebar[data-settings-open="false"] .window-navigation {
+  width: var(--window-nav-collapsed-width);
+  align-self: stretch;
+  transition: width var(--pane-transition-duration) var(--pane-transition-easing);
 }
 .window-heading {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   flex: 1;
@@ -50,13 +78,14 @@
   max-width: min(220px, 25%);
 }
 .window-shell[data-sidebar-overlay="false"]
-  .window-titlebar[data-sidebar-open="true"]
+  .window-titlebar[data-sidebar-open="true"][data-settings-open="false"]
   .window-navigation {
   width: var(--sidebar-width, 275px);
-  align-self: stretch;
   padding-right: 10px;
-  background: var(--sidebar-background);
-  border-right: 1px solid color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.window-shell[data-sidebar-resizing="true"] .window-titlebar::before,
+.window-shell[data-sidebar-resizing="true"] .window-navigation {
+  transition: none;
 }
 .window-session-heading {
   display: flex;
@@ -87,13 +116,11 @@ html[data-desktop="macos"] body {
   background: transparent;
 }
 html[data-desktop="macos"] .window-shell {
+  --window-nav-pad-left: 90px;
   background: color-mix(in oklab, var(--background) 65%, transparent);
 }
 html[data-desktop="macos"] .window-titlebar {
   -webkit-app-region: drag;
-}
-html[data-desktop="macos"] .window-navigation {
-  padding-left: 90px;
 }
 html[data-desktop="macos"]
   .window-titlebar :is(button, [role="tablist"], [popover]) {
@@ -113,7 +140,13 @@ html[data-desktop="macos"] dialog[open] {
   }
 }
 @media (max-width: 479px) {
-  .window-navigation {
-    padding-left: 8px;
+  .window-shell {
+    --window-nav-pad-left: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .window-titlebar::before,
+  .window-titlebar[data-settings-open="false"] .window-navigation {
+    transition: none;
   }
 }

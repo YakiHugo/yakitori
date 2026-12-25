@@ -504,6 +504,7 @@ export function WorkspaceFrame({
     visibleTabs.some((tab) => tab.id === entry.id),
   )
   const [resizing, setResizing] = useState(false)
+  const [sidebarResizing, setSidebarResizing] = useState(false)
   const nativeCwd =
     nativeSessionId === undefined
       ? projects.find((project) => project.id === currentProject)?.roots[0]
@@ -691,15 +692,12 @@ export function WorkspaceFrame({
   useLayoutEffect(() => {
     const element = shell.current
     if (!element) return
-    const sidebar = element.querySelector(".sidebar-frame")
     const update = () => {
       const bounds = element.getBoundingClientRect()
       if (bounds.width > 0) setShellWidth(bounds.width)
-      setSidebarWidth(sidebar?.getBoundingClientRect().width ?? 0)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)
-    if (sidebar) observer.observe(sidebar)
     update()
     return () => observer.disconnect()
   }, [])
@@ -812,6 +810,8 @@ export function WorkspaceFrame({
     <div
       className="window-shell"
       data-sidebar-overlay={sidebarOverlay}
+      data-sidebar-resizing={sidebarResizing}
+      data-workspace-resizing={resizing}
       style={
         {
           "--main-conversation-min-width": `${mainConversationMinWidth}px`,
@@ -877,8 +877,12 @@ export function WorkspaceFrame({
               data-expanded={open && expanded}
               data-overlay={workspaceOverlay}
             >
-              {open && (
-                <>
+              <div
+                className="workspace-header-collapsible"
+                aria-hidden={!open}
+                inert={!open}
+              >
+                <div className="workspace-header-track">
                   <WorkspaceTabStrip
                     sideChats={history.chats}
                     onManageChat={history.manage}
@@ -925,22 +929,24 @@ export function WorkspaceFrame({
                       <Maximize2 size={15} />
                     )}
                   </button>
-                </>
-              )}
-              <button
-                ref={workspaceToggle}
-                type="button"
-                className="sidebar-icon workspace-toggle"
-                aria-label={open ? t("Hide workspace") : t("Show workspace")}
-                aria-expanded={open}
-                aria-controls="workspace-panel"
-                title={
-                  open ? t("Hide workspace (⌘⇧B)") : t("Show workspace (⌘⇧B)")
-                }
-                onClick={() => setOpen(!open)}
-              >
-                <PanelRight size={16} />
-              </button>
+                </div>
+              </div>
+              <span className="workspace-toggle-slot">
+                <button
+                  ref={workspaceToggle}
+                  type="button"
+                  className="sidebar-icon workspace-toggle"
+                  aria-label={open ? t("Hide workspace") : t("Show workspace")}
+                  aria-expanded={open}
+                  aria-controls="workspace-panel"
+                  title={
+                    open ? t("Hide workspace (⌘⇧B)") : t("Show workspace (⌘⇧B)")
+                  }
+                  onClick={() => setOpen(!open)}
+                >
+                  <PanelRight size={16} />
+                </button>
+              </span>
             </div>
           )
         }
@@ -959,6 +965,8 @@ export function WorkspaceFrame({
           setOpen={setSidebarOpen}
           usageTarget={usageTarget}
           updateSlot={setUpdateSlot}
+          onWidthChange={setSidebarWidth}
+          onResizingChange={setSidebarResizing}
         />
         <div className="workspace-main">{children}</div>
         <aside
@@ -973,7 +981,7 @@ export function WorkspaceFrame({
           data-overlay={workspaceOverlay}
         >
           <hr
-            tabIndex={0}
+            tabIndex={open ? 0 : -1}
             aria-label={t("Workspace width")}
             aria-orientation="vertical"
             aria-valuemin={minimumWidth}
@@ -1004,12 +1012,14 @@ export function WorkspaceFrame({
             }}
             onLostPointerCapture={() => setResizing(false)}
           />
-          {history.error && open && (
-            <p role="alert" className="px-4 py-2 text-xs text-destructive">
-              {history.error}
-            </p>
-          )}
-          <div className="workspace-body">
+          <div className="workspace-clip">
+            <div className="workspace-inner">
+              {history.error && open && (
+                <p role="alert" className="px-4 py-2 text-xs text-destructive">
+                  {history.error}
+                </p>
+              )}
+              <div className="workspace-body">
             {contentTabs.map((tab) => (
               <div
                 key={`${apiBase}:${tab.id}`}
@@ -1225,6 +1235,8 @@ export function WorkspaceFrame({
                 </Suspense>
               </aside>
             ) : null}
+              </div>
+            </div>
           </div>
         </aside>
         {closingFile ? (

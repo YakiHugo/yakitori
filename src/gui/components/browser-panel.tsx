@@ -198,8 +198,17 @@ export function BrowserPanel({
         "class",
       ],
     })
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (
+        event.propertyName === "width" ||
+        event.propertyName === "flex-basis" ||
+        event.propertyName === "transform"
+      )
+        schedule()
+    }
     window.addEventListener("resize", schedule)
     window.addEventListener("scroll", schedule, true)
+    window.addEventListener("transitionend", onTransitionEnd)
     document.addEventListener("visibilitychange", schedule)
     update()
     return () => {
@@ -209,6 +218,7 @@ export function BrowserPanel({
       overlays.disconnect()
       window.removeEventListener("resize", schedule)
       window.removeEventListener("scroll", schedule, true)
+      window.removeEventListener("transitionend", onTransitionEnd)
       document.removeEventListener("visibilitychange", schedule)
       void bridge
         .viewport({ tabId, visible: false, x: 0, y: 0, width: 0, height: 0 })

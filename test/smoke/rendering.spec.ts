@@ -549,20 +549,24 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   await expect(
     header.getByRole("tab", { name: "New tab", selected: true }),
   ).toBeVisible()
-  const [toolbarBox, workspaceBox, contentBox] = await Promise.all([
-    header.boundingBox(),
-    workspace.boundingBox(),
-    workspace.getByRole("tabpanel", { name: "New tab" }).boundingBox(),
-  ])
-  if (!toolbarBox || !workspaceBox)
-    throw new Error("Workspace layout is missing.")
-  expect(toolbarBox.x).toBeCloseTo(workspaceBox.x, 0)
-  expect(toolbarBox.y + toolbarBox.height).toBeCloseTo(workspaceBox.y, 0)
-  expect(contentBox).toEqual({
-    ...workspaceBox,
-    x: workspaceBox.x + 1,
-    width: workspaceBox.width - 1,
-  })
+  await expect
+    .poll(async () => {
+      const [toolbarBox, workspaceBox, contentBox] = await Promise.all([
+        header.boundingBox(),
+        workspace.boundingBox(),
+        workspace.getByRole("tabpanel", { name: "New tab" }).boundingBox(),
+      ])
+      if (!toolbarBox || !workspaceBox || !contentBox) return false
+      return (
+        Math.abs(toolbarBox.x - workspaceBox.x) < 0.5 &&
+        Math.abs(toolbarBox.y + toolbarBox.height - workspaceBox.y) < 0.5 &&
+        Math.abs(contentBox.x - (workspaceBox.x + 1)) < 0.5 &&
+        Math.abs(contentBox.width - (workspaceBox.width - 1)) < 0.5 &&
+        Math.abs(contentBox.y - workspaceBox.y) < 0.5 &&
+        Math.abs(contentBox.height - workspaceBox.height) < 0.5
+      )
+    })
+    .toBe(true)
   await workspace
     .getByRole("button", { name: "Git changes", exact: true })
     .click()
