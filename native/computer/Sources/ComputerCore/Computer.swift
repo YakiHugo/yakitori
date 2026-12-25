@@ -20,6 +20,7 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
     var lastObservation: Snapshot?
     let windowInput = WindowInputMonitor()
     public var onWindowInput: (() -> Void)?
+    public var onPreviewTarget: (([String: Any]) -> Void)?
     public var yielded: Bool { windowInput.yielded }
     private var needsWindowReview = false
     var isolation: IsolationSession?
@@ -100,6 +101,7 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
                 ["pid": window.pid, "window_id": window.windowID, "title": titles[window.windowID] ?? "", "frame": frameData(window.frame), "launch_time": window.launched.map { $0.timeIntervalSince1970 as Any } ?? NSNull()] as [String: Any]
             }, "displays": try displays().map { ["display_id": $0.id, "frame": frameData($0.frame), "main": $0.id == CGMainDisplayID()] as [String: Any] }])
         case "launch":
+            onPreviewTarget?([:])
             return try await launch(args)
         case "clipboard":
             return try await clipboardAccess(args, screenLocked: screenLocked)
