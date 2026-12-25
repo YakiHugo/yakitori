@@ -15,7 +15,8 @@ export type DesktopUpdateRelease = Readonly<{
 
 export type DesktopUpdateState =
   | Readonly<{ phase: "unavailable"; reason: string }>
-  | Readonly<{ phase: "idle" | "checking"; current: DesktopBuildInfo }>
+  | Readonly<{ phase: "idle"; current: DesktopBuildInfo; checkedAt?: string }>
+  | Readonly<{ phase: "checking"; current: DesktopBuildInfo }>
   | Readonly<{
       phase: "available" | "building" | "ready" | "installing"
       current: DesktopBuildInfo

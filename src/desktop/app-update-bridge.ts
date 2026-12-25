@@ -118,6 +118,7 @@ export async function registerAppUpdates(
   ipcMain.handle(channels[1], async (event) => {
     trusted(event)
     requireActive()
+    lastCheck = Date.now()
     await updater?.check()
   })
   ipcMain.handle(channels[2], async (event) => {

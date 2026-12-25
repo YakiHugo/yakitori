@@ -51,10 +51,14 @@ export class AppUpdater {
     if (!this.disposed) this.options.onState(state)
   }
 
-  private publishAvailable(): void {
+  private publishAvailable(checkedAt?: string): void {
     this.publish(
       this.available === undefined
-        ? { phase: "idle", current: this.options.current }
+        ? {
+            phase: "idle",
+            current: this.options.current,
+            ...(checkedAt === undefined ? {} : { checkedAt }),
+          }
         : {
             phase: "available",
             current: this.options.current,
@@ -91,7 +95,7 @@ export class AppUpdater {
     this.activeAbort = controller
     try {
       this.available = await this.options.source(controller.signal)
-      this.publishAvailable()
+      this.publishAvailable(new Date().toISOString())
     } catch (error) {
       if (!this.disposed) this.fail(error, "check")
     } finally {
@@ -120,7 +124,7 @@ export class AppUpdater {
       this.available = await this.options.source(controller.signal)
       const available = this.available
       if (available === undefined) {
-        this.publishAvailable()
+        this.publishAvailable(new Date().toISOString())
         return
       }
       this.publish({
