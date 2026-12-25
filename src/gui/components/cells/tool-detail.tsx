@@ -41,17 +41,26 @@ export function ToolDetailView({
             }}
             workspaceRoot={workspaceRoot}
           />
-          {detail.truncated ? (
-            <p className="text-caption text-muted-foreground">
-              {t("Partial file view")}
-            </p>
-          ) : null}
-          <pre className="tool-output max-h-96">{detail.content}</pre>
+          <pre
+            className={
+              detail.truncated
+                ? "tool-output max-h-96 [mask-image:linear-gradient(to_bottom,black_84%,transparent)]"
+                : "tool-output max-h-96"
+            }
+          >
+            {detail.content}
+          </pre>
         </div>
       )
     case "file_matches":
       return (
-        <div className="space-y-3">
+        <div
+          className={
+            detail.truncated
+              ? "space-y-3 [mask-image:linear-gradient(to_bottom,black_88%,transparent)]"
+              : "space-y-3"
+          }
+        >
           {detail.groups.map((group) => (
             <div key={group.path} className="space-y-1">
               <FileLink
@@ -71,16 +80,17 @@ export function ToolDetailView({
               </div>
             </div>
           ))}
-          {detail.truncated ? (
-            <p className="text-caption text-muted-foreground">
-              {t("Partial results")}
-            </p>
-          ) : null}
         </div>
       )
     case "file_list":
       return (
-        <div className="space-y-0.5">
+        <div
+          className={
+            detail.truncated
+              ? "space-y-0.5 [mask-image:linear-gradient(to_bottom,black_88%,transparent)]"
+              : "space-y-0.5"
+          }
+        >
           {detail.paths.map((path) => (
             <FileLink
               key={path}
@@ -88,11 +98,6 @@ export function ToolDetailView({
               workspaceRoot={workspaceRoot}
             />
           ))}
-          {detail.truncated ? (
-            <p className="pt-1 text-caption text-muted-foreground">
-              {t("Partial results")}
-            </p>
-          ) : null}
         </div>
       )
     case "diff":

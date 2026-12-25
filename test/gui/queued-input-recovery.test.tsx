@@ -71,7 +71,7 @@ it("canceling one queued row removes it while preserving the other row", async (
     </TooltipProvider>,
   )
   expect(screen.queryByText("keep this follow-up")).toBeNull()
-  const toggle = screen.getByRole("button", { name: "1 more message queued" })
+  const toggle = screen.getByRole("button", { name: "Queued · 2" })
   toggle.focus()
   await user.keyboard("{Enter}")
   expect(screen.getByText("keep this follow-up")).toBeDefined()

@@ -292,7 +292,14 @@ export function ComposerSuggestions({
                   (selected ? "text-foreground" : "text-foreground/65")
                 }`}
               >
-                {createElement(icon, { className: "size-[14px]" })}
+                {item.kind === "side_chat" && item.running ? (
+                  <span
+                    className="size-2 rounded-full bg-emerald-500"
+                    title={t("Running")}
+                  />
+                ) : (
+                  createElement(icon, { className: "size-[14px]" })
+                )}
               </span>
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span
@@ -315,20 +322,8 @@ export function ComposerSuggestions({
                   {item.shortcut}
                 </kbd>
               ) : item.kind === "side_chat" ? (
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] leading-5">
-                  {item.running ? (
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full bg-emerald-500"
-                    />
-                  ) : null}
-                  <span className="rounded-md bg-violet-500/12 px-1.5 py-0.5 text-violet-700 dark:text-violet-300">
-                    {item.running
-                      ? t("Running")
-                      : item.open
-                        ? t("Current side chat")
-                        : t("Side chat")}
-                  </span>
+                <span className="shrink-0 rounded-md bg-violet-500/12 px-1.5 py-0.5 text-[11.5px] leading-5 text-violet-700 dark:text-violet-300">
+                  {item.open ? t("Current side chat") : t("Side chat")}
                 </span>
               ) : item.kind === "skill" ? (
                 <span className="min-w-[3.25rem] shrink-0 text-right text-[12px] leading-5 text-muted-foreground/75">

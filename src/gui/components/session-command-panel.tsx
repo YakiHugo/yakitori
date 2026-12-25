@@ -12,6 +12,7 @@ import {
 } from "../store/renderer-stores.ts"
 import { QuotaMeter } from "./subscription-panel.tsx"
 import { mcpStatusLabel, mcpToolCount } from "./mcp-presentation.ts"
+import { formatContextTokens } from "../usage-format.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 
 type McpServers = RpcMethodResponses["mcp/status"]["servers"]
@@ -31,7 +32,6 @@ export function SessionCommandPanel() {
 
 function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
   const { locale, t } = useTranslation()
-  const number = new Intl.NumberFormat(locale)
   const apiBase = useSessionStore((state) => state.apiBase)
   const session = useSessionStore((state) => state.selectedSession)
   const selectedId = useSessionStore((state) => state.selection.sessionId)
@@ -230,21 +230,27 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
             </dd>
             <dt className="text-muted-foreground">{t("Context")}</dt>
             <dd>
-              {activeTokens === undefined
-                ? t("Available after a model response")
-                : t(
-                    activeTokens === 1
-                      ? "{0} token in the last model context"
-                      : "{0} tokens in the last model context",
-                    number.format(activeTokens),
-                  )}
-              {capacity !== undefined && (
+              {activeTokens === undefined ? (
                 <span className="text-muted-foreground">
-                  {" "}
-                  / {number.format(capacity)} {t("model window")}
-                  {usedPercent !== undefined &&
-                    ` · ${t("{0}% used ({1}% remaining)", usedPercent, 100 - usedPercent)}`}
+                  {t("No usage yet")}
                 </span>
+              ) : (
+                <div className="flex items-baseline justify-between gap-2 font-mono text-xs tabular-nums">
+                  <span>
+                    {formatContextTokens(activeTokens)}
+                    {capacity !== undefined ? (
+                      <span className="text-muted-foreground">
+                        {" / "}
+                        {formatContextTokens(capacity)}
+                      </span>
+                    ) : null}
+                  </span>
+                  {usedPercent !== undefined ? (
+                    <span className="text-muted-foreground">
+                      {usedPercent}%
+                    </span>
+                  ) : null}
+                </div>
               )}
               {usedPercent !== undefined && (
                 <span

@@ -130,11 +130,9 @@ export function QueuedInputsView({
               expanded ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"
             }
           />
-          {expanded
-            ? t("Collapse queue")
-            : queued.length === 2
-              ? t("1 more message queued")
-              : t("{0} more messages queued", queued.length - 1)}
+          <span className="tabular-nums">
+            {t("Queued · {0}", queued.length)}
+          </span>
         </button>
       )}
       <div
@@ -146,9 +144,15 @@ export function QueuedInputsView({
             key={item.id}
             className="queued-input-row flex items-center gap-1.5 text-[12.5px]"
           >
-            <Badge variant="secondary" className="shrink-0">
-              {paused ? t("Queue paused") : t("queued")}
-            </Badge>
+            {paused ? (
+              <Badge variant="secondary" className="shrink-0">
+                {t("Queue paused")}
+              </Badge>
+            ) : (
+              <span className="w-4 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                {index + 1}.
+              </span>
+            )}
             {editingId === item.id ? (
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <PromptEditor

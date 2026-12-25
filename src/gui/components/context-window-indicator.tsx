@@ -81,7 +81,7 @@ export function ContextWindowIndicator({
                     usedTokens === 1 ? "{0} token used" : "{0} tokens used",
                     usedLabel,
                   )
-                : t("Usage available after a model response")}
+                : t("No usage yet")}
             </div>
             {validCapacity && capacityLabel !== undefined ? (
               <div>{t("{0} total", capacityLabel)}</div>
@@ -89,18 +89,10 @@ export function ContextWindowIndicator({
           </>
         ) : (
           <>
-            <div>
-              {t("{0}% used ({1}% remaining)", usedPercent, 100 - usedPercent)}
-            </div>
+            <div>{t("{0}% used", usedPercent)}</div>
             {usedLabel !== undefined && capacityLabel !== undefined ? (
-              <div>
-                {t(
-                  usedTokens === 1
-                    ? "{0} token used, {1} total"
-                    : "{0} tokens used, {1} total",
-                  usedLabel,
-                  capacityLabel,
-                )}
+              <div className="tabular-nums text-white/75">
+                {usedLabel} / {capacityLabel}
               </div>
             ) : null}
           </>
