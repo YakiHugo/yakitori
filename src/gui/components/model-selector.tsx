@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, Zap } from "lucide-react"
+import { Check, ChevronLeft, MessageSquare, Zap } from "lucide-react"
 import {
   type CSSProperties,
   type ReactNode,
@@ -248,8 +248,13 @@ function NativeModelSelector({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       {chatOnly ? (
-        <span role="status" className="text-xs text-muted-foreground">
-          {t("Text/image chat only — no tools or file access")}
+        <span
+          role="status"
+          title={t("No tools or file access")}
+          className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] text-muted-foreground"
+        >
+          <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
+          {t("Chat only")}
         </span>
       ) : null}
       <ModelPicker
@@ -325,12 +330,14 @@ function NativeModelSelector({
                             effective?.provider === provider.name &&
                             effective.model === model.id
                           }
+                          trailing={
+                            model.toolPolicy === "chat_only"
+                              ? t("Chat only")
+                              : undefined
+                          }
                           onClick={() => selectModel(provider.name, model.id)}
                         >
                           {model.displayName ?? model.id}
-                          {model.toolPolicy === "chat_only"
-                            ? ` ${t("· Chat only (no tools)")}`
-                            : ""}
                         </ModelChoice>
                       ))}
                     </fieldset>
@@ -810,11 +817,13 @@ function ModelPicker({
 function ModelChoice({
   selected,
   disabled = false,
+  trailing,
   onClick,
   children,
 }: Readonly<{
   selected: boolean
   disabled?: boolean
+  trailing?: string | undefined
   onClick(): void
   children: ReactNode
 }>) {
@@ -827,6 +836,11 @@ function ModelChoice({
       className="ui-select-choice w-full gap-2 text-left disabled:opacity-50"
     >
       <span className="min-w-0 flex-1 truncate">{children}</span>
+      {trailing ? (
+        <span className="shrink-0 text-[11px] text-muted-foreground">
+          {trailing}
+        </span>
+      ) : null}
       {selected ? (
         <Check aria-hidden="true" className="ui-select-indicator size-3.5" />
       ) : null}

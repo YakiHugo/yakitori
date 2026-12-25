@@ -257,14 +257,13 @@ for (const mode of ["config", "steering"] as const) {
           await editor.press("Enter")
           await expect(
             page.getByRole("button", {
-              name:
-                i === 1 ? "1 more message queued" : `${i} more messages queued`,
+              name: `Queued · ${i + 1}`,
               exact: true,
             }),
           ).toBeVisible()
         }
         await page
-          .getByRole("button", { name: "13 more messages queued" })
+          .getByRole("button", { name: "Queued · 14" })
           .press("Enter")
         await editor.fill("Keep this draft\n".repeat(12))
         await page
@@ -275,7 +274,7 @@ for (const mode of ["config", "steering"] as const) {
             page.getByRole("button", { name, exact: true }),
           ).toBeInViewport({ ratio: 1 })
         }
-        await page.getByRole("button", { name: "Collapse queue" }).click()
+        await page.getByRole("button", { name: "Queued · 14" }).click()
         await page.getByRole("button", { name: "Allow this" }).click()
         await expect(
           page.getByRole("button", { name: "Cancel queued input" }),

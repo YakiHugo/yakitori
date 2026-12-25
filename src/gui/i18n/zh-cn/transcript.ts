@@ -54,6 +54,7 @@ export const zhCNTranscript = {
   "From session {0}": "来自会话 {0}",
   Hosted: "托管工具",
   "Hosted web results": "托管工具的网页结果",
+  "Incomplete patch": "补丁不完整",
   "Incomplete patch · original text shown": "补丁不完整 · 显示原始文本",
   "Input acknowledgement is pending. It will not be sent again automatically.":
     "消息尚未确认送达，应用不会自动重发。",
