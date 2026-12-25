@@ -69,13 +69,13 @@ private final class AXChanges {
 }
 
 func waitTimeout(_ args: [String: Any]) throws -> TimeInterval {
-    let timeout = (args["timeout"] as? NSNumber)?.doubleValue ?? 5
+    guard let value = args["timeout"] else { return 5 }
     // Bound one polling operation, independently of task/model execution time.
-    guard args["timeout"] == nil || args["timeout"] is NSNumber,
-          timeout.isFinite, (0.1...30).contains(timeout) else {
+    guard let timeout = value as? NSNumber, CFGetTypeID(timeout) != CFBooleanGetTypeID(),
+          timeout.doubleValue.isFinite, (0.1...30).contains(timeout.doubleValue) else {
         throw ComputerFailure("invalid_arguments", "timeout must be within the 0.1...30 second native-wait safety boundary.")
     }
-    return timeout
+    return timeout.doubleValue
 }
 
 extension Computer {
