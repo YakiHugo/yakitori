@@ -90,17 +90,22 @@ export function piSession(
         break
       }
       case "tool_execution_start":
-        active.tool(
-          required(event.toolCallId),
-          required(event.toolName),
-          "in_progress",
-        )
+        active.tool(required(event.toolCallId), "in_progress", {
+          name: required(event.toolName),
+          input: event.args,
+        })
         break
       case "tool_execution_end":
         active.tool(
           required(event.toolCallId),
-          required(event.toolName),
           event.isError ? "failed" : "completed",
+          {
+            name: required(event.toolName),
+            output:
+              event.result && typeof event.result === "object"
+                ? row(event.result).content
+                : event.result,
+          },
         )
         break
       // Pi can start a retry or compaction after agent_end.

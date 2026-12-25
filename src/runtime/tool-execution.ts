@@ -46,7 +46,7 @@ import {
 } from "./tools/visible-file-observations.ts"
 import { waitForTurnReadiness } from "./turn-readiness.ts"
 
-type ToolExecutionScope = Readonly<{
+export type ToolExecutionScope = Readonly<{
   historyOutputBudget: ToolOutputBudget
   documentReading: { nativePdf: boolean; images: boolean }
   threadId: string
@@ -91,6 +91,13 @@ type PreparedToolCall = Readonly<{
 type ToolDurations = { approvalMs: number; queueMs: number; executionMs: number }
 type SettledTiming = Readonly<ToolDurations & { readyAt: number }>
 
+export type ExecutedToolCall = Readonly<{
+  call: ModelToolCallBlock
+  item: ToolExecutionItem
+  result: ToolExecutionResult
+  timing: SettledTiming
+}>
+
 // Bound live display traffic independently of the stored command log and model result.
 const maxLiveToolOutputCharacters = 16 * 1024
 
@@ -100,14 +107,7 @@ export async function* executeToolCalls(
       calls: readonly ModelToolCallBlock[]
       onScheduled?: () => void
     }>,
-): AsyncGenerator<
-  Readonly<{
-    call: ModelToolCallBlock
-    item: ToolExecutionItem
-    result: ToolExecutionResult
-    timing: SettledTiming
-  }>
-> {
+): AsyncGenerator<ExecutedToolCall> {
   const startSignal =
     input.startSignal === undefined
       ? input.signal

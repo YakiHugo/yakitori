@@ -21,6 +21,7 @@ import {
   resolveDraftControls,
 } from "../../protocol/acp-config.ts"
 import { ApiErrorCode } from "../../protocol/application.ts"
+import { submitEngineInput } from "../conversation-submission.ts"
 import { isJsonObject } from "../../protocol/json.ts"
 import {
   inputContent,
@@ -52,6 +53,11 @@ import {
   subscribeClientState,
   writeActiveSessionRecord,
 } from "./client-state-store.ts"
+import {
+  cancelConversationTurn,
+  configureEngineSession as applyEngineSetting,
+  respondToEnginePermission,
+} from "../lib/conversation-actions.ts"
 import { useNoticeStore } from "./notice-store.ts"
 import {
   beginFirstInput,
@@ -63,7 +69,7 @@ import {
 } from "./engine-first-input.ts"
 import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 import { createDraftThreadId } from "./session-state.ts"
-import { removeThreadScope } from "./thread-scope-store.ts"
+import { removeConversationScopes } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 
 const pendingKey = (sessionId: string) => `enginePending:${sessionId}`
@@ -944,8 +950,7 @@ export function forgetEngineSession(
     const threadId = sessionThreadIds[session.id] ?? session.id
     delete drafts[draftKey(session.engineId, session.id)]
     delete sessionThreadIds[session.id]
-    removeThreadScope(threadId)
-    removeThreadScope(`${useSessionStore.getState().apiBase}:${threadId}`)
+    removeConversationScopes(apiBase, threadId)
     return {
       drafts,
       sessionThreadIds,
@@ -1437,7 +1442,7 @@ export async function sendEngineInput(
       useEngineStore.setState({ pendingRequestId: requestId })
     let result: EngineSendResult
     try {
-      result = await rpc.request("engineSession/send", {
+      result = await submitEngineInput(rpc, {
         sessionId: activeSessionId,
         ...submission,
       })
@@ -1456,13 +1461,7 @@ export async function sendEngineInput(
         useEngineStore.getState().pendingRequestId === requestId
       )
         useEngineStore.setState({ pendingRequestId: undefined })
-      throw new Error(
-        result.reason === "first_input_conflict"
-          ? translate(
-              "This session already has messages. Start a new session to send this draft.",
-            )
-          : result.reason,
-      )
+      throw new Error(result.reason)
     }
     if (!sameApiBase()) return
     // A successful send consumes only its snapshot, even after navigation.
@@ -1643,7 +1642,7 @@ export async function cancelEngineTurn(turnId: string) {
     error: undefined,
   })
   try {
-    await client().request("engineSession/cancel", { sessionId, turnId })
+    await cancelConversationTurn(client(), "engine", sessionId, turnId)
     if (revision === captured) await refreshEngineSelection()
   } catch (error) {
     if (
@@ -1667,14 +1666,12 @@ export async function answerEnginePermission(
   const captured = revision
   useEngineStore.setState({ error: undefined })
   try {
-    const accepted = await client().request("engineSession/respondPermission", {
+    await respondToEnginePermission(client(), {
       sessionId,
       turnId,
       requestId,
       optionId,
     })
-    if (!accepted)
-      throw new Error("This permission request is no longer pending.")
     await refreshEngineSelection()
   } catch (error) {
     if (revision === captured) useEngineStore.setState({ error: String(error) })
@@ -1777,12 +1774,7 @@ export async function configureEngineSession(configId: string, value: string) {
   if (approval) pendingModeChanges.set(approval, change)
   useEngineStore.setState({ error: undefined })
   try {
-    const accepted = await client().request("engineSession/configure", {
-      sessionId,
-      configId,
-      value,
-    })
-    if (!accepted) throw new Error("The engine did not accept this setting.")
+    await applyEngineSetting(client(), { sessionId, configId, value })
     if (
       approval &&
       pendingModeChanges.get(approval) === change &&

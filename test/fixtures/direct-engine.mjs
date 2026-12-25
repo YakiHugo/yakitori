@@ -106,6 +106,16 @@ if (protocol === "opencode-http") {
             stream.write(`data: ${JSON.stringify({ type, properties })}\n\n`)
         }
         emit("message.updated", { info })
+        const tool = {
+          id: "prt_shell",
+          type: "tool",
+          sessionID,
+          messageID: info.id,
+          callID: "call_cmd",
+          tool: "bash",
+          state: { status: "running", input: prompt },
+        }
+        emit("message.part.updated", { part: tool })
         emit("permission.asked", {
           id: "per_other",
           sessionID: "ses_other",
@@ -123,12 +133,25 @@ if (protocol === "opencode-http") {
         emit("permission.asked", {
           id: "per_1",
           sessionID,
-          tool: { messageID: info.id },
+          tool: { messageID: info.id, callID: tool.callID },
           permission: "bash",
           metadata: prompt,
         })
         complete = (decision) =>
-          reply({ info, parts: [{ ...part, text: `answer ${decision}` }] })
+          reply({
+            info,
+            parts: [
+              {
+                ...tool,
+                state: {
+                  status: "completed",
+                  input: prompt,
+                  output: "approved",
+                },
+              },
+              { ...part, text: `answer ${decision}` },
+            ],
+          })
         return
       }
       case "/permission/per_1/reply":
@@ -167,11 +190,21 @@ if (protocol === "opencode-http") {
         break
       case "user":
         write({
+          type: "assistant",
+          session_id: id,
+          message: {
+            content: [
+              { type: "tool_use", name: "Bash", id: "call_cmd", input: prompt },
+            ],
+          },
+        })
+        write({
           type: "control_request",
           request_id: "private-permission",
           request: {
             subtype: "can_use_tool",
             tool_name: "Bash",
+            tool_use_id: "call_cmd",
             input: prompt,
           },
         })
@@ -179,6 +212,19 @@ if (protocol === "opencode-http") {
       case "control_response": {
         const decision = frame.response.response
         const text = `answer ${decision.behavior} ${decision.updatedInput?.command}`
+        write({
+          type: "user",
+          session_id: id,
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "call_cmd",
+                content: [{ type: "text", text: "approved" }],
+              },
+            ],
+          },
+        })
         write({
           type: "stream_event",
           session_id: id,
@@ -213,6 +259,12 @@ if (protocol === "opencode-http") {
         respond({ disposition: "started" })
         write({ type: "agent_end", willRetry: true })
         write({
+          type: "tool_execution_start",
+          toolName: "bash",
+          toolCallId: "call_cmd",
+          args: prompt,
+        })
+        write({
           type: "extension_ui_request",
           method: "confirm",
           title: prompt.command,
@@ -220,6 +272,13 @@ if (protocol === "opencode-http") {
         })
         break
       case "extension_ui_response":
+        write({
+          type: "tool_execution_end",
+          toolName: "bash",
+          toolCallId: "call_cmd",
+          isError: false,
+          result: { content: [{ type: "text", text: "approved" }] },
+        })
         write({
           type: "message_update",
           assistantMessageEvent: {

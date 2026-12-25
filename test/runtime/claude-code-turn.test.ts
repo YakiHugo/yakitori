@@ -1,4 +1,5 @@
-import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import { openTestMediaStore } from "../support/sqlite-thread-store.ts"
+import { inspectImage } from "../support/inspect-image.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -6,10 +7,7 @@ import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
-import {
-  createToolRegistry,
-  plainToolName,
-} from "../../src/runtime/tools/registry.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
@@ -62,12 +60,6 @@ it.each([
   })
     .png()
     .toBuffer()
-  const image = {
-    type: "image" as const,
-    mediaType: "image/png" as const,
-    data: source.toString("base64"),
-    detail,
-  }
   const bodies: string[] = []
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     if (typeof init?.body !== "string") throw new Error("Expected request body")
@@ -130,27 +122,7 @@ it.each([
     )
   })
   const root = await mkdtemp(join(tmpdir(), "yakitori-claude-code-"))
-  const tools = createToolRegistry([
-    {
-      toolName: plainToolName("inspect"),
-      description: "Inspect",
-      inputSchema: { type: "object" },
-      effect: "observe",
-      approvalRequirement: { kind: "none" },
-      async execute() {
-        return {
-          ok: true,
-          output: "Image",
-          content: "Image",
-          presentation: {
-            toModelContent() {
-              return { content: [image] }
-            },
-          },
-        }
-      },
-    },
-  ])
+  const tools = createToolRegistry([inspectImage(source, detail)])
   const provider = createConfiguredProvider(
     "personal",
     {
@@ -174,10 +146,12 @@ it.each([
     },
     "test",
   )
+  const { store, rolloutAssets } = await openTestMediaStore(root)
   const manager = new ThreadManager({
-    store: await openTestSqliteThreadStore(root),
+    store,
     createTurnProcessor: () =>
       createTurnProcessor({
+        rolloutAssets,
         modelClient: createProviderRegistry({
           personal: provider,
         }).createClient(),
@@ -245,11 +219,19 @@ it.each([
     expect((await sharp(bytes).metadata()).width).toBe(3000)
     expect(bytes).toEqual(source)
     expect(JSON.stringify(second.system)).toContain("Inspect image")
-    const tool = thread
-      .snapshot()
-      .context.history.map((entry) => entry.item)
-      .find((message) => message.role === "tool")
-    expect(tool?.content).toContainEqual(image)
+    const stored = await store.readThread(thread.id)
+    const image = stored?.rollout.flatMap(({ item }) =>
+      item.type === "response_item" && item.item.item.role === "tool"
+        ? item.item.item.content.filter((part) => part.type === "image")
+        : [],
+    )[0]
+    expect(image).toMatchObject({
+      mediaType: "image/png",
+      detail,
+      sizeBytes: source.length,
+    })
+    if (!image?.file) throw new Error("Missing persisted image reference.")
+    expect(await rolloutAssets.read(image.file)).toEqual(source)
   } finally {
     await manager.shutdown()
     await tools.dispose()

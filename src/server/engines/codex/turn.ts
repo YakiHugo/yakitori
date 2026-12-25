@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto"
+import { createTwoFilesPatch } from "diff"
+import type { FileChange } from "../../../protocol/events.ts"
 import type { EngineEvent, EnginePermissionResponse } from "../engine.ts"
 import { EngineRpcError } from "../stdio.ts"
+import {
+  toolActivityEvent,
+  toolCall,
+  type EngineToolActivity,
+} from "../tool-activity.ts"
 import {
   identifier,
   record,
@@ -12,28 +19,92 @@ import {
 type Emit = (event: EngineEvent) => void
 type Item = Record<string, unknown>
 
-function tool(item: Item) {
+function fileChange(change: Item): FileChange {
+  const path = identifier(change.path)
+  const kind = record(change.kind)
+  const value = typeof change.diff === "string" ? change.diff : undefined
+  // Codex sends file contents for adds/deletes and unified hunks for updates.
+  if (kind.type === "add" || kind.type === "delete") {
+    const add = kind.type === "add"
+    return {
+      path,
+      kind: kind.type,
+      ...(value !== undefined && {
+        diff: {
+          format: "unified",
+          truncated: false,
+          text: createTwoFilesPatch(
+            add ? "/dev/null" : path,
+            add ? path : "/dev/null",
+            add ? "" : value,
+            add ? value : "",
+          ),
+        },
+      }),
+    }
+  }
+  const movePath =
+    typeof kind.move_path === "string" ? kind.move_path : undefined
+  const suffix = `\n\nMoved to: ${movePath}`
+  return {
+    kind: "update",
+    path,
+    ...(movePath && { movePath }),
+    ...(value !== undefined && {
+      diff: {
+        format: "unified",
+        truncated: false,
+        text:
+          movePath && value.endsWith(suffix)
+            ? value.slice(0, -suffix.length)
+            : value,
+      },
+    }),
+  }
+}
+
+function tool(
+  item: Item,
+): (EngineToolActivity & { title: string }) | undefined {
   switch (item.type) {
     case "commandExecution":
       return {
         kind: "execute",
         title: String(item.command),
+        input: {
+          command: item.command,
+          ...(typeof item.cwd === "string" && { cwd: item.cwd }),
+        },
         output: item.aggregatedOutput,
       }
-    case "fileChange":
+    case "fileChange": {
+      const changes = rows(item.changes).map(fileChange)
       return {
         kind: "edit",
-        title: rows(item.changes)
-          .map((change) => change.path)
-          .join(", "),
+        title: changes.map((change) => change.path).join(", "),
+        changes,
       }
+    }
     case "mcpToolCall":
-      return { kind: "other", title: `${item.server}: ${item.tool}` }
+      return {
+        name: "call_mcp_tool",
+        title: `${item.server}: ${item.tool}`,
+        input: {
+          serverName: item.server,
+          toolName: item.tool,
+          arguments: item.arguments ?? {},
+        },
+      }
     case "dynamicToolCall":
     case "collabAgentToolCall":
-      return { kind: "other", title: String(item.tool) }
+      return { kind: "other", title: String(item.tool), input: item.arguments }
     case "webSearch":
-      return { kind: "search", title: String(item.query) }
+      return {
+        kind: "search",
+        name: "web_search",
+        title: String(item.query),
+        input: { query: item.query },
+      }
   }
 }
 
@@ -165,22 +236,15 @@ export class CodexTurn {
     const failed =
       ["failed", "declined", "cancelled"].includes(String(item.status)) ||
       (typeof item.exitCode === "number" && item.exitCode !== 0)
-    this.#emit({
-      type: "session.update",
-      turnId,
-      update: {
-        sessionUpdate: started ? "tool_call_update" : "tool_call",
-        toolCallId: `${turnId}:${id}`,
-        title: call.title,
-        kind: call.kind,
-        status: !done ? "in_progress" : failed ? "failed" : "completed",
-        ...(typeof call.output === "string" && {
-          content: [
-            { type: "content", content: { type: "text", text: call.output } },
-          ],
-        }),
-      },
-    })
+    this.#emit(
+      toolActivityEvent(
+        turnId,
+        id,
+        started,
+        !done ? "in_progress" : failed ? "failed" : "completed",
+        call,
+      ),
+    )
   }
 
   get waiting() {
@@ -214,6 +278,19 @@ export class CodexTurn {
       type: "permission.requested",
       requestId,
       turnId: this.turnId,
+      toolCall: toolCall(
+        this.turnId,
+        itemId,
+        command
+          ? {
+              kind: "execute",
+              input: {
+                command: target,
+                ...(typeof params.cwd === "string" && { cwd: params.cwd }),
+              },
+            }
+          : { kind: "edit" },
+      ),
       description: [
         `${command ? (params.kind === "writeStdin" ? "Terminal input" : "Command") : "File changes"}: ${target}`,
         params.cwd,

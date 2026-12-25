@@ -239,6 +239,8 @@ function toolSearchFields(tool: Record<string, unknown>) {
           input.cmd,
           input.Path,
           input.path,
+          input.filePath,
+          input.file_path,
           input.pattern,
           input.query,
           input.url,

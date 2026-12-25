@@ -67,6 +67,7 @@ export function createSessionContext(
     revision: number
     applied: number
     notification?: Promise<void>
+    latest?: Promise<void>
   } = { revision: 0, applied: 0 }
   const recovery = createInputRecovery(
     store,
@@ -164,9 +165,10 @@ export function createSessionContext(
     get().sessionSelectionIntentRevision === selection.revision &&
     get().selection.sessionId === selection.sessionId
 
-  const projectQueuedInputs = (
+  const applyQueue = (
+    selection: SessionSelection,
     items: readonly QueuedInput[],
-    revision = queueReads.revision,
+    revision: number,
   ): void => {
     queueReads.applied = revision
     const pendingInputs = items.map((item) => ({
@@ -183,6 +185,49 @@ export function createSessionContext(
         ),
       },
     }))
+    for (const item of items) {
+      confirmAdmissionRequest(item.input.submissionId)
+      const admission = inputRecoveryMemory.readAdmissionByRequestId(
+        selection.apiBase,
+        selection.sessionId,
+        item.input.submissionId,
+      )
+      if (admission === undefined) continue
+      recovery.recordPromotedContent(admission.content, item.input.content)
+      if (admission.restored)
+        recovery.reconcileRecoveredInput(selection.sessionId, admission.content)
+      inputRecoveryMemory.acknowledgeAdmission(admission)
+    }
+    recovery.syncInputRecoveryNotice(selection.sessionId)
+  }
+
+  function refreshQueue(
+    selection: SessionSelection,
+    source: "replay" | "live",
+  ) {
+    const revision = ++queueReads.revision
+    const current = () =>
+      isCurrentSelection(selection) && revision === queueReads.revision
+    const read = getAppRpcClient(selection.apiBase)
+      .request("session/queue/list", { sessionId: selection.sessionId })
+      .then(
+        ({ items }) => {
+          if (current()) applyQueue(selection, items, revision)
+        },
+        (error: unknown) => {
+          // A failed replay keeps unconfirmed submissions available for retry.
+          if (
+            source === "live" &&
+            current() &&
+            get().message !== UNCONFIRMED_INPUT_NOTICE
+          )
+            set({
+              message: errorMessage(error, "Could not load queued inputs."),
+            })
+        },
+      )
+    queueReads.latest = read
+    return read
   }
 
   const retireRolloutRecovery = (apiBase: string, sessionId: string) => {
@@ -441,7 +486,8 @@ export function createSessionContext(
     pendingCancellations,
     pendingCreateIntents,
     pendingHistoryResets,
-    projectQueuedInputs,
+    applyQueue,
+    refreshQueue,
     providersStore,
     queueReads,
     reconcileRecoveryRollout,

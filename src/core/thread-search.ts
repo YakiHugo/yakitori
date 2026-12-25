@@ -1,3 +1,4 @@
+import { compareRecentSessions } from "../shared/session-order.ts"
 export { literalMatches } from "../shared/literal-matches.ts"
 
 import type { ThreadSummary } from "./rollout.ts"
@@ -10,16 +11,6 @@ export type ThreadSearchOccurrence = Readonly<{
   snippetMatchRange: Readonly<{ start: number; end: number }>
 }>
 
-export function compareThreadSummaries(
-  left: ThreadSummary,
-  right: ThreadSummary,
-): number {
-  return (
-    right.updatedAt.localeCompare(left.updatedAt) ||
-    right.id.localeCompare(left.id)
-  )
-}
-
 export function threadCursor(summary: ThreadSummary): string {
   return JSON.stringify({ updatedAt: summary.updatedAt, id: summary.id })
 }
@@ -31,9 +22,7 @@ export function startAfterThreadCursor(
   if (cursor === undefined) return 0
   const anchor = parseThreadCursor(cursor)
   const index = summaries.findIndex(
-    (summary) =>
-      summary.updatedAt < anchor.updatedAt ||
-      (summary.updatedAt === anchor.updatedAt && summary.id < anchor.id),
+    (summary) => compareRecentSessions(summary, anchor) > 0,
   )
   return index < 0 ? summaries.length : index
 }

@@ -70,26 +70,6 @@ export type WorkspaceGitInfo = Readonly<{
   originUrl?: string
 }>
 
-export type WorkspacePullRequest = Readonly<{
-  number: number
-  title: string
-  state: "OPEN" | "CLOSED" | "MERGED"
-  isDraft: boolean
-  url: string
-  headRefName: string
-  updatedAt: string
-}>
-
-export type GitPullRequestsResponse =
-  | Readonly<{
-      available: true
-      pullRequests: readonly WorkspacePullRequest[]
-    }>
-  | Readonly<{
-      available: false
-      reason: "not_configured" | "unavailable"
-    }>
-
 export type GitDiffResponse = {
   path: string
   text: string

@@ -183,8 +183,9 @@ it("pages persisted, staged and external sessions across equal timestamps and sp
   const put = db.prepare(
     "INSERT INTO sidebar_entries(thread_id,section_id,section_position) VALUES(?,'pinned',?)",
   )
-  put.run(one, 25)
-  put.run(two, 25)
+  // The largest valid position still sorts ahead of unranked entries.
+  put.run(one, Number.MAX_SAFE_INTEGER)
+  put.run(two, Number.MAX_SAFE_INTEGER)
   put.run(three, null)
   put.run(four, null)
   put.run(six, 3)

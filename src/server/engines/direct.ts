@@ -11,6 +11,11 @@ import {
 } from "./engine.ts"
 import type { EngineCommand } from "./stdio.ts"
 import type { DirectComputer, OpenDirectComputer } from "./direct-computer.ts"
+import {
+  toolActivityEvent,
+  toolCall,
+  type EngineToolActivity,
+} from "./tool-activity.ts"
 
 export type Launch = (cwd?: string) => Promise<EngineCommand>
 export type Bind = Parameters<EngineAdapter["bind"]>[0]
@@ -95,35 +100,25 @@ export class DirectTurn {
 
   tool(
     key: string,
-    title: string,
     status: "in_progress" | "completed" | "failed",
-    output?: unknown,
+    activity: EngineToolActivity,
   ) {
     if (this.ended) return
     const started = this.#tools.has(key)
     this.#tools.add(key)
-    this.#emit({
-      type: "session.update",
-      turnId: this.id,
-      update: {
-        sessionUpdate: started ? "tool_call_update" : "tool_call",
-        toolCallId: `${this.id}:${key}`,
-        status,
-        ...(title && { title }),
-        ...(typeof output === "string" && {
-          content: [
-            { type: "content", content: { type: "text", text: output } },
-          ],
-        }),
-      },
-    })
+    this.#emit(toolActivityEvent(this.id, key, started, status, activity))
   }
 
   get waiting() {
     return this.#approvals.size > 0
   }
 
-  ask(key: string, description: string, answer: Answer) {
+  ask(
+    key: string,
+    description: string,
+    answer: Answer,
+    tool?: EngineToolActivity & { key: string },
+  ) {
     if (
       this.ended ||
       [...this.#approvals.values()].some((item) => item.key === key)
@@ -136,6 +131,7 @@ export class DirectTurn {
       requestId,
       description,
       turnId: this.id,
+      ...(tool && { toolCall: toolCall(this.id, tool.key, tool) }),
       options: [
         { id: "accept", kind: "allow_once", label: "Allow once" },
         { id: "decline", kind: "reject_once", label: "Decline" },

@@ -38,6 +38,7 @@ it("selects the native parent and focuses the same child on repeated opens", asy
   client.respond = async (method) => {
     if (method === "session/summary")
       return { ...activity, placement: "side", parentSessionId: "parent" }
+    if (method === "session/queue/list") return { items: [] }
     return {}
   }
   await openCompletion(target)
@@ -50,8 +51,11 @@ it("selects the native parent and focuses the same child on repeated opens", asy
 })
 
 it("opens the promoted conversation in the main view when its old parent is gone", async () => {
-  client.respond = async (method) =>
-    method === "session/summary" ? activity : {}
+  client.respond = async (method) => {
+    if (method === "session/summary") return activity
+    if (method === "session/queue/list") return { items: [] }
+    return {}
+  }
   await openCompletion(target)
   expect(useSessionStore.getState().selection.sessionId).toBe("side")
   expect(useWorkspaceStore.getState().tabs).toHaveLength(0)

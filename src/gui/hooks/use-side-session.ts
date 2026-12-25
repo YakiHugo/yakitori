@@ -8,14 +8,14 @@ import {
   appendTurnActivityPage,
   type ExecutionViewState,
   projectExecutionView,
-  reduceExecutionView,
 } from "../../shared/execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 import {
-  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
-  reduceSessionExecution,
+  readEarlierTurns,
+  readTurnActivity,
+  reduceSessionStream,
 } from "../lib/session-turn-history.ts"
 import { openEngineSessionStream } from "../store/engine-session-stream.ts"
 
@@ -58,10 +58,17 @@ export function useSideSession(
   const [streamGeneration, setStreamGeneration] = useState(0)
   const currentNative = useRef(native)
   currentNative.current = native
-  const reading = useRef(false)
+  const historyReads = useRef({ loading: false })
   const streamTarget = useRef({ id, engineId, streamGeneration })
 
   useEffect(() => {
+    // A replacement snapshot may reuse the same cursor. An older page must
+    // neither block the new read nor clear its loading state when it settles.
+    const resetReads = () => {
+      historyReads.current = { loading: false }
+      setLoading(false)
+    }
+    resetReads()
     const targetChanged =
       streamTarget.current.id !== id ||
       streamTarget.current.engineId !== engineId
@@ -118,9 +125,20 @@ export function useSideSession(
     const unsubscribe = client.subscribeToQueueChanges((changed) => {
       if (changed === id) void refreshQueue()
     })
+    const updateView = (action: Parameters<typeof reduceSessionStream>[2]) => {
+      if (!current) return
+      setNative(
+        (state) =>
+          state && {
+            ...state,
+            ...reduceSessionStream(state.session, state.execution, action),
+          },
+      )
+    }
     const stream = client.openSessionStream(id, 0, {
       onSnapshot(snapshot) {
         if (!current) return
+        resetReads()
         const session = snapshot.session
         const previousRolloutId = currentNative.current?.session.rolloutId
         if (
@@ -143,35 +161,11 @@ export function useSideSession(
         })
         setError(undefined)
       },
-      onEvent(event) {
-        if (!current) return
-        setNative(
-          (state) =>
-            state && {
-              ...state,
-              session: applyDurableSessionDetail(state.session, event),
-              execution: reduceSessionExecution(state.execution, {
-                type: "durable",
-                event,
-              }),
-            },
-        )
-      },
-      onTransient(event) {
-        if (current)
-          setNative(
-            (state) =>
-              state && {
-                ...state,
-                execution: reduceExecutionView(state.execution, {
-                  type: "transient",
-                  event,
-                }),
-              },
-          )
-      },
+      onEvent: (event) => updateView({ type: "durable", event }),
+      onTransient: (event) => updateView({ type: "transient", event }),
       onHistoryReset() {
         if (!current) return
+        resetReads()
         queueRevision++
         setQueued([])
         setNative(undefined)
@@ -187,6 +181,7 @@ export function useSideSession(
     })
     return () => {
       current = false
+      historyReads.current = { loading: false }
       unsubscribe()
       stream.close()
     }
@@ -195,26 +190,25 @@ export function useSideSession(
   const loadEarlier = useCallback(
     async (options?: { beforePrepend(): void }) => {
       const current = currentNative.current
-      if (reading.current || !current || current.before === undefined || !id)
+      const reads = historyReads.current
+      if (reads.loading || !current || current.before === undefined || !id)
         return false
       const { before, session } = current
-      reading.current = true
+      reads.loading = true
       setLoading(true)
       try {
-        const page = await client.request("session/turns/list", {
+        const page = await readEarlierTurns(client, {
           sessionId: id,
           rolloutId: session.rolloutId,
-          view: "summary",
           before,
         })
-        if (page.view !== "summary")
-          throw new Error("Expected a session summary page.")
         if (
+          historyReads.current !== reads ||
           currentNative.current?.session.rolloutId !== session.rolloutId ||
           currentNative.current.before !== before
         )
           return false
-        const earlier = sidePage(session, page.turns, page.nextBefore)
+        const earlier = sidePage(session, page.turns, page.historyBefore)
         options?.beforePrepend()
         setNative((state) =>
           state?.session.rolloutId === session.rolloutId &&
@@ -228,11 +222,11 @@ export function useSideSession(
         )
         return true
       } catch (cause) {
-        setError(String(cause))
+        if (historyReads.current === reads) setError(String(cause))
         return false
       } finally {
-        reading.current = false
-        setLoading(false)
+        reads.loading = false
+        if (historyReads.current === reads) setLoading(false)
       }
     },
     [client, id],
@@ -243,13 +237,15 @@ export function useSideSession(
     const before = native.execution.deferredTurnActivity[turnId]
     if (before === undefined || before === "loaded") return
     const { rolloutId } = native.session
+    const reads = historyReads.current
     try {
-      const page = await client.request("session/turn/activity", {
+      const page = await readTurnActivity(client, {
         sessionId: id,
         rolloutId,
         turnId,
-        ...(typeof before === "number" ? { before } : {}),
+        before,
       })
+      if (historyReads.current !== reads) return
       setNative((state) =>
         state?.session.rolloutId === rolloutId &&
         state.execution.deferredTurnActivity[turnId] === before
@@ -265,7 +261,7 @@ export function useSideSession(
           : state,
       )
     } catch (cause) {
-      setError(String(cause))
+      if (historyReads.current === reads) setError(String(cause))
     }
   }
 

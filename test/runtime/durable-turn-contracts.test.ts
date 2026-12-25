@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentThread } from "../../src/core/agent-thread.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
@@ -52,6 +53,84 @@ afterEach(async () => {
 })
 
 describe("durable Turn execution contracts", () => {
+  it.each([
+    "assistant",
+    "tool",
+  ] as const)("stops at a rejected %s journal entry without dispatching or repeating an unrecorded action", async (role) => {
+    const failedWrite = deferred()
+    let requests = 0
+    const stream: StreamFn = async function* () {
+      requests++
+      const first = {
+        type: "tool_call" as const,
+        id: "change",
+        name: "save",
+        input: {},
+      }
+      yield { type: "output_item", itemId: "early", content: [first] }
+      await failedWrite.promise
+      // Even a provider that ignores cancellation cannot trigger another write.
+      const late = { ...first, id: "late" }
+      yield { type: "output_item", itemId: "late", content: [late] }
+      yield {
+        type: "response",
+        response: {
+          stopReason: ModelStopReason.ToolUse,
+          content: [first, late],
+        },
+      }
+    }
+    const effects: string[] = []
+    const runtime = await createRuntime(stream, [
+      {
+        ...tool("save"),
+        effect: "mutate",
+        async execute() {
+          effects.push("saved")
+          return { ok: true, content: "saved", output: "saved" }
+        },
+      },
+    ])
+    using db = new DatabaseSync(join(runtime.root, "sessions.sqlite"))
+    db.exec(`CREATE TRIGGER fail_record BEFORE INSERT ON session_events
+        WHEN NEW.event_type = 'response_item' AND json_extract(NEW.payload, '$.item.item.role') = '${role}'
+        BEGIN SELECT RAISE(ABORT, 'journal write failed'); END`)
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("apply", "write_failure"))
+    const events = await throughTerminal(thread, (event) => {
+      if (event.type === "session.error" && event.operation === "persistence")
+        failedWrite.resolve()
+    })
+    expect(events.at(-1)?.type).toBe("turn.failed")
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "session.error",
+        operation: "persistence",
+      }),
+    )
+    expect(requests).toBe(1)
+    const history = thread.snapshot().context.history
+    expect(history.some((item) => item.item.role === role)).toBe(false)
+    if (role === "tool")
+      expect(thread.agentStatus).toMatchObject({
+        errored: expect.stringContaining("may already have taken effect"),
+      })
+    expect(
+      history.flatMap(({ item }) =>
+        item.role === "assistant"
+          ? item.content
+              .filter((block) => block.type === "tool_call")
+              .map((call) => call.id)
+          : [],
+      ),
+    ).toEqual(role === "tool" ? ["change"] : [])
+    await runtime.manager.shutdown()
+    const reopened = await createRuntime(stream)
+    const resumed = await reopened.manager.resumeThread(thread.id)
+    expect(resumed?.snapshot().context.history).toEqual(history)
+    expect(effects).toEqual(role === "tool" ? ["saved"] : [])
+  })
+
   it("appends screenshots without rewriting any previous model input or losing the originals", async () => {
     const screenshotCalls = [
       "first",
@@ -1372,11 +1451,15 @@ function input(text: string, submissionId: string): SubmitTurnInput {
 
 const terminalEvents = ["turn.completed", "turn.interrupted", "turn.failed"]
 
-async function throughTerminal(thread: AgentThread) {
+async function throughTerminal(
+  thread: AgentThread,
+  observe?: (event: SessionEvent) => void,
+) {
   const events: SessionEvent[] = []
   for (;;) {
     const event = await thread.nextEvent()
     assert(event !== undefined, "Session ended before its terminal event")
+    observe?.(event)
     events.push(event)
     if (terminalEvents.includes(event.type)) return events
   }

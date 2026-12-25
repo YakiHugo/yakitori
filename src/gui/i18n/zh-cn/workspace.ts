@@ -243,7 +243,6 @@ export const zhCNWorkspace = {
   "Loading files…": "正在加载文件…",
   "Loading PDF viewer…": "正在加载 PDF 查看器…",
   "Loading PDF…": "正在加载 PDF…",
-  "Loading pull requests…": "正在加载拉取请求…",
   "Loading subagents…": "正在加载子代理…",
   "Loading trace": "正在加载执行记录",
   "Loading usage limits…": "正在加载用量限额…",
@@ -263,8 +262,6 @@ export const zhCNWorkspace = {
   "No completed provider turn in this session yet.":
     "此会话暂无已完成的模型请求。",
   "No conversation selected": "未选择对话",
-  "No current or historical PRs for this session branch.":
-    "此会话分支暂无当前或历史拉取请求。",
   "No delegated tasks yet.": "暂无委派任务。",
   "No execution yet.": "暂无执行记录。",
   "No files found.": "未找到文件。",
@@ -302,8 +299,6 @@ export const zhCNWorkspace = {
   "Plain text": "纯文本",
   "Pointer position": "指针位置",
   "Possibly cached": "可能已缓存",
-  "PR status is unavailable. Install and sign in to GitHub CLI to load current and historical PRs.":
-    "无法获取拉取请求状态。请安装并登录 GitHub CLI，以加载当前和历史拉取请求。",
   "Presentation preview is partial.": "仅预览部分演示文稿。",
   Preview: "预览",
   "Preview is incomplete. Missing markup may affect the layout.":
@@ -314,7 +309,6 @@ export const zhCNWorkspace = {
   "Previous slide": "上一张幻灯片",
   "Provider-reported cached input tokens / all input tokens":
     "服务商报告的输入缓存 token 数 / 输入 token 总数",
-  "Pull requests": "拉取请求",
   "Raw cell values are shown. Dates, percentages, and formulas may look different in Excel.":
     "这里显示单元格的原始值。日期、百分比和公式在 Excel 中的显示可能不同。",
   "Read only": "只读",

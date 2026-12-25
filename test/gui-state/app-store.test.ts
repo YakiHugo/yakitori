@@ -703,7 +703,8 @@ describe("app store event stream", () => {
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
-    fakeRef.current.respond = () => ({ status: "requested" })
+    fakeRef.current.respond = (method) =>
+      method === "session/turn/cancel" ? { status: "requested" } : notFound()
     await useSessionStore.getState().cancelTurn("turn_1")
     stream?.disconnect(new Error("connection lost"))
     expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
@@ -779,7 +780,8 @@ describe("app store event stream", () => {
     })
     fakeRef.current.streams[0]?.emitReady()
     const oldResponse = deferredResponse()
-    fakeRef.current.respond = () => oldResponse.promise
+    fakeRef.current.respond = (method) =>
+      method === "session/turn/cancel" ? oldResponse.promise : notFound()
     const oldCancel = useSessionStore.getState().cancelTurn("turn_1")
     await useSessionStore.getState().selectSession("session_2")
     emitSnapshot(fakeRef.current.streams[1], {
@@ -5302,6 +5304,52 @@ function requestedInputContent(requestId: string): InputContent {
   if (!request) throw new Error("Missing test input request")
   return structuredClone((request.params as { content: InputContent }).content)
 }
+
+it("never restores an already queued draft from a superseded reconnect read", async () => {
+  await useSessionStore.getState().selectSession("session_1")
+  const stream = fakeRef.current.streams[0]
+  emitSnapshot(stream)
+  const started = Promise.withResolvers<void>()
+  const older = deferredResponse()
+  const newer = deferredResponse()
+  fakeRef.current.respond = (method) => {
+    if (method !== "session/queue/list") return notFound()
+    started.resolve()
+    return older.promise
+  }
+  const pending = inputRecoveryMemory.reserveAdmission({
+    apiBase: "http://api.test",
+    sessionId: "session_1",
+    content: inputFixture(inputParts("already queued")),
+  })
+  stream?.emitReady()
+  await started.promise
+  fakeRef.current.respond = (method) =>
+    method === "session/queue/list" ? newer.promise : notFound()
+  const drafts: unknown[] = []
+  const unsubscribe = useSessionStore.subscribe(({ promptDraft }) => {
+    if (promptDraft !== undefined) drafts.push(promptDraft)
+  })
+  try {
+    const latest = useSessionStore.getState().refreshQueuedInputs()
+    older.resolve({ items: [] })
+    newer.resolve({
+      items: [
+        {
+          id: "queued_1",
+          sessionId: "session_1",
+          input: { submissionId: pending.requestId, content: pending.content },
+          createdAt: sessionDetail.createdAt,
+        },
+      ],
+    })
+    await latest
+    expect(useSessionStore.getState().queuedItems).toHaveLength(1)
+    expect(drafts).toEqual([])
+  } finally {
+    unsubscribe()
+  }
+})
 
 it("ignores a superseded queue read failure after the latest queue refresh succeeds", async () => {
   const older = deferredResponse()

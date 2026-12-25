@@ -246,7 +246,7 @@ export function bindComputerTool(
   currentOwner: () => ComputerUseOwner | undefined,
   nativeHelper = false,
 ): RuntimeTool {
-  const read = tool.toolName.name === "observe"
+  const name = tool.toolName.name
   const requirement = tool.approvalRequirement
   return {
     ...tool,
@@ -267,47 +267,41 @@ export function bindComputerTool(
       const owner = currentOwner()
       if (!owner || owner.turnId !== context.turnId)
         throw new Error("Computer tool has no owning task.")
-      if (
-        (read || nativeHelper) &&
-        isJsonObject(input) &&
-        context.documentReading?.images !== true &&
-        requestsComputerImage(tool.toolName.name, input)
-      ) {
-        const message =
-          "No action was sent. This model cannot receive images. Use mode=ax for observations, after=ax for input, or read non-image clipboard formats."
-        return {
+      return runComputerOperation<ToolExecutionResult>(
+        control,
+        owner,
+        name,
+        input,
+        (!nativeHelper && name !== "observe") ||
+          context.documentReading?.images === true,
+        async () => {
+          const result = await tool.execute(input, context)
+          if (
+            nativeHelper &&
+            name !== "observe" &&
+            !result.ok &&
+            (result.code === "invalid_mcp_result" ||
+              result.code === "invalid_mcp_media")
+          )
+            return {
+              ...result,
+              code: "computer_input_unconfirmed",
+              message: unconfirmed,
+              content: unconfirmed,
+              desktopFailureCodes: ["computer_input_unconfirmed"],
+            }
+          return nativeHelper ? withNativeDiagnostics(result) : result
+        },
+        (code, message) => ({
           ok: false,
-          code: "unsupported_model",
-          content: message,
-          message,
-        }
-      }
-      const refusal = control.acquire(owner, read ? "observe" : "input")
-      if (refusal) {
-        const message = {
-          computer_taken_over:
-            "The user took over the computer. Reconnect computer use before another action.",
-          computer_disconnected:
-            "Computer use is disconnected. Reconnect before another action.",
-          computer_cleanup_pending:
-            "Computer input cleanup is unconfirmed. Wait for the owning turn to confirm cleanup.",
-          computer_busy:
-            "Computer use is busy in another operation. Wait for it to finish before retrying.",
-        }[refusal]
-        return {
-          ok: false,
-          code: refusal,
+          code,
           message,
           content: message,
-          desktopFailureCodes: [refusal],
-        }
-      }
-      try {
-        const result = await tool.execute(input, context)
-        return nativeHelper ? withNativeDiagnostics(result) : result
-      } finally {
-        if (read) control.finishObservation(owner)
-      }
+          ...(code === "unsupported_model"
+            ? {}
+            : { desktopFailureCodes: [code] }),
+        }),
+      )
     },
   }
 }

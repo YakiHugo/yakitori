@@ -4,6 +4,7 @@ import { createRequestId } from "../../protocol/request-id.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
+import { nativeInputRoute, submitNativeInput } from "../conversation-submission.ts"
 import { reduceExecutionView } from "../execution-view.ts"
 import { translate } from "../i18n/use-translation.ts"
 import { trimInputDraft } from "../input-draft.ts"
@@ -15,9 +16,13 @@ import {
 } from "../input-recovery-memory.ts"
 import { rememberGoalReviewer } from "../lib/goal-reviewer.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import {
+  answerNativePermission,
+  cancelConversationTurn,
+  nativeQueue,
+} from "../lib/conversation-actions.ts"
 import type { SessionContext } from "./session-context.ts"
 import {
-  errorMessage,
   firstInputDraftSessionId,
   resolveEffectiveModel,
   type SessionStoreActions,
@@ -50,7 +55,7 @@ export function createSessionTurnActions(
     applyGoal,
     authoritativeTurnRevisions,
     authoritativeTurns,
-    confirmAdmissionRequest,
+    applyQueue,
     currentSelection,
     dismissSessionQuestions,
     get,
@@ -61,10 +66,9 @@ export function createSessionTurnActions(
     isCurrentSelection,
     pendingCancellations,
     pendingCreateIntents,
-    projectQueuedInputs,
+    refreshQueue,
     providersStore,
     queueReads,
-    reconcileRecoveredInput,
     recordPromotedContent,
     rejectedAdmissions,
     releaseUnsentSession,
@@ -91,28 +95,6 @@ export function createSessionTurnActions(
       : queueReads.notification
   }
 
-  function applyQueue(
-    selection: SessionSelection,
-    items: RpcMethodResponses["session/queue/list"]["items"],
-    revision: number,
-  ): void {
-    projectQueuedInputs(items, revision)
-    for (const item of items) {
-      confirmAdmissionRequest(item.input.submissionId)
-      const admission = inputRecoveryMemory.readAdmissionByRequestId(
-        selection.apiBase,
-        selection.sessionId,
-        item.input.submissionId,
-      )
-      if (admission === undefined) continue
-      recordPromotedContent(admission.content, item.input.content)
-      if (admission.restored)
-        reconcileRecoveredInput(selection.sessionId, admission.content)
-      inputRecoveryMemory.acknowledgeAdmission(admission)
-    }
-    syncInputRecoveryNotice(selection.sessionId)
-  }
-
   return {
     admitInput: async (parts, mode = "auto") => {
       const excerpts = get().promptExcerpts
@@ -120,11 +102,11 @@ export function createSessionTurnActions(
       const clearsSubmittedDraft =
         submittedDraft !== undefined &&
         sameResolvedDraft(trimInputDraft(submittedDraft), parts)
-      const queueAdmission =
-        mode === "queue" && get().execution.activeTurnId !== undefined
+      const route = nativeInputRoute(mode, get().execution.activeTurnId, "auto")
+      const queueAdmission = route === "queue"
       const content: InputContent = inputContent(
         parts,
-        { ...(excerpts.length ? { references: excerpts } : {}) }.references,
+        excerpts.length ? excerpts : undefined,
       )
       const text = inputContentText(content)
       if (text === COMPACT_DIRECTIVE && excerpts.length > 0) return
@@ -302,20 +284,12 @@ export function createSessionTurnActions(
             let response: RpcMethodResponses["session/input"]
             try {
               // Every explicit send is a new input; old IDs remain for history checks.
-              response = await getAppRpcClient(selection.apiBase).request(
-                queueAdmission ? "session/input/queue" : "session/input",
-                {
-                  sessionId: selection.sessionId,
-                  requestId: pendingAdmission.requestId,
-                  content: pendingAdmission.content,
-                  ...(pendingAdmission.modelSelection === undefined
-                    ? {}
-                    : { modelSelection: pendingAdmission.modelSelection }),
-                },
+              response = await submitNativeInput(
+                getAppRpcClient(selection.apiBase),
+                selection.sessionId,
+                pendingAdmission,
+                route,
               )
-              if (response.requestId !== pendingAdmission.requestId) {
-                throw new Error("Admission response did not match the request.")
-              }
             } catch (error) {
               // The rollout event can arrive before the RPC fails and before
               // navigation. It remains authoritative after the view changes.
@@ -507,13 +481,11 @@ export function createSessionTurnActions(
       const acknowledged = await runTask(
         async () => {
           try {
-            await getAppRpcClient(get().apiBase).request(
-              "session/turn/cancel",
-              {
-                sessionId: selection.sessionId,
-                turnId,
-                reason: "user_cancel",
-              },
+            await cancelConversationTurn(
+              getAppRpcClient(selection.apiBase),
+              "native",
+              selection.sessionId,
+              turnId,
             )
           } catch (error) {
             if (
@@ -534,26 +506,7 @@ export function createSessionTurnActions(
 
     refreshQueuedInputs: async () => {
       const selection = currentSelection()
-      if (!selection) return
-      const revision = ++queueReads.revision
-      try {
-        const { items } = await getAppRpcClient(get().apiBase).request(
-          "session/queue/list",
-          { sessionId: selection.sessionId },
-        )
-        if (!isCurrentSelection(selection) || revision !== queueReads.revision)
-          return
-        applyQueue(selection, items, revision)
-      } catch (error) {
-        if (
-          isCurrentSelection(selection) &&
-          revision === queueReads.revision &&
-          get().message !== UNCONFIRMED_INPUT_NOTICE
-        )
-          set({
-            message: errorMessage(error, "Could not load queued inputs."),
-          })
-      }
+      if (selection) await refreshQueue(selection, "live")
     },
 
     updateQueuedInput: async (inputId, parts) => {
@@ -561,19 +514,13 @@ export function createSessionTurnActions(
       if (!selection) return false
       const item = get().queuedItems.find((entry) => entry.id === inputId)
       if (item === undefined) return false
-      const requestId = createRequestId()
       return runTask(
         async () => {
           const notification = queueReads.notification
-          await getAppRpcClient(get().apiBase).request("session/queue/update", {
-            sessionId: selection.sessionId,
-            inputId,
-            requestId,
-            content: inputContent(parts, item.input.content.references),
-            ...(item.input.modelSelection === undefined
-              ? {}
-              : { modelSelection: item.input.modelSelection }),
-          })
+          await nativeQueue(
+            getAppRpcClient(selection.apiBase),
+            selection.sessionId,
+          ).update(item, parts)
           await refreshAfterQueueWrite(selection, notification)
         },
         () => isCurrentSelection(selection),
@@ -587,13 +534,10 @@ export function createSessionTurnActions(
       const revision = ++queueReads.revision
       const completed = await runTask(
         async () => {
-          const { items } = await getAppRpcClient(selection.apiBase).request(
-            "session/queue/reorder",
-            {
-              sessionId: selection.sessionId,
-              inputIds,
-            },
-          )
+          const { items } = await nativeQueue(
+            getAppRpcClient(selection.apiBase),
+            selection.sessionId,
+          ).reorder(inputIds)
           // A notification read may already be in flight. Use this result
           // immediately unless a newer snapshot has actually been applied.
           if (isCurrentSelection(selection) && queueReads.applied < revision)
@@ -616,10 +560,10 @@ export function createSessionTurnActions(
       await runTask(
         async () => {
           const notification = queueReads.notification
-          await getAppRpcClient(get().apiBase).request("session/queue/start", {
-            sessionId: selection.sessionId,
-            inputId,
-          })
+          await nativeQueue(
+            getAppRpcClient(selection.apiBase),
+            selection.sessionId,
+          ).start(inputId)
           await refreshAfterQueueWrite(selection, notification)
         },
         () => isCurrentSelection(selection),
@@ -638,14 +582,10 @@ export function createSessionTurnActions(
         async () => {
           try {
             const notification = queueReads.notification
-            await getAppRpcClient(get().apiBase).request(
-              "session/input/cancel",
-              {
-                sessionId: selection.sessionId,
-                inputId,
-                reason: "user_cancel",
-              },
-            )
+            await nativeQueue(
+              getAppRpcClient(selection.apiBase),
+              selection.sessionId,
+            ).cancel(inputId)
             await refreshAfterQueueWrite(selection, notification)
           } catch (error) {
             if (
@@ -681,14 +621,11 @@ export function createSessionTurnActions(
       }))
       const completed = await runTask(
         async () => {
-          // Answering the server→client request replaces the old resolve
-          // POST; the confirmation still arrives through the event stream.
-          getAppRpcClient(get().apiBase).answerPermission(permissionRequestId, {
+          answerNativePermission(
+            getAppRpcClient(selection.apiBase),
+            permissionRequestId,
             behavior,
-            reason: {
-              kind: behavior === "allow" ? "user_allowed" : "user_denied",
-            },
-          })
+          )
         },
         () => isCurrentSelection(selection),
       )

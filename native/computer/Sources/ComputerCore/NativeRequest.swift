@@ -30,7 +30,9 @@ private final class NativeReply<Value>: @unchecked Sendable {
     }
 }
 
-func nativeRequest<Value>(timeout: TimeInterval = 8, start: (@escaping (Result<Value, Error>) -> Void) -> Void) async throws -> Value {
+let nativeRequestTimeout: TimeInterval = 8
+
+func nativeRequest<Value>(timeout: TimeInterval = nativeRequestTimeout, start: (@escaping (Result<Value, Error>) -> Void) -> Void) async throws -> Value {
     let reply = NativeReply<Value>()
     // Bound a stuck OS request, not task duration. Cancellation remains immediate.
     let deadline = DispatchWorkItem { reply.finish(.failure(ComputerFailure("native_timeout", "macOS did not finish the native request. It may still complete; inspect the application state before retrying."))) }

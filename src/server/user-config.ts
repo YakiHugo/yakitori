@@ -476,7 +476,7 @@ function configurationValue(value: unknown): TomlValue {
   )
 }
 
-async function withConfigWriteLock<T>(
+export async function withConfigWriteLock<T>(
   configPath: string,
   write: () => Promise<T>,
 ): Promise<T> {

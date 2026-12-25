@@ -11,6 +11,7 @@ const guardrailCodes = new Set([
   "permission_required",
   "screen_locked",
   "computer_cleanup_pending",
+  "computer_input_unconfirmed",
   "computer_taken_over",
   "hover_cleanup_failed",
   "restoration_failed",

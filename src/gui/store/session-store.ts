@@ -9,6 +9,7 @@ import {
 } from "../execution-view.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { inputRecoveryMemory } from "../input-recovery-memory.ts"
+import { revertNativeInput } from "../lib/conversation-actions.ts"
 import {
   ApiRequestError,
   type AppRpcClient,
@@ -52,7 +53,7 @@ import {
   sessionListKey,
   withGoal,
 } from "./sidebar-store.ts"
-import { removeThreadScope } from "./thread-scope-store.ts"
+import { removeConversationScopes } from "./thread-scope-store.ts"
 import type { createUiOverlayStore } from "./ui-overlay-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 export function createSessionStores(
@@ -763,29 +764,21 @@ export function createSessionStores(
 
         const completed = await runTask(
           async () => {
-            const response = await getAppRpcClient(current.apiBase).request(
-              "session/revert",
+            const revised = await revertNativeInput(
+              getAppRpcClient(current.apiBase),
               {
                 sessionId: sourceSelection.sessionId,
                 atInputId,
                 reason,
-                ...(content === undefined
-                  ? {}
-                  : {
-                      content,
-                    }),
-                ...(reason !== "edit" || sourceModelSelection === undefined
-                  ? {}
-                  : { modelSelection: sourceModelSelection }),
+                content,
+                modelSelection: sourceModelSelection,
               },
             )
             if (get().apiBase !== current.apiBase) return
             invalidateSessionHistory(current.apiBase, current.sessionId)
             const goal = goalSnapshots.get(current.sessionId)
             const session =
-              goal === undefined
-                ? response.session
-                : withGoal(response.session, goal.goal)
+              goal === undefined ? revised : withGoal(revised, goal.goal)
             summarySnapshots.set(current.sessionId, session)
             sidebarStore.setState((sidebar) => ({
               sessionsByProject: replaceSessionSummaryInLists(
@@ -848,8 +841,7 @@ export function createSessionStores(
               const removedThreadId =
                 get().sessionThreadIds[sessionId] ?? sessionId
               useWorkspaceStore.getState().removeSession(removedThreadId)
-              removeThreadScope(removedThreadId)
-              removeThreadScope(`${get().apiBase}:${removedThreadId}`)
+              removeConversationScopes(get().apiBase, removedThreadId)
               const viewKey = executionViewKey(get().apiBase, sessionId)
               get().streamCache.backgroundStreams.drop(viewKey)
               get().streamCache.executionViews.delete(viewKey)
