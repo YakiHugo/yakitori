@@ -7,6 +7,7 @@ import type {
   WorkspaceGitStats,
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
+  WorkspaceReadHtmlResponse,
   WorkspaceReadMediaResponse,
   WorkspaceReadResponse,
   WorkspaceWriteResponse,
@@ -26,6 +27,7 @@ export type {
   WorkspaceWriteResponse,
 } from "../protocol/workspace.ts"
 
+import { isUtf8 } from "node:buffer"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
@@ -52,7 +54,7 @@ const MAX_FILE_LINES = 1_000
 const MAX_FILE_BYTES = 256 * 1024
 // A 16 MiB file expands to ~21 MiB in base64, with further copies during JSON
 // serialization. Bound each preview to keep a single RPC from exhausting memory.
-// Office compressed input shares this bound; its parser limits expanded XML.
+// HTML and compressed Office input share this bound. Office also limits expanded XML.
 const MAX_PREVIEW_INPUT_BYTES = 16 * 1024 * 1024
 const MAX_GIT_BYTES = 1024 * 1024
 // Complete editor documents share the tool writer's memory safety boundary.
@@ -207,6 +209,109 @@ export async function readWorkspaceMediaFile(input: {
   }))
 }
 
+export async function readWorkspaceHtmlFile(input: {
+  cwd: string
+  path: string
+}): Promise<WorkspaceReadHtmlResponse> {
+  const cwd = await workspaceRoot(input.cwd)
+  const target = await workspacePath(cwd, input.path)
+  if (!/\.html?$/i.test(input.path) || !/\.html?$/i.test(target))
+    throw new WorkspaceError("Only HTML files can be previewed as HTML.")
+  const content = await withWorkspaceFileSnapshot(
+    input,
+    cwd,
+    target,
+    "html",
+    (bytes) => {
+      if (bytes.includes(0) || !isUtf8(bytes))
+        throw new WorkspaceError("HTML preview requires a UTF-8 text file.")
+      return bytes.toString("utf8")
+    },
+  )
+  return embedHtmlAssets(dirname(target), content)
+}
+
+function htmlAssetMime(tag: string, extension: string): string | undefined {
+  if (tag === "script" && (extension === ".js" || extension === ".mjs"))
+    return "text/javascript"
+  if (tag === "link" && extension === ".css") return "text/css"
+  if (tag !== "img") return
+  const mime = binaryPreviewMime(extension)
+  return mime?.startsWith("image/") ? mime : undefined
+}
+
+const unavailableAssetErrors = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "ELOOP",
+  "ENAMETOOLONG",
+])
+
+// Snapshot only resources declared in the file. Running scripts (including
+// remote scripts) never get a directory URL or a bridge to the filesystem.
+async function embedHtmlAssets(
+  cwd: string,
+  content: string,
+): Promise<WorkspaceReadHtmlResponse> {
+  if (!/<(?:link|script|img)\s/i.test(content)) return { content }
+  const { load } = await import("cheerio")
+  const $ = load(content)
+  if ($("base[href]").length) return { content }
+  let changed = false
+  let remaining = MAX_PREVIEW_INPUT_BYTES - Buffer.byteLength(content)
+  // Bound filesystem probes even when a document lists many missing files.
+  const assets = $('script[src], link[rel~="stylesheet" i][href], img[src]')
+  for (const element of assets.slice(0, MAX_DIRECTORY_ENTRIES)) {
+    if (remaining <= 0) break
+    const attribute = element.name === "link" ? "href" : "src"
+    const url = $(element).attr(attribute)?.trim()
+    if (!url || /^[a-z][a-z\d+.-]*:|^[/\\]/i.test(url)) continue
+    let path: string
+    try {
+      path = decodeURIComponent(url.split(/[?#]/, 1)[0] ?? "")
+    } catch (error) {
+      if (error instanceof URIError) continue
+      throw error
+    }
+    if (
+      /[\\:\0]/.test(path) ||
+      path.split("/").some((part) => part !== "." && part.startsWith("."))
+    )
+      continue
+    const mimeType = htmlAssetMime(element.name, extname(path).toLowerCase())
+    if (!mimeType) continue
+    try {
+      const target = await workspacePath(cwd, path)
+      if (target !== resolve(cwd, path)) continue
+      const bytes = await withWorkspaceFileSnapshot(
+        { cwd, path },
+        cwd,
+        target,
+        "html",
+        (bytes) => bytes,
+        remaining,
+      )
+      remaining -= bytes.length
+      $(element).attr(
+        attribute,
+        `data:${mimeType};base64,${bytes.toString("base64")}`,
+      )
+      changed = true
+    } catch (error) {
+      // A missing or unavailable dependency should not blank the whole page.
+      if (error instanceof WorkspaceError) continue
+      if (
+        unavailableAssetErrors.has((error as NodeJS.ErrnoException).code ?? "")
+      )
+        continue
+      throw error
+    }
+  }
+  return changed ? { content, withLocalAssets: $.html() } : { content }
+}
+
 export async function readWorkspaceOfficeFile(input: {
   cwd: string
   path: string
@@ -298,8 +403,9 @@ async function withWorkspaceFileSnapshot<T>(
   input: { cwd: string; path: string },
   cwd: string,
   target: string,
-  kind: "media" | "office" | "edit",
+  kind: "media" | "html" | "office" | "edit",
   read: (bytes: Buffer) => T | Promise<T>,
+  maxBytes = kind === "edit" ? MAX_EDIT_FILE_BYTES : MAX_PREVIEW_INPUT_BYTES,
 ): Promise<T> {
   const flags =
     constants.O_RDONLY |
@@ -319,12 +425,10 @@ async function withWorkspaceFileSnapshot<T>(
           ? "Only regular UTF-8 text files can be edited."
           : "Only regular files can be previewed.",
       )
-    const maxBytes =
-      kind === "edit" ? MAX_EDIT_FILE_BYTES : MAX_PREVIEW_INPUT_BYTES
     if (before.size > maxBytes)
       throw new WorkspaceError(
-        kind === "office"
-          ? "Office file exceeds the 16 MiB input safety limit."
+        kind === "office" || kind === "html"
+          ? `${kind === "html" ? "HTML" : "Office"} file exceeds the 16 MiB input safety limit.`
           : `File exceeds the ${maxBytes}-byte ${kind === "edit" ? "editor" : "binary preview"} safety limit.`,
       )
     // The extra byte detects growth without allocating an unbounded document.

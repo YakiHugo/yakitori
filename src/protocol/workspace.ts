@@ -24,6 +24,12 @@ export type WorkspaceReadMediaResponse = Readonly<{
   base64: string
 }>
 
+export type WorkspaceReadHtmlResponse = Readonly<{
+  content: string
+  /** Only for rendering. Copy and edit always use the original file. */
+  withLocalAssets?: string
+}>
+
 export type WorkspaceReadForEditResponse = Readonly<{
   path: string
   content: string

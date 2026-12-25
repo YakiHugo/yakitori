@@ -4,6 +4,7 @@ import type {
   WorkspaceFindFilesResponse,
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
+  WorkspaceReadHtmlResponse,
   WorkspaceReadMediaResponse,
   WorkspaceReadOfficeResponse,
   WorkspaceReadResponse,
@@ -18,6 +19,7 @@ export type WorkspaceRpcParams = {
     limit?: number
   }
   "workspace/readMedia": { cwd: string; path: string }
+  "workspace/readHtml": { cwd: string; path: string }
   "workspace/readOffice": { cwd: string; path: string }
   "workspace/readForEdit": { cwd: string; path: string }
   "workspace/write": {
@@ -37,6 +39,7 @@ export type WorkspaceRpcResponses = {
   "workspace/list": WorkspaceListResponse
   "workspace/read": WorkspaceReadResponse
   "workspace/readMedia": WorkspaceReadMediaResponse
+  "workspace/readHtml": WorkspaceReadHtmlResponse
   "workspace/readOffice": WorkspaceReadOfficeResponse
   "workspace/readForEdit": WorkspaceReadForEditResponse
   "workspace/write": WorkspaceWriteResponse

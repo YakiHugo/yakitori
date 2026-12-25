@@ -13,6 +13,7 @@ import {
   readWorkspaceFileForEdit,
   readWorkspaceGitDiff,
   readWorkspaceGitStatus,
+  readWorkspaceHtmlFile,
   readWorkspaceMediaFile,
   readWorkspaceOfficeFile,
   WorkspaceError,
@@ -102,6 +103,9 @@ export const workspaceRpcMethods: readonly RpcMethodDefinition[] = [
   }),
   method("workspace/readMedia", (params) =>
     readWorkspaceMediaFile({ cwd: params.cwd, path: path(params) }),
+  ),
+  method("workspace/readHtml", (params) =>
+    readWorkspaceHtmlFile({ cwd: params.cwd, path: path(params) }),
   ),
   method("workspace/readOffice", (params) =>
     readWorkspaceOfficeFile({ cwd: params.cwd, path: path(params) }),
