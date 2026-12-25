@@ -34,6 +34,12 @@ assert.equal(
   "darwin",
   "Native web-input acceptance requires macOS",
 )
+const inactiveCase = "two web windows without activation"
+const inactive = values.case === inactiveCase
+assert(
+  !inactive || values.engine === "electron",
+  "Use --engine electron for inactive windows",
+)
 const root = await mkdtemp(join(tmpdir(), "yakitori-web-input-"))
 const multipleWindows = values.case?.includes("two web windows") === true
 const client = new McpClient(
@@ -120,6 +126,7 @@ try {
       args = [script, output, page]
     }
     if (multipleWindows) args.push(secondOutput)
+    if (inactive) args.push("inactive")
     let child: ReturnType<typeof spawn> | undefined
     let nativePID: number | undefined
     let errors = ""
@@ -178,82 +185,94 @@ try {
       await waitFor(async () => (await state())?.ready === true)
       assert(current)
       const pid = current.pid
-      // Page JavaScript can report ready before the app's startup activation
-      // reaches WindowServer. Let that transition finish before handing focus
-      // to the owned background-test window.
-      if (engine === "electron")
-        await waitFor(
-          async () =>
-            (await call({ action: "status" })).structuredContent
-              ?.frontmost_pid === pid,
+      if (inactive) {
+        // Neither window should ever have been key. There is no focus-holder
+        // transition here, so the existing desktop must keep focus.
+        backgroundPID = permissions.frontmost_pid as number
+        assert.notEqual(backgroundPID, pid)
+        assert.equal(
+          (await call({ action: "status" })).structuredContent?.frontmost_pid,
+          backgroundPID,
         )
-      // A separate owned native app holds focus for actual background tests.
-      const focusApp = join(root, "Yakitori Focus Fixture.app", "Contents")
-      await mkdir(join(focusApp, "MacOS"), { recursive: true })
-      await copyFile(
-        await prepareComputerFixture(
-          resolve("native/computer/Tests/WebFixture.swift"),
-        ),
-        join(focusApp, "MacOS/fixture"),
-      )
-      await writeFile(
-        join(focusApp, "Info.plist"),
-        `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.yakitori.focus-fixture.${process.pid}</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
-      )
-      const activated = await call({
-        action: "launch",
-        app_path: resolve(focusApp, ".."),
-        arguments: [join(root, `${engine}-focus.txt`), "--focus-holder"],
-        new_instance: true,
-        delivery: "foreground",
-      })
-      assert(!activated.isError, JSON.stringify(activated.structuredContent))
-      assert.equal(typeof activated.structuredContent?.pid, "number")
-      focusPID = activated.structuredContent?.pid as number
-      await waitFor(async () => {
+      } else {
+        // Page JavaScript can report ready before the app's startup activation
+        // reaches WindowServer. Let that transition finish before handing focus
+        // to the owned background-test window.
+        if (engine === "electron")
+          await waitFor(
+            async () =>
+              (await call({ action: "status" })).structuredContent
+                ?.frontmost_pid === pid,
+          )
+        // A separate owned native app holds focus for actual background tests.
+        const focusApp = join(root, "Yakitori Focus Fixture.app", "Contents")
+        await mkdir(join(focusApp, "MacOS"), { recursive: true })
+        await copyFile(
+          await prepareComputerFixture(
+            resolve("native/computer/Tests/WebFixture.swift"),
+          ),
+          join(focusApp, "MacOS/fixture"),
+        )
+        await writeFile(
+          join(focusApp, "Info.plist"),
+          `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.yakitori.focus-fixture.${process.pid}</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+        )
+        const activated = await call({
+          action: "launch",
+          app_path: resolve(focusApp, ".."),
+          arguments: [join(root, `${engine}-focus.txt`), "--focus-holder"],
+          new_instance: true,
+          delivery: "foreground",
+        })
+        assert(!activated.isError, JSON.stringify(activated.structuredContent))
+        assert.equal(typeof activated.structuredContent?.pid, "number")
+        focusPID = activated.structuredContent?.pid as number
+        await waitFor(async () => {
+          try {
+            return (
+              Number(
+                await readFile(join(root, `${engine}-focus.txt`), "utf8"),
+              ) === focusPID
+            )
+          } catch (error) {
+            if (
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "ENOENT"
+            )
+              return false
+            throw error
+          }
+        })
+        const focused = await call({
+          action: "window",
+          window_action: "activate",
+          pid: focusPID,
+          launch_time: activated.structuredContent?.launch_time,
+        })
+        assert(!focused.isError, JSON.stringify(focused.structuredContent))
         try {
-          return (
-            Number(
-              await readFile(join(root, `${engine}-focus.txt`), "utf8"),
-            ) === focusPID
-          )
+          await waitFor(async () => {
+            const active = (await call({ action: "status" })).structuredContent
+              ?.frontmost_pid
+            if (typeof active !== "number" || active === pid) return false
+            // The user may keep their own app frontmost. Background acceptance
+            // requires the target to stay inactive and must not fight that choice.
+            backgroundPID = active
+            return true
+          })
         } catch (error) {
-          if (
-            error instanceof Error &&
-            "code" in error &&
-            error.code === "ENOENT"
-          )
-            return false
+          console.error("Focus setup failed", {
+            focusPID,
+            activated: activated.structuredContent,
+            focused: focused.structuredContent,
+            status: (await call({ action: "status" })).structuredContent,
+          })
           throw error
         }
-      })
-      const focused = await call({
-        action: "window",
-        window_action: "activate",
-        pid: focusPID,
-        launch_time: activated.structuredContent?.launch_time,
-      })
-      assert(!focused.isError, JSON.stringify(focused.structuredContent))
-      try {
-        await waitFor(async () => {
-          const active = (await call({ action: "status" })).structuredContent
-            ?.frontmost_pid
-          if (typeof active !== "number" || active === pid) return false
-          // The user may keep their own app frontmost. Background acceptance
-          // requires the target to stay inactive and must not fight that choice.
-          backgroundPID = active
-          return true
-        })
-      } catch (error) {
-        console.error("Focus setup failed", {
-          focusPID,
-          activated: activated.structuredContent,
-          focused: focused.structuredContent,
-          status: (await call({ action: "status" })).structuredContent,
-        })
-        throw error
       }
       let windowID: number | undefined
+      let secondaryWindowID: number | undefined
       await waitFor(async () => {
         const listed = await call({ action: "list" })
         const windows = (
@@ -267,7 +286,14 @@ try {
           windows.length <= (multipleWindows ? 2 : 1),
           "Unexpected fixture window",
         )
-        if (multipleWindows && windows.length !== 2) return false
+        // WindowServer can publish both windows before Electron sets their
+        // titles. Resolve the pair from one listing before addressing either.
+        if (multipleWindows) {
+          secondaryWindowID = windows.find((row) =>
+            row.title.endsWith(" 2"),
+          )?.window_id
+          if (secondaryWindowID === undefined) return false
+        }
         windowID = windows.find((row) => !row.title.endsWith(" 2"))?.window_id
         return windowID !== undefined
       })
@@ -352,19 +378,12 @@ try {
       }
       if (multipleWindows)
         await check(
-          "two web windows keep addressed background input in the original window",
+          inactive
+            ? inactiveCase
+            : "two web windows keep addressed background input in the original window",
           async () => {
             const primaryWindow = windowID
-            const listed = await call({ action: "list" })
-            const secondWindow = (
-              listed.structuredContent?.windows as {
-                pid: number
-                window_id: number
-                title: string
-              }[]
-            ).find(
-              (row) => row.pid === pid && row.title.endsWith(" 2"),
-            )?.window_id
+            const secondWindow = secondaryWindowID
             assert(
               primaryWindow !== undefined &&
                 secondWindow !== undefined &&
@@ -389,20 +408,39 @@ try {
             assert.equal((await readSecond()).first, "")
             assert(backgroundPID !== undefined)
             try {
-              const beforeKey = await observe()
-              const refused = await call({
-                action: "key",
-                delivery: "background",
-                snapshot_id: beforeKey.structuredContent?.snapshot_id,
-                element: target(beforeKey, "Web first").element,
-                key: "A",
-              })
-              lastAction = refused.structuredContent
-              assert(
-                refused.isError,
-                "Non-key-window physical input must be refused",
-              )
-              assert.equal(refused.structuredContent?.code, "focus_unconfirmed")
+              // Even a refused key tries to focus its target. Exercise the
+              // inactive case before any keyboard request can prime the field.
+              const initial = await observe()
+              if (inactive) {
+                const pressed = await call({
+                  action: "press",
+                  snapshot_id: initial.structuredContent?.snapshot_id,
+                  element: target(initial, "Web increment").element,
+                })
+                assert(
+                  !pressed.isError,
+                  JSON.stringify(pressed.structuredContent),
+                )
+                await waitFor(async () => (await state())?.count === 1)
+                assert.equal((await readSecond()).count, 0)
+              } else {
+                const refused = await call({
+                  action: "key",
+                  delivery: "background",
+                  snapshot_id: initial.structuredContent?.snapshot_id,
+                  element: target(initial, "Web first").element,
+                  key: "A",
+                })
+                lastAction = refused.structuredContent
+                assert(
+                  refused.isError,
+                  "Non-key-window physical input must be refused",
+                )
+                assert.equal(
+                  refused.structuredContent?.code,
+                  "focus_unconfirmed",
+                )
+              }
               assert.equal((await state())?.first, "")
               assert.equal((await readSecond()).first, "")
               for (const [id, text, expected, replace] of [
