@@ -58,6 +58,15 @@ export type ConfigLayerSnapshot = Readonly<{
   mcpServers?: Readonly<Record<string, McpSettingsEntry>>
 }>
 
+// Source text is only returned when the user explicitly opens the editor.
+export type ConfigFileSnapshot = Readonly<{
+  path: string
+  content: string
+  version: string
+  userVersion?: string
+  readOnly?: boolean
+}>
+
 export type ConfigOrigin = Readonly<{
   source: ConfigLayerSource
   path: string

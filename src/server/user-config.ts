@@ -8,6 +8,7 @@ export type ConfigurationSnapshot = WireConfigurationSnapshot<UserConfiguration>
 import {
   type AgentConfiguration,
   type ApplicationConfiguration,
+  type ConfigFileSnapshot,
   type ConfigLayerSource,
   type ConfigOrigin,
   type McpSettingsEntry,
@@ -34,6 +35,7 @@ export type {
   ConfigOrigin,
 } from "../protocol/configuration.ts"
 
+import { isUtf8 } from "node:buffer"
 import { createHash, randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import {
@@ -70,6 +72,7 @@ import {
   type HookMatcherGroup,
 } from "../runtime/extensions/hooks.ts"
 import type { McpServerConfig } from "../runtime/extensions/mcp-config.ts"
+import { ToolLimitDefaults } from "../runtime/limits.ts"
 import { MAX_TIMER_DELAY_MS } from "../runtime/models/model-request.ts"
 import type { RolloutBudgetConfig } from "../runtime/rollout-budget.ts"
 import type { SkillConfiguration } from "../runtime/extensions/skills.ts"
@@ -88,8 +91,10 @@ export type UserConfigStore = {
   read(): Promise<ApiUserModelPreference | undefined>
   readConfiguration(input?: ConfigReadInput): Promise<UserConfiguration>
   readSnapshot(input?: ConfigReadInput): Promise<ConfigurationSnapshot>
+  readFile(cwd?: string): Promise<ConfigFileSnapshot>
   write(preference: ApiUserModelPreference): Promise<ApiUserModelPreference>
   writeValue(input: ConfigValueWrite): Promise<ConfigurationSnapshot>
+  writeFile(input: ConfigFileWrite): Promise<ConfigurationSnapshot>
 }
 
 export type ConfigReadInput = Readonly<{ cwd?: string; includeMcp?: boolean }>
@@ -103,6 +108,15 @@ export type ConfigValueWrite = Readonly<{
   project?: Readonly<{ expectedUserVersion: string }>
   projectRoots?: readonly string[]
 }>
+
+type ConfigFileWrite = Pick<
+  ConfigValueWrite,
+  "cwd" | "project" | "projectRoots"
+> &
+  Readonly<{
+    content: string
+    expectedVersion: string
+  }>
 
 export class ConfigVersionConflictError extends Error {
   constructor() {
@@ -182,15 +196,61 @@ export function createUserConfigStore(
         ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       })
     },
+    async readFile(cwd) {
+      if (cwd === undefined) return readEditorFile(configPath)
+      const root = await realpath(cwd)
+      const path = await projectConfigPath(configPath, root, workspaceRoot)
+      const user = await readConfigDocument(configPath)
+      const trust = await projectTrustPaths(user?.value ?? {})
+      return {
+        ...(await readEditorFile(path)),
+        userVersion: user?.version ?? fingerprint(""),
+        readOnly: projectTrustLevel(root, trust) !== "trusted",
+      }
+    },
     write(preference) {
       return enqueueWrite(() => writePreference(configPath, preference))
     },
     writeValue(input) {
-      return enqueueWrite(() =>
-        writeConfigValue(configPath, input, workspaceRoot),
-      )
+      return enqueueWrite(() => writeConfig(configPath, input, workspaceRoot))
+    },
+    writeFile(input) {
+      return enqueueWrite(() => writeConfig(configPath, input, workspaceRoot))
     },
   }
+}
+
+async function readEditorFile(path: string): Promise<ConfigFileSnapshot> {
+  const info = await lstat(path).catch((error) => {
+    if (!isMissingFile(error)) throw error
+  })
+  if (info && (!info.isFile() || info.size > ToolLimitDefaults.fileWriteBytes))
+    throw new ConfigurationError(
+      "Configuration must be a regular file within the editor size limit.",
+      { path },
+    )
+  if (!info) return { path, content: "", version: fingerprint("") }
+  const bytes = await readFile(path)
+  if (bytes.includes(0) || !isUtf8(bytes))
+    throw new ConfigurationError("Configuration must be UTF-8 text.", { path })
+  const content = bytes.toString("utf8")
+  return { path, content, version: fingerprint(content) }
+}
+
+async function projectConfigPath(
+  configPath: string,
+  root: string,
+  workspaceRoot?: string,
+) {
+  if (!workspaceRoot || root !== (await realpath(workspaceRoot)))
+    throw new ConfigurationError("Project edits require the project root.")
+  const path = join(root, ".yakitori", "config.toml")
+  if (path === resolve(configPath))
+    throw new ConfigurationError(
+      "Project and user configuration paths overlap.",
+    )
+  await checkProjectPath(path)
+  return path
 }
 
 async function writePreference(
@@ -286,11 +346,7 @@ async function updatedDocument(
   return candidate
 }
 
-async function writeConfigValue(
-  configPath: string,
-  input: ConfigValueWrite,
-  workspaceRoot: string | undefined,
-): Promise<ConfigurationSnapshot> {
+function validateConfigKey(input: ConfigValueWrite) {
   if (
     input.keyPath.length === 0 ||
     input.keyPath.some(
@@ -317,6 +373,21 @@ async function writeConfigValue(
       "Preferences must be configured in the user configuration.",
       { keyPath: "preferences" },
     )
+}
+
+async function writeConfig(
+  configPath: string,
+  input: ConfigValueWrite | ConfigFileWrite,
+  workspaceRoot: string | undefined,
+): Promise<ConfigurationSnapshot> {
+  if ("keyPath" in input) validateConfigKey(input)
+  else if (
+    Boolean(input.project) !== (input.cwd !== undefined) ||
+    Buffer.byteLength(input.content) > ToolLimitDefaults.fileWriteBytes ||
+    !input.content.isWellFormed() ||
+    input.content.includes("\0")
+  )
+    throw new ConfigurationError("Invalid configuration file or scope.")
   let path = configPath
   let user: ConfigDocument | undefined
   if (input.project) {
@@ -324,15 +395,14 @@ async function writeConfigValue(
       !workspaceRoot ||
       !input.cwd ||
       input.expectedVersion === undefined ||
-      input.keyPath[0] !== "mcp_servers" ||
-      input.keyPath.length !== 2
+      ("keyPath" in input &&
+        (input.keyPath[0] !== "mcp_servers" || input.keyPath.length !== 2))
     )
       throw new ConfigurationError(
         "Project edits require one MCP server and a version.",
       )
-    const root = await realpath(workspaceRoot)
-    if (root !== (await realpath(input.cwd)))
-      throw new ConfigurationError("Project edits require the project root.")
+    const root = await realpath(input.cwd)
+    path = await projectConfigPath(configPath, root, workspaceRoot)
     user = await readConfigDocument(configPath)
     if (!user || user.version !== input.project.expectedUserVersion)
       throw new ConfigVersionConflictError()
@@ -340,21 +410,73 @@ async function writeConfigValue(
       projectTrustLevel(root, await projectTrustPaths(user.value)) !== "trusted"
     )
       throw new ConfigurationError("Project is not trusted.")
-    path = join(root, ".yakitori", "config.toml")
-    if (path === resolve(configPath))
-      throw new ConfigurationError(
-        "Project and user configuration paths overlap.",
-      )
-    await checkProjectPath(path)
   }
-  const document = await readConfigDocument(path)
-  const version = document?.version ?? fingerprint("")
-  if (
-    input.expectedVersion !== undefined &&
-    input.expectedVersion !== version
-  ) {
+  let previous: ConfigDocument | undefined
+  let version: string
+  if ("content" in input) {
+    const current = await readEditorFile(path)
+    version = current.version
+    if (!input.project && current.content) {
+      // A malformed file can still be opened and repaired in the editor.
+      try {
+        previous = parseConfigDocument(path, current.content)
+      } catch (cause) {
+        if (!(cause instanceof ConfigurationError && cause.code === "syntax"))
+          throw cause
+      }
+    }
+  } else {
+    previous = await readConfigDocument(path)
+    version = previous?.version ?? fingerprint("")
+  }
+  if (input.expectedVersion !== undefined && input.expectedVersion !== version)
     throw new ConfigVersionConflictError()
-  }
+  const candidate =
+    "content" in input
+      ? parseConfigDocument(path, input.content)
+      : await editConfigValue(path, previous, input)
+  if (!input.project && ("content" in input || input.remove))
+    await checkRemovedServers(
+      previous?.value,
+      candidate.value,
+      input.projectRoots,
+    )
+  // Validate the user layer even when the selected project overrides its values.
+  if (!input.project && input.cwd !== undefined)
+    await readConfigurationSnapshot(configPath, {}, candidate)
+  const snapshot = await readConfigurationSnapshot(
+    configPath,
+    {
+      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      ...("keyPath" in input && input.keyPath[0] === "mcp_servers"
+        ? { includeMcp: true }
+        : {}),
+    },
+    input.project ? user : candidate,
+    input.project ? { path, ...candidate } : undefined,
+  )
+
+  await writeAtomically(
+    path,
+    candidate.content,
+    version,
+    input.project
+      ? async () => {
+          await checkProjectPath(path)
+          if ((await readConfigDocument(configPath))?.version !== user?.version)
+            throw new ConfigVersionConflictError()
+        }
+      : undefined,
+  )
+  return snapshot
+}
+
+async function editConfigValue(
+  path: string,
+  document: ConfigDocument | undefined,
+  input: ConfigValueWrite,
+) {
   const value: TomlTable = { ...document?.value }
   let target = value
   for (const segment of input.keyPath.slice(0, -1)) {
@@ -381,55 +503,42 @@ async function writeConfigValue(
       throw new ConfigurationError(
         "Removal requires an existing MCP server and its version.",
       )
-    if (!input.project) {
-      const trust = await projectTrustPaths(value)
-      for (const root of input.projectRoots ?? []) {
-        if (projectTrustLevel(root, trust) !== "trusted") continue
-        const localPath = join(root, ".yakitori", "config.toml")
-        const servers = (await readConfigDocument(localPath))?.value.mcp_servers
-        if (!isTomlTable(servers) || !Object.hasOwn(servers, leaf)) continue
-        const entry = servers[leaf]
-        if (
-          isTomlTable(entry) &&
-          entry.command === undefined &&
-          entry.url === undefined
-        )
-          throw new ConfigurationError(
-            `Restore inheritance for ${leaf} in ${localPath} before deleting the global server.`,
-            { code: "dependent_override", path: localPath },
-          )
-      }
-    }
     delete target[leaf]
   } else target[leaf] = configurationValue(input.value)
-  const candidate = await updatedDocument(path, document, value)
-  // Validate the user layer even when the selected project overrides its values.
-  if (!input.project && input.cwd !== undefined)
-    await readConfigurationSnapshot(configPath, {}, candidate)
-  const snapshot = await readConfigurationSnapshot(
-    configPath,
-    {
-      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
-      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-      ...(input.keyPath[0] === "mcp_servers" ? { includeMcp: true } : {}),
-    },
-    input.project ? user : candidate,
-    input.project ? { path, ...candidate } : undefined,
-  )
+  return updatedDocument(path, document, value)
+}
 
-  await writeAtomically(
-    path,
-    candidate.content,
-    version,
-    input.project
-      ? async () => {
-          await checkProjectPath(path)
-          if ((await readConfigDocument(configPath))?.version !== user?.version)
-            throw new ConfigVersionConflictError()
-        }
-      : undefined,
+async function checkRemovedServers(
+  previous: TomlTable | undefined,
+  next: TomlTable,
+  roots: readonly string[] = [],
+) {
+  if (!previous || !isTomlTable(previous.mcp_servers)) return
+  const remaining = isTomlTable(next.mcp_servers) ? next.mcp_servers : {}
+  const removed = Object.keys(previous.mcp_servers).filter(
+    (name) => !Object.hasOwn(remaining, name),
   )
-  return snapshot
+  if (!removed.length) return
+  const trust = await projectTrustPaths(next)
+  for (const root of roots) {
+    if (projectTrustLevel(root, trust) !== "trusted") continue
+    const localPath = join(root, ".yakitori", "config.toml")
+    const servers = (await readConfigDocument(localPath))?.value.mcp_servers
+    if (!isTomlTable(servers)) continue
+    for (const leaf of removed) {
+      if (!Object.hasOwn(servers, leaf)) continue
+      const entry = servers[leaf]
+      if (
+        isTomlTable(entry) &&
+        entry.command === undefined &&
+        entry.url === undefined
+      )
+        throw new ConfigurationError(
+          `Restore inheritance for ${leaf} in ${localPath} before deleting the global server.`,
+          { code: "dependent_override", path: localPath },
+        )
+    }
+  }
 }
 
 async function checkProjectPath(path: string) {

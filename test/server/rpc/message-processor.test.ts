@@ -374,10 +374,7 @@ describe("method dispatch", () => {
       layers: [],
     }
     const userConfig: UserConfigStore = {
-      read: async () => undefined,
-      readConfiguration: async () => ({}),
-      readSnapshot: async () => emptySnapshot,
-      write: async (preference) => preference,
+      ...createUserConfigStore(),
       writeValue: async (input) => {
         writes.push(input)
         return emptySnapshot
@@ -517,20 +514,7 @@ describe("serialization scopes", () => {
     const writeGate = deferred<void>()
     let providersCalled = false
     const userConfig: UserConfigStore = {
-      read: async () => undefined,
-      readConfiguration: async () => ({}),
-      readSnapshot: async () => ({
-        configuration: {},
-        effective: {},
-        origins: {},
-        layers: [],
-      }),
-      writeValue: async () => ({
-        configuration: {},
-        effective: {},
-        origins: {},
-        layers: [],
-      }),
+      ...createUserConfigStore(),
       write: async (preference) => {
         await writeGate.promise
         return preference
