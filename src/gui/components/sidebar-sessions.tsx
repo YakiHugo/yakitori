@@ -26,6 +26,7 @@ import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
+import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
@@ -487,9 +488,18 @@ export function SessionItems({
         />
       ))}
       {list?.loading && sessions.length === 0 && (
-        <p role="status" className="sidebar-list-note">
-          {t("Loading sessions…")}
-        </p>
+        <div role="status" className="sidebar-session-skeleton">
+          <span className="sr-only">{t("Loading sessions…")}</span>
+          <span className="sidebar-session-skeleton-row w-4/5">
+            <span ref={sweepActivityBar} className="activity-bar" />
+          </span>
+          <span className="sidebar-session-skeleton-row w-3/5">
+            <span ref={sweepActivityBar} className="activity-bar" />
+          </span>
+          <span className="sidebar-session-skeleton-row w-11/12">
+            <span ref={sweepActivityBar} className="activity-bar" />
+          </span>
+        </div>
       )}
       {list?.error ? (
         <div className="sidebar-list-note">

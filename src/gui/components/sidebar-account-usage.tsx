@@ -23,7 +23,9 @@ import {
   formatPlan,
   QuotaBucketList,
   remainingPercent,
+  SubscriptionSkeleton,
 } from "./subscription-panel.tsx"
+import { Badge } from "./ui/badge.tsx"
 import {
   Tooltip,
   TooltipContent,
@@ -317,19 +319,43 @@ function AccountUsagePopover({
         </header>
         <div className="account-usage-body">
           {!activeViewed ? (
-            <p>
-              {accounts.length || externalEngines.length
-                ? t("The next account is undetermined.")
-                : t("Connect an account to view its usage.")}
-            </p>
+            accounts.length || externalEngines.length ? (
+              <p>{t("The next account is undetermined.")}</p>
+            ) : (
+              <div className="account-usage-cta">
+                <p>{t("No account connected")}</p>
+                <button
+                  type="button"
+                  className="account-usage-inline-button"
+                  onClick={() => {
+                    panel.current?.hidePopover()
+                    openSettings("providers")
+                  }}
+                >
+                  {t("Connect account")}
+                </button>
+              </div>
+            )
           ) : viewedRequiresLogin ? (
-            <p>
-              {activeViewed.kind === "engine"
-                ? t("Sign in to this engine in Settings to check its usage.")
-                : t("Reconnect this account to check its usage.")}
-            </p>
+            <div className="account-usage-cta">
+              <Badge variant="secondary">{t("Sign-in required")}</Badge>
+              <button
+                type="button"
+                className="account-usage-inline-button"
+                onClick={() => {
+                  panel.current?.hidePopover()
+                  openSettings(
+                    activeViewed.kind === "engine" ? "engines" : "providers",
+                  )
+                }}
+              >
+                {activeViewed.kind === "engine"
+                  ? t("Sign in")
+                  : t("Reconnect")}
+              </button>
+            </div>
           ) : !viewedSubscription && viewedState?.loading !== false ? (
-            <p role="status">{t("Checking usage…")}</p>
+            <SubscriptionSkeleton />
           ) : (viewedState?.error && !viewedSubscription) ||
             (viewedSubscription?.usage.status === "unavailable" &&
               viewedSubscription.usage.reason === "temporarily_unavailable") ? (

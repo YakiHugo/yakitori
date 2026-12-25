@@ -498,13 +498,27 @@
   width: 100%;
   height: 6px;
 }
-.subscription-skeleton .activity-bar {
+.subscription-skeleton .activity-bar,
+.sidebar-session-skeleton .activity-bar {
   background: linear-gradient(
     90deg,
     transparent,
     color-mix(in oklab, var(--foreground) 9%, transparent),
     transparent
   );
+}
+.sidebar-session-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.sidebar-session-skeleton-row {
+  display: block;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--muted);
 }
 .subscription-buckets {
   display: flex;

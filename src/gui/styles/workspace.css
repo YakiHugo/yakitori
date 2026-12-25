@@ -394,15 +394,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.side-chat-history-title .session-unread-dot {
+.side-chat-history-leading {
   position: absolute;
-  inset-inline-start: 6px;
+  inset-inline-start: 4px;
   top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
   transform: translateY(-50%);
-}
-.side-chat-history small {
-  flex-shrink: 0;
-  color: var(--muted-foreground);
 }
 .side-chat-history-delete:is(:hover, :focus-visible):enabled {
   color: var(--destructive);
@@ -470,6 +471,28 @@
 .workspace-empty p {
   max-width: 260px;
   line-height: 1.7;
+}
+.workspace-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.workspace-empty-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+.workspace-empty-action:hover {
+  background: var(--accent);
 }
 .workspace-resize {
   position: absolute;

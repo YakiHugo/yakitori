@@ -182,18 +182,23 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
           )
         })}
       </section>
-      <p role="status" className="mt-3 text-xs text-muted-foreground">
-        {loading
-          ? t("Searching…")
-          : (error ??
-            (term === ""
-              ? t(
-                  "Find a session by its title or a phrase from the conversation.",
-                )
-              : results.length === 0
+      {loading || error || term !== "" ? (
+        <p
+          role="status"
+          className={
+            !loading && !error && results.length > 0
+              ? "mt-3 text-[11px] text-muted-foreground/80"
+              : "mt-3 text-xs text-muted-foreground"
+          }
+        >
+          {loading
+            ? t("Searching…")
+            : (error ??
+              (results.length === 0
                 ? t("No matching sessions")
-                : t("↑ ↓ to navigate · Enter to open")))}
-      </p>
+                : t("↑↓ Navigate · ⏎ Open")))}
+        </p>
+      ) : null}
       {result?.unavailableSessionCount ? (
         <p className="mt-2 text-xs text-muted-foreground">
           {result.unavailableSessionCount === 1

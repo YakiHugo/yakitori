@@ -34,6 +34,7 @@ export const zhCNShell = {
   "· Chat only (no tools)": "· 仅会话",
   "(required)": "（必填）",
   "↑ ↓ to navigate · Enter to open": "↑ ↓ 选择 · Enter 打开",
+  "↑↓ Navigate · ⏎ Open": "↑↓ 选择 · ⏎ 打开",
   "⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues":
     "⌘ / Ctrl + Enter 调整当前任务 · Shift + ⌘ / Ctrl + Enter 加入队列",
   Add: "添加",
@@ -223,6 +224,7 @@ export const zhCNShell = {
   "Next match": "下一条匹配",
   "Next match (Enter)": "下一条匹配 (Enter)",
   No: "否",
+  "No account connected": "未连接账号",
   "No connected account can run this model selection.":
     "已连接的账号均无法使用当前模型选项。",
   "No connected account supports these images with the current model options. Change the model options or remove the images.":
@@ -233,6 +235,7 @@ export const zhCNShell = {
   "No matching sessions": "没有匹配的会话",
   "No models available to choose.": "暂无可选模型。",
   "No project": "无项目",
+  "No project selected": "未选择项目",
   "No projects yet": "暂无项目",
   "No results": "没有结果",
   "No sessions yet": "暂无会话",
@@ -319,6 +322,7 @@ export const zhCNShell = {
   Sidebar: "侧边栏",
   "Sidebar options": "侧边栏选项",
   "Sidebar width": "侧边栏宽度",
+  "Sign in": "登录",
   Skills: "技能",
   "Some accounts need attention": "部分账号需要处理",
   "Source folder": "源文件夹",
