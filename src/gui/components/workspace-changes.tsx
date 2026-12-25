@@ -19,7 +19,7 @@ import { spinActivityIcon } from "./activity-motion.ts"
 import { DiffView } from "./cells/diff-view.tsx"
 import { type ChangeFileItem, ChangeFileTree } from "./change-file-tree.tsx"
 import { Select } from "./ui/select.tsx"
-import { ChangeStats } from "./workspace-change-summary.tsx"
+import { ChangeStats } from "./change-stats.tsx"
 import "./workspace-changes.css"
 
 type ChangeTarget = Extract<WorkspaceTab, { kind: "changes" }>["target"]

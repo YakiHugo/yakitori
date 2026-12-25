@@ -5,7 +5,7 @@ import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { spinActivityIcon } from "./activity-motion.ts"
-import { ChangeStats } from "./workspace-change-summary.tsx"
+import { ChangeStats } from "./change-stats.tsx"
 
 export function WorkspaceGitSummary({
   cwd,
