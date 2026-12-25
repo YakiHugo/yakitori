@@ -1,4 +1,4 @@
-import { History } from "lucide-react"
+import { Eye, History, RefreshCw } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type {
   EngineHistoryAccess,
@@ -198,14 +198,29 @@ function HistorySessions({
   return (
     <>
       {result?.needsRefresh && (
-        <p role="status" className="mb-2 text-sm text-muted-foreground">
-          {t("Refresh history to fetch conversations from the engine.")}
-        </p>
+        <div
+          role="status"
+          className="mb-2 flex items-center justify-between gap-2 text-sm text-muted-foreground"
+        >
+          <span>{t("History not fetched yet")}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loading || opening !== undefined}
+            onClick={() => load()}
+          >
+            <RefreshCw size={13} aria-hidden="true" />
+            {t("Refresh")}
+          </Button>
+        </div>
       )}
       {!result?.needsRefresh && !mixedAccess && commonAccess === "list" && (
-        <p className="mb-2 text-sm text-muted-foreground">
-          {t("This engine supports browsing history only.")}
-        </p>
+        <div className="mb-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
+            <Eye size={12} aria-hidden="true" />
+            {t("Browse only")}
+          </span>
+        </div>
       )}
       {!mixedAccess && commonAccess === "resume" && (
         <p className="mb-2 text-sm text-muted-foreground">{resumeHint}</p>

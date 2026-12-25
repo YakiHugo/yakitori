@@ -384,7 +384,7 @@ createInterface({input: process.stdin}).on("line", line => {
     await expect(
       page.getByText("ACP verified · Sign-in not checked"),
     ).toBeVisible()
-    await expect(page.getByText("Reported version: 1.0.0")).toBeVisible()
+    await expect(page.getByText("v1.0.0", { exact: true })).toBeVisible()
     await expect(
       page.getByRole("button", { name: "Sign in with Google" }),
     ).toBeVisible()

@@ -405,9 +405,6 @@ function McpServerList({
       <div className="mcp-line mb-6">
         <div>
           <h2 className="settings-title">{t("MCP servers")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t("Manage global and project tools")}
-          </p>
         </div>
         <div className="mcp-actions">
           <Button

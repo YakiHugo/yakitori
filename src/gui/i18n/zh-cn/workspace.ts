@@ -324,6 +324,7 @@ export const zhCNWorkspace = {
   "Raw cell values are shown. Dates, percentages, and formulas may look different in Excel.":
     "这里显示单元格的原始值。日期、百分比和公式在 Excel 中的显示可能不同。",
   "Read only": "只读",
+  Ready: "已就绪",
   "Ready for your next message": "等待你的下一条消息",
   Reconnecting: "正在重新连接",
   "Record preview": "录制预览",
