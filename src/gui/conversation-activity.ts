@@ -175,6 +175,8 @@ function batchCategoryOf(entry: ActivityActionEntry): BatchActionCategory {
       return "web_fetch"
     case "collaboration_tool_call":
       return "collaboration"
+    case "visualization":
+      return "tool"
     case "mcp_tool_call":
       if (
         entry.execution.server === "yakitori" &&

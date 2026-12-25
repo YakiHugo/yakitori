@@ -1,6 +1,7 @@
 import {
   ArrowRightLeft,
   ArrowUpRight,
+  ChartNoAxesCombined,
   Check,
   ChevronRight,
   CircleAlert,
@@ -71,6 +72,7 @@ const toolIcons: Readonly<Record<ToolIconName, LucideIcon>> = {
   thread: MessageSquare,
   monitor: Monitor,
   tool: Wrench,
+  visualization: ChartNoAxesCombined,
 }
 
 export function ToolCell({

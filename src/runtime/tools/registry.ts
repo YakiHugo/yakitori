@@ -30,6 +30,7 @@ import type {
 } from "./types.ts"
 import { createUnifiedExecTools } from "./unified-exec.ts"
 import { createUserQuestionsTool } from "./user-questions.ts"
+import { createVisualizationTool } from "./visualization.ts"
 import { createWebFetchTool } from "./web-fetch.ts"
 import { createWebSearchTool } from "./web-search.ts"
 import { createWriteFileTool } from "./write-file.ts"
@@ -55,6 +56,7 @@ const TOOL_SEARCH_NAME = "tool_search"
 const USE_TOOL_NAME = "use_tool"
 const DEFAULT_TOOL_SEARCH_LIMIT = 8
 const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
+  "create_visualization",
   "exec_command",
   "write_stdin",
   "apply_patch",
@@ -903,6 +905,7 @@ export function createDefaultTools(
     }),
     createWebFetchTool(),
     createWebSearchTool(),
+    createVisualizationTool(),
     createUserQuestionsTool(),
     ...(input.includeMultiAgent === false
       ? []

@@ -247,6 +247,7 @@ export function SideChatPanel({
           scope={{
             sessionId,
             threadId: tabId,
+            rolloutId: pane.rolloutId,
             apiBase,
             workspaceRoot,
             loadTurnActivity: pane.loadTurnActivity,

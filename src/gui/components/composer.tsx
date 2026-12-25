@@ -215,7 +215,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       updatePromptExcerpt={(excerpt) =>
         currentComposer()?.updatePromptExcerpt(excerpt)
       }
-      onSubmit={(parts, mode) => {
+      onSubmit={(parts, mode, selection) => {
         const current = currentComposer()
         if (!current) return
         const text = inputContentText(parts)
@@ -226,7 +226,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         if (
           submitWorkbenchCommand(parts, {
             sessionId,
-            hasExcerpts: excerpts.length > 0,
+            hasExcerpts: excerpts.length > 0 || selection !== undefined,
             sectionId: selected?.sectionId,
             rename: () => useUiOverlayStore.getState().openRenameDialog(),
             changeSidebar: selected ? changeSidebar : undefined,
@@ -326,7 +326,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
           })()
           return
         }
-        void admitInput(parts, mode)
+        if (selection && text !== COMPACT_DIRECTIVE)
+          void admitInput(parts, mode, selection)
+        else void admitInput(parts, mode)
       }}
       onCancel={() => {
         if (activeTurnId) void cancelTurn(activeTurnId)

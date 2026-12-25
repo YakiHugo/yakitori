@@ -16,6 +16,7 @@ import {
 import { isThreadMessageProvenance } from "./input-queue.ts"
 import { isJsonObject } from "./json.ts"
 import { isInputContent } from "./user-input.ts"
+import { isVisualizationId, isVisualizationTitle } from "./visualization.ts"
 export function isTokenUsage(value: unknown): value is TokenUsage {
   return (
     isRecord(value) &&
@@ -124,16 +125,10 @@ export function isKernelError(value: unknown): value is KernelError {
 export function isTurnOutcome(value: unknown): value is TurnOutcome {
   if (!isRecord(value)) return false
   switch (value.status) {
-    case "completed":
-      return (
-        onlyKeys(value, ["status", "reason", "answerItemIds"]) &&
-        isTurnCompletion({
-          ...(value.reason === undefined ? {} : { reason: value.reason }),
-          ...(value.answerItemIds === undefined
-            ? {}
-            : { answerItemIds: value.answerItemIds }),
-        })
-      )
+    case "completed": {
+      const { status: _status, ...completion } = value
+      return isTurnCompletion(completion)
+    }
     case "failed":
       return onlyKeys(value, ["status", "error"]) && isKernelError(value.error)
     case "cancelled":
@@ -150,7 +145,7 @@ export function isTurnOutcome(value: unknown): value is TurnOutcome {
 export function isTurnCompletion(value: unknown): value is TurnCompletion {
   return (
     isRecord(value) &&
-    onlyKeys(value, ["reason", "answerItemIds"]) &&
+    onlyKeys(value, ["reason", "answerItemIds", "visualizations"]) &&
     (value.reason === undefined ||
       value.reason === "truncated" ||
       value.reason === "refused") &&
@@ -159,8 +154,36 @@ export function isTurnCompletion(value: unknown): value is TurnCompletion {
         value.answerItemIds.every(
           (id) => typeof id === "string" && id.length > 0,
         ) &&
-        new Set(value.answerItemIds).size === value.answerItemIds.length))
+        new Set(value.answerItemIds).size === value.answerItemIds.length)) &&
+    (value.visualizations === undefined ||
+      (value.reason === undefined &&
+        Array.isArray(value.answerItemIds) &&
+        value.answerItemIds.length > 0 &&
+        isVisualizationIndex(value.visualizations)))
   )
+}
+
+function isVisualizationIndex(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length === 0) return false
+  const ids = new Set<string>()
+  const items = new Set<string>()
+  for (const ref of value) {
+    if (
+      !isRecord(ref) ||
+      !onlyKeys(ref, ["id", "title", "itemId", "version"]) ||
+      !isVisualizationId(ref.id) ||
+      !isVisualizationTitle(ref.title) ||
+      !isString(ref.itemId) ||
+      !ref.itemId ||
+      ref.version !== 1 ||
+      ids.has(ref.id) ||
+      items.has(ref.itemId)
+    )
+      return false
+    ids.add(ref.id)
+    items.add(ref.itemId)
+  }
+  return true
 }
 
 export function isInputAdmittedData(data: Record<string, unknown>): boolean {

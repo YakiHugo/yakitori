@@ -5,6 +5,14 @@ import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import { isStorageKey } from "../kernel/ids.ts"
+import {
+  emptyVisualizationState,
+  isVisualizationContent,
+  type VisualizationAddress,
+  type VisualizationDocument,
+  type VisualizationState,
+  type VisualizationUpdateResult,
+} from "../protocol/visualization.ts"
 import { SessionDatabase } from "./session-database.ts"
 import { SqliteSessionProjections } from "./sqlite-session-projections.ts"
 import { reclaimSqlitePages } from "../kernel/sqlite.ts"
@@ -87,14 +95,23 @@ export class SqliteThreadStore
     this.#storage = new SqliteSessionJournal(this.#db)
     this.#releaseWriter = owner.claimThreadWriter()
     try {
-      this.indexes = this.#storage.transaction(
-        () =>
-          new SqliteSessionProjections(
-            this.#db,
-            this.#storage,
-            onProjectionProgress,
-          ),
-      )
+      this.indexes = this.#storage.transaction(() => {
+        // UI choices survive projection rebuilds and follow a visible prefix
+        // across a revert. A fork has a different session and starts clean.
+        this.#db.exec(`CREATE TABLE IF NOT EXISTS visualization_states (
+          thread_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          turn_id TEXT NOT NULL,
+          visualization_id TEXT NOT NULL,
+          revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND ${Number.MAX_SAFE_INTEGER}),
+          content TEXT NOT NULL,
+          PRIMARY KEY (thread_id, turn_id, visualization_id)
+        ) STRICT`)
+        return new SqliteSessionProjections(
+          this.#db,
+          this.#storage,
+          onProjectionProgress,
+        )
+      })
       if (this.indexes.rebuilt) this.reclaimUnusedPages()
     } catch (error) {
       this.#releaseWriter()
@@ -110,6 +127,70 @@ export class SqliteThreadStore
 
   protected assertOpen() {
     if (this.#closing) throw new Error("Thread store is closed.")
+  }
+
+  #visualizationSource({
+    sessionId,
+    rolloutId,
+    turnId,
+    id,
+  }: VisualizationAddress) {
+    return this.journal.head(sessionId)?.rolloutId === rolloutId
+      ? this.indexes.history.readVisualization(sessionId, turnId, id)
+      : undefined
+  }
+
+  #visualizationState({
+    sessionId,
+    turnId,
+    id,
+  }: VisualizationAddress): VisualizationState {
+    const row = this.#db
+      .prepare(`SELECT revision, content FROM visualization_states
+      WHERE thread_id=? AND turn_id=? AND visualization_id=?`)
+      .get(sessionId, turnId, id)
+    if (!row) return emptyVisualizationState
+    const content: unknown = JSON.parse(String(row.content))
+    if (!isVisualizationContent(content))
+      throw new Error("Invalid stored visualization state.")
+    return { revision: Number(row.revision), content }
+  }
+
+  async readVisualization(
+    address: VisualizationAddress,
+  ): Promise<VisualizationDocument | undefined> {
+    const html = this.#visualizationSource(address)
+    if (html === undefined) return undefined
+    return { html, state: this.#visualizationState(address) }
+  }
+
+  async updateVisualization(
+    input: VisualizationAddress & VisualizationState,
+  ): Promise<VisualizationUpdateResult | undefined> {
+    // BEGIN IMMEDIATE keeps the current rollout, receipt and revision check
+    // in the same transaction as the write. No turn or journal event is added.
+    return this.journal.transaction(() => {
+      if (this.#visualizationSource(input) === undefined) return undefined
+      const current = this.#visualizationState(input)
+      if (current.revision !== input.revision)
+        return { updated: false, state: current }
+      if (!isVisualizationContent(input.content))
+        throw new Error("Invalid visualization content.")
+      const state = { revision: current.revision + 1, content: input.content }
+      this.#db
+        .prepare(`INSERT INTO visualization_states
+        (thread_id,turn_id,visualization_id,revision,content) VALUES (?,?,?,?,?)
+        ON CONFLICT(thread_id,turn_id,visualization_id) DO UPDATE SET
+          revision=excluded.revision, content=excluded.content`)
+        .run(
+          input.sessionId,
+          input.turnId,
+          input.id,
+          state.revision,
+          JSON.stringify(state.content),
+        )
+      return { updated: true, state }
+    })
   }
 
   close(): Promise<void> {

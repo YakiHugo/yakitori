@@ -1,3 +1,7 @@
+import type {
+  CompletedExecutionItem,
+  StartedExecutionItem,
+} from "../kernel/events.ts"
 import type { StoredRolloutItem, ThreadMetadata } from "./rollout.ts"
 
 export type DisplayWindow = Readonly<{
@@ -22,6 +26,28 @@ export type DisplayWindowRead = DisplayWindow &
 export const displayPageRecords = 200
 export const displayPageBytes = 256 * 1024
 
+// Only the journal receipt owns the source. Display pages and live activity
+// should never carry a second copy or the model's internal placement link.
+export function displayStartedItem(
+  item: StartedExecutionItem,
+): StartedExecutionItem {
+  return item.type === "visualization"
+    ? { ...item, input: { title: item.title } }
+    : item
+}
+
+export function displayCompletedItem(
+  item: CompletedExecutionItem,
+): CompletedExecutionItem {
+  if (item.type !== "visualization") return item
+  const { output: _output, ...summary } = item
+  return {
+    ...summary,
+    input: { title: item.title },
+    content: item.error ? item.content : { kind: "text", text: item.title },
+  }
+}
+
 export function isTranscriptRecord({ item }: StoredRolloutItem): boolean {
   if (item.type === "item_started")
     return item.item.type === "context_compaction"
@@ -45,6 +71,13 @@ export function displayRecord(
   record: StoredRolloutItem,
 ): StoredRolloutItem | undefined {
   const { item } = record
+  if (item.type === "item_started" && item.item.type === "visualization")
+    return { ...record, item: { ...item, item: displayStartedItem(item.item) } }
+  if (item.type === "item_completed" && item.item.type === "visualization")
+    return {
+      ...record,
+      item: { ...item, item: displayCompletedItem(item.item) },
+    }
   if (item.type === "response_item") {
     const envelope = item.item
     const message = envelope.item

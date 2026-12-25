@@ -16,6 +16,8 @@ import {
   completedAnswer,
   composeFinalAnswer,
 } from "../../shared/completed-answer.ts"
+import { visualizationText } from "../../shared/markdown-visible-text.ts"
+import type { VisualizationPlacement } from "./inline-visualization.tsx"
 import { buildComputerAppContext } from "../computer-activity.ts"
 import {
   groupConversationActivity,
@@ -309,6 +311,8 @@ const TurnBlock = memo(
       loadTurnActivity,
       focusItemId,
       renderTurnActions,
+      engineId,
+      capabilities,
     } = useConversationScope()
     const focused =
       focusItemId !== undefined &&
@@ -412,6 +416,31 @@ const TurnBlock = memo(
     const hasDeferredActivity =
       activityPage !== undefined && activityPage !== "loaded"
     const visibleAnswer = answer?.entry
+    const references =
+      !engineId &&
+      capabilities.historyOwnership === "canonical" &&
+      finalAnswer &&
+      completed &&
+      !finalAnswer.entry.incomplete &&
+      finalAnswer.entry.status === "completed" &&
+      timing?.outcome?.status === "completed" &&
+      !timing.outcome.reason
+        ? timing.outcome.visualizations
+        : undefined
+    const placements = useMemo(() => {
+      if (
+        !finalAnswer ||
+        (!references?.length &&
+          !finalAnswer.entry.text.includes("yakitori-viz:"))
+      )
+        return
+      return {
+        turnId,
+        messageId: finalAnswer.entry.itemId,
+        multiple: (references?.length ?? 0) > 1,
+        ...visualizationText(finalAnswer.entry.text, references ?? []),
+      }
+    }, [finalAnswer, references, turnId])
     const { runs, reasoning } = useMemo(() => {
       const answerItemIds = new Set(answer?.itemIds)
       if (
@@ -507,6 +536,12 @@ const TurnBlock = memo(
         )
           continue
         if (entry.kind === "assistant" && answerItemIds.has(entry.itemId)) {
+          // Anchor offsets address the entire answer, including continuations.
+          if (references?.length) {
+            if (entry.itemId === visibleAnswer?.itemId)
+              pushOutput(visibleAnswer)
+            continue
+          }
           flushActivity()
           prose.push(entry)
           continue
@@ -558,6 +593,8 @@ const TurnBlock = memo(
     }, [
       entries,
       answer,
+      references,
+      visibleAnswer,
       hasDeferredActivity,
       active,
       settledUnmarked,
@@ -711,7 +748,13 @@ const TurnBlock = memo(
               ))
             if (run.kind === "output") {
               const entry = run.entry
-              return <EntryCell key={run.id} entry={entry} />
+              return (
+                <EntryCell
+                  key={run.id}
+                  entry={entry}
+                  placements={entry === visibleAnswer ? placements : undefined}
+                />
+              )
             }
             if (run.kind === "activity_media")
               return (
@@ -816,7 +859,7 @@ const TurnBlock = memo(
           })}
           {completed && visibleAnswer ? (
             <ResponseActions
-              text={visibleAnswer.text}
+              text={placements?.copy ?? visibleAnswer.text}
               at={timing?.completedAt ?? visibleAnswer.at}
             >
               {renderTurnActions?.(turnId)}
@@ -841,10 +884,17 @@ const TurnBlock = memo(
     previous.entries.every((entry, index) => entry === next.entries[index]),
 )
 
+type EntryCellProps = Readonly<{
+  entry: ExecutionEntry
+  separateMedia?: boolean
+  placements?: VisualizationPlacement | undefined
+}>
+
 const EntryCell = memo(function EntryCell({
   entry,
   separateMedia = true,
-}: Readonly<{ entry: ExecutionEntry; separateMedia?: boolean }>) {
+  placements,
+}: EntryCellProps) {
   const scope = useContext(ConversationScopeContext)
   if (entry.kind === "permission" && entry.state === "requested") {
     const prompt = scope?.renderApproval?.(entry)
@@ -855,7 +905,11 @@ const EntryCell = memo(function EntryCell({
       name="entry"
       context={{ entry }}
       fallback={
-        <DefaultEntryCell entry={entry} separateMedia={separateMedia} />
+        <DefaultEntryCell
+          entry={entry}
+          separateMedia={separateMedia}
+          placements={placements}
+        />
       }
     />
   )
@@ -864,7 +918,8 @@ const EntryCell = memo(function EntryCell({
 function DefaultEntryCell({
   entry,
   separateMedia = true,
-}: Readonly<{ entry: ExecutionEntry; separateMedia?: boolean }>) {
+  placements,
+}: EntryCellProps) {
   const { workspaceRoot, sessionId, apiBase } = useConversationScope()
   const openAgent = async (agentId: string) => {
     if (sessionId) useWorkspaceStore.getState().openAgents(sessionId, agentId)
@@ -876,6 +931,7 @@ function DefaultEntryCell({
       return (
         <AssistantMessageCell
           entry={entry}
+          placements={placements}
           workspaceRoot={workspaceRoot}
           sessionId={sessionId}
           apiBase={apiBase}

@@ -135,6 +135,7 @@ function completeTestExecution(
     case "web_search":
     case "collaboration_tool_call":
     case "mcp_tool_call":
+    case "visualization":
     case "dynamic_tool_call":
       return started
   }

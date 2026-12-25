@@ -14,6 +14,7 @@ export type ConversationCapabilities = Readonly<{
 
 export type ConversationScope = {
   sessionId: string | undefined
+  rolloutId?: string | undefined
   engineId?: string | undefined
   threadId: string
   apiBase: string

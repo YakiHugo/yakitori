@@ -155,6 +155,50 @@ async function createSession(
 }
 
 describe("session methods over real handlers", () => {
+  it("accepts only well-formed bounded choices for a published visualization", async () => {
+    const { connection } = realSetup()
+    await initializeConnection(connection)
+    const sessionId = createSessionId()
+    const method = "session/visualization/update"
+    const request = {
+      sessionId,
+      rolloutId: sessionId,
+      turnId: "turn_a",
+      id: `viz_${crypto.randomUUID()}`,
+      revision: 0,
+      content: {
+        privateContent: { sample: "engine" },
+        modelContent: "选择 · 示例",
+      },
+    }
+    expect(await rpcError(connection, method, request)).toMatchObject({
+      data: { code: "not_found" },
+    })
+    for (const invalid of [
+      { revision: -1 },
+      { revision: 1.5 },
+      { revision: Number.MAX_SAFE_INTEGER },
+      { content: [] },
+      { content: { ...request.content, privateContent: { sample: 42 } } },
+      {
+        content: {
+          ...request.content,
+          privateContent: { sample: "码".repeat(1400) },
+        },
+      },
+      { content: { ...request.content, modelContent: "界".repeat(180) } },
+      { content: { ...request.content, modelContent: "hidden\ntext" } },
+      { content: { ...request.content, html: "<button>Unexpected</button>" } },
+    ]) {
+      expect(
+        await rpcError(connection, method, { ...request, ...invalid }),
+      ).toMatchObject({
+        code: INVALID_PARAMS,
+        data: { code: "invalid_input" },
+      })
+    }
+  })
+
   it("searches task summaries and visible message occurrences", async () => {
     const { connection } = realSetup()
     await initializeConnection(connection)

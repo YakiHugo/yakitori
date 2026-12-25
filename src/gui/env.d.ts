@@ -16,6 +16,7 @@ type YakitoriDesktopBridge = {
   writeClipboardText(text: string): Promise<void>
   writeClipboardImage?(data: Uint8Array): Promise<void>
   browser: import("../protocol/workspace-browser.ts").WorkspaceBrowserBridge
+  visualization?: import("../protocol/visualization.ts").VisualizationBridge
   pickProjectFolder(): Promise<string | null>
   pickAttachments(): Promise<Readonly<{ selectionId: string }> | undefined>
   importPickedAttachments(

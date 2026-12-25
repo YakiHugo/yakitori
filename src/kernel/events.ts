@@ -96,6 +96,10 @@ import {
   isImageAttachment,
 } from "../protocol/asset-types.ts"
 import { isContextExcerpts } from "../protocol/input-context.ts"
+import {
+  isVisualizationId,
+  isVisualizationTitle,
+} from "../protocol/visualization.ts"
 import { createEventId, isStorageKey } from "./ids.ts"
 import { jsonValuesEqual } from "./json-equality.ts"
 
@@ -584,6 +588,19 @@ function isToolExecutionItemWithLifecycle(
         onlyKeys(value, [...commonKeys, "query", "result"]) &&
         isString(value.query) &&
         (value.result === undefined || isWebSearchResult(value.result))
+      )
+    case "visualization":
+      // Display projections omit the HTML. Only a successful direct call
+      // carries the host-issued identity used to read the original receipt.
+      return (
+        onlyKeys(value, [...commonKeys, "title", "visualizationId"]) &&
+        value.name === "create_visualization" &&
+        (value.title === "" || isVisualizationTitle(value.title)) &&
+        (completed && value.error === undefined
+          ? value.parentToolCallId === undefined &&
+            value.title !== "" &&
+            isVisualizationId(value.visualizationId)
+          : value.visualizationId === undefined)
       )
     case "collaboration_tool_call":
       return (
