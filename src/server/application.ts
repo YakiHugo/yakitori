@@ -43,6 +43,8 @@ import {
   type ProviderRegistry,
 } from "../runtime/index.ts"
 import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
+import { bundledComputerTools, enabledNativeComputer } from "./computer-use.ts"
+import type { AcpComputerOptions } from "./engines/acp/computer.ts"
 import { createSessionCollaboration } from "./session-collaboration.ts"
 import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
@@ -335,6 +337,8 @@ export async function createYakitoriApplication(
       options.onProjectionProgress,
     )
     threadStoreForCleanup = threadStore
+    // Native and external turns share one physical desktop.
+    const computerControl = new ComputerControl()
     const engineRegistry = new EngineRegistry({
       elicitations,
       overrides: engineConfigurations,
@@ -350,23 +354,64 @@ export async function createYakitoriApplication(
           includeCollaboration,
           readParentHistory,
           supportsHttpMcp,
+          computer,
         },
       ) => {
         if (options.mcp === false) return undefined
         let configs: ReturnType<typeof resolveSessionMcpServers> = {}
-        if (includeConfigured) {
+        let computerOptions: AcpComputerOptions | undefined
+        if (includeConfigured || computer) {
           const root = await resolveProjectConfigRoot(
             projectStore,
             cwd,
             projectId,
           )
-          const snapshot = await createSessionUserConfig(root).readSnapshot({
+          const sessionConfig = createSessionUserConfig(root)
+          const snapshot = await sessionConfig.readSnapshot({
             cwd,
           })
-          configs = resolveSessionMcpServers(snapshot, cwd)
+          if (includeConfigured) configs = resolveSessionMcpServers(snapshot, cwd)
+          if (
+            computer &&
+            !computerControl.admissionPaused &&
+            enabledNativeComputer(
+              snapshot.configuration.mcpServers?.[computerUseServerName],
+            )
+          ) {
+            // Project overrides can disable tools but cannot select the binary,
+            // working directory or environment used by the desktop bridge.
+            const config = (await userConfig.readConfiguration()).mcpServers?.[
+              computerUseServerName
+            ]
+            if (enabledNativeComputer(config)) {
+              const catalog = await bundledComputerTools(
+                computerUseServerName,
+                config,
+              )
+              if (catalog)
+                computerOptions = {
+                  control: computerControl,
+                  config,
+                  catalog,
+                  images: computer.images,
+                  async enabled() {
+                    const layers = await Promise.all([
+                      userConfig.readConfiguration(),
+                      sessionConfig.readConfiguration({ cwd }),
+                    ])
+                    return layers.every((layer) =>
+                      enabledNativeComputer(
+                        layer.mcpServers?.[computerUseServerName],
+                      ),
+                    )
+                  },
+                }
+            }
+          }
         }
         if (
           !includeCollaboration &&
+          !computerOptions &&
           !readParentHistory &&
           Object.keys(configs).length === 0
         )
@@ -384,6 +429,7 @@ export async function createYakitoriApplication(
           readParentHistory,
           {
             ...(supportsHttpMcp && { http: true }),
+            ...(computerOptions && { computer: computerOptions }),
             ...(includeCollaboration && { collaboration: threadCollaboration }),
           },
         )
@@ -424,9 +470,6 @@ export async function createYakitoriApplication(
     engines = engineRegistry
     await engineRegistry.reload()
     const mcpManagers = new Map<string, McpConnectionManager>()
-    // One physical desktop is shared by every session in this server. Hold
-    // ownership across model steps so focus/input from two turns cannot mix.
-    const computerControl = new ComputerControl()
     const desktopBrowser = options.desktopBrowser
       ? new BrowserControl(options.desktopBrowser, (change) =>
           broadcastNotification(browserOwnerChangedMethod, change),
@@ -734,8 +777,9 @@ export async function createYakitoriApplication(
       oauth: mcpOAuth,
       managers: mcpManagers,
       async activateSession(sessionId) {
-        if ((await threadManager.resumeThread(sessionId)) === undefined)
-          throw new McpServiceError("Session not found.")
+        if ((await threadManager.resumeThread(sessionId)) !== undefined) return
+        if (engineRegistry.sessionSummary(sessionId) !== undefined) return
+        throw new McpServiceError("Session not found.")
       },
       async readServers(sessionId, projectRoot) {
         if (options.mcp === false) return {}
@@ -746,16 +790,33 @@ export async function createYakitoriApplication(
           return resolveSessionMcpServers(config, projectRoot ?? workspace)
         }
         const stored = await threadStore.readThread(sessionId)
-        if (stored === undefined)
+        const external =
+          stored === undefined
+            ? engineRegistry.sessionSummary(sessionId)
+            : undefined
+        if (stored === undefined && external === undefined)
           throw new McpServiceError("Session not found.")
-        const cwd = stored.metadata.workingDirectory ?? workspace
+        const cwd = stored?.metadata.workingDirectory ?? external?.cwd ?? workspace
         const root = await resolveProjectConfigRoot(
           projectStore,
           cwd,
-          stored?.metadata.projectId,
+          stored?.metadata.projectId ?? external?.projectId,
         )
         const config = await createSessionUserConfig(root).readSnapshot({ cwd })
-        return resolveSessionMcpServers(config, cwd)
+        const servers = resolveSessionMcpServers(config, cwd)
+        if (!external) return servers
+        const offered =
+          !computerControl.admissionPaused &&
+          engineRegistry.computerOffered(external) &&
+          enabledNativeComputer(
+            (await userConfig.readConfiguration()).mcpServers?.[
+              computerUseServerName
+            ],
+          )
+        const entry = servers[computerUseServerName]
+        return offered && enabledNativeComputer(entry)
+          ? { [computerUseServerName]: entry }
+          : {}
       },
     })
 

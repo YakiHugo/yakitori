@@ -3,6 +3,13 @@ import ApplicationProxy
 import ComputerCore
 import Darwin
 
+if CommandLine.arguments.contains("--mcp-manifest") {
+    // Build-time only. Do not initialize AppKit or touch the desktop.
+    FileHandle.standardOutput.write(try JSONSerialization.data(
+        withJSONObject: ComputerProtocol.catalog, options: [.sortedKeys]))
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--display-service") {
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)

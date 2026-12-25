@@ -1,4 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -12,7 +19,390 @@ import { createYakitoriApplication } from "../../src/server/application.ts"
 import { createElicitationBroker } from "../../src/server/user-interactions.ts"
 import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
-import { openAcpSessionMcp } from "../../src/server/engines/acp/session-mcp.ts"
+import {
+  type AcpMcpServer,
+  openAcpSessionMcp,
+} from "../../src/server/engines/acp/session-mcp.ts"
+import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
+
+// Reconnect the fixture on Linux CI through the real RPC, probe and config write.
+vi.mock(import("../../src/server/computer-use.ts"), async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    connectComputerUse: (config, options) =>
+      actual.connectComputerUse(config, { ...options, platform: "darwin" }),
+  }
+})
+
+async function computerFixture() {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-computer-"))
+  const command = join(folder, "MacOS", "computer.cjs")
+  const agy = join(folder, "agy")
+  const servers = join(folder, "servers.json")
+  const trace = join(folder, "calls.txt")
+  await mkdir(join(folder, "MacOS"))
+  await mkdir(join(folder, "Resources"))
+  await symlink(process.execPath, agy)
+  await writeFile(trace, "")
+  const catalog = {
+    tools: ["observe", "input", "app", "internal"].map((name) => ({
+      name,
+      annotations: { readOnlyHint: name === "observe" },
+      inputSchema: {
+        type: "object",
+        properties: { action: { type: "string" } },
+      },
+    })),
+  }
+  await writeFile(
+    join(folder, "Resources", "mcp-tools.json"),
+    JSON.stringify(catalog),
+  )
+  await writeFile(
+    command,
+    `#!${process.execPath}
+const {appendFileSync} = require("node:fs")
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const {id, method, params} = JSON.parse(line)
+  if (id === undefined) return
+  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0", id, result}))
+  if (method === "initialize") return reply({protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:"fixture",version:"1"}})
+  if (method === "tools/list") return reply(${JSON.stringify(catalog)})
+  if (method !== "tools/call") return
+  if (params.name === "internal" && params.arguments.action !== "turn_ended")
+    return reply({content:[], structuredContent:{accessibility:true,screenRecording:true}})
+  appendFileSync(${JSON.stringify(trace)}, params.name + "/" + params.arguments.action + "\\n")
+  if (params.name !== "input") reply({content:[{type:"text",text:"observed"}]})
+})
+`,
+    { mode: 0o700 },
+  )
+  await writeFile(
+    join(folder, "config.toml"),
+    stringify({
+      mcp_servers: {
+        computer: { command, args: ["--mcp"], tool_timeout_ms: 500 },
+      },
+    }),
+  )
+  vi.stubEnv("YAKITORI_COMPUTER_EXECUTABLE", command)
+  return { folder, command, servers, trace, agy }
+}
+
+it.each([
+  "codex-app-server",
+  "claude-stream-json",
+  "pi-rpc",
+  "opencode-http",
+] as const)("isolates the %s desktop relay from engine approvals and rejects use after the turn", async (protocol) => {
+  const { folder, command, servers, trace } = await computerFixture()
+  const app = await createYakitoriApplication({
+    rootDir: folder,
+    workspace: folder,
+    provider: "faux",
+    acpEngines: [
+      {
+        id: "direct",
+        label: "Direct",
+        protocol,
+        computer: "always",
+        command: process.execPath,
+        args:
+          protocol === "codex-app-server"
+            ? [resolve("test/fixtures/codex-app-server.mjs")]
+            : [resolve("test/fixtures/direct-engine.mjs"), protocol],
+        env: { TEST_COMPUTER_RELAY: servers },
+      },
+    ],
+  })
+  const server = app.createHttpServer()
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("Missing port")
+  const rpc = createAppRpcClient({
+    apiBase: `http://127.0.0.1:${address.port}`,
+  })
+  const client = new Client({ name: "engine", version: "1" })
+  try {
+    const { session } = await rpc.request("engineSession/create", {
+      engineId: "direct",
+      cwd: folder,
+    })
+    const sessionId = session.id
+    const descriptor = JSON.parse(await readFile(servers, "utf8"))
+    expect(descriptor.command).not.toBe(command)
+    await client.connect(new StdioClientTransport(descriptor))
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      "observe",
+      "input",
+      "app",
+    ])
+    const observe = () =>
+      client.callTool({ name: "observe", arguments: { action: "list" } })
+    const read = () => rpc.request("engineSession/read", { sessionId })
+    const result = await rpc.request("engineSession/send", {
+      sessionId,
+      requestId: crypto.randomUUID(),
+      text: "run",
+    })
+    if (result.status !== "accepted") throw new Error("Missing turn")
+    const observed = observe()
+    const permissions = await vi.waitFor(async () => {
+      const view = projectEngineSession(await read())
+      expect(view.permissions).toHaveLength(2)
+      return view.permissions
+    })
+    const host = permissions.find((p) =>
+      p.options.some((o) => o.id === "allow_once"),
+    )
+    const engine = permissions.find((p) => p !== host)
+    if (!host || !engine) throw new Error("Missing permission")
+    if (protocol === "opencode-http") {
+      // A workspace daemon normally shares its MCP registry. Even with a
+      // prompt pending in this directory, the second binding must be idle.
+      const second = await rpc.request("engineSession/create", {
+        engineId: "direct",
+        cwd: folder,
+      })
+      expect(
+        await rpc.request("engineSession/respondPermission", {
+          sessionId: second.session.id,
+          requestId: host.requestId,
+          optionId: "allow_once",
+        }),
+      ).toBe(false)
+      const other = new Client({ name: "other", version: "1" })
+      try {
+        const relay = JSON.parse(await readFile(servers, "utf8"))
+        await other.connect(new StdioClientTransport(relay))
+        const idle = await other.callTool({
+          name: "observe",
+          arguments: { action: "list" },
+        })
+        expect(idle.structuredContent).toMatchObject({
+          code: "computer_inactive",
+        })
+      } finally {
+        await other.close()
+      }
+    }
+    const respond = (
+      requestId: string,
+      optionId: string,
+      turnId = result.turnId,
+    ) =>
+      rpc.request("engineSession/respondPermission", {
+        sessionId,
+        requestId,
+        turnId,
+        optionId,
+      })
+    expect(await respond(host.requestId, "accept")).toBe(false)
+    expect(await respond(host.requestId, "allow_once", "other")).toBe(false)
+    expect(await readFile(trace, "utf8")).toBe("")
+    expect(await respond(host.requestId, "allow_once")).toBe(true)
+    expect((await observed).content).toEqual([
+      { type: "text", text: "observed" },
+    ])
+    expect(await respond(engine.requestId, "accept")).toBe(true)
+    await vi.waitFor(async () =>
+      expect((await read()).requests[0]?.status).toBe("terminal"),
+    )
+    expect(await readFile(trace, "utf8")).toBe(
+      "observe/list\ninternal/turn_ended\n",
+    )
+    expect((await observe()).structuredContent).toMatchObject({
+      code: "computer_inactive",
+    })
+  } finally {
+    await client.close()
+    rpc.close()
+    await new Promise<void>((done) => server.close(() => done()))
+    await app.close()
+    vi.unstubAllEnvs()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("keeps ACP computer use behind host approval and retires input on takeover even after a lost reply", async () => {
+  const { folder, command, servers, trace, agy } = await computerFixture()
+  const engine = {
+    label: "Fixture",
+    command: agy,
+    args: [resolve("test/fixtures/acp/agent.mjs"), "agy-1.5.25", "acp"],
+    env: { ACP_TEST_MCP_SERVERS: servers },
+  }
+  const app = await createYakitoriApplication({
+    rootDir: folder,
+    workspace: folder,
+    provider: "faux",
+    acpEngines: [
+      { ...engine, id: "known" },
+      { ...engine, id: "unknown", command: process.execPath },
+      { ...engine, id: "disabled", computer: "off" },
+      {
+        ...engine,
+        id: "explicit",
+        command: process.execPath,
+        computer: "always",
+      },
+    ],
+  })
+  const server = app.createHttpServer()
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("Missing port")
+  const rpc = createAppRpcClient({
+    apiBase: `http://127.0.0.1:${address.port}`,
+  })
+  const client = new Client({ name: "engine", version: "1" })
+  try {
+    const create = async (engineId: string) => {
+      const { session } = await rpc.request("engineSession/create", {
+        engineId,
+        cwd: folder,
+      })
+      const entries: AcpMcpServer[] = JSON.parse(
+        await readFile(servers, "utf8"),
+      )
+      const descriptor = entries.find((entry) => entry.name === "computer")
+      const status = await rpc.request("mcp/status", { sessionId: session.id })
+      expect(status.servers.some((entry) => entry.name === "computer")).toBe(
+        !!descriptor,
+      )
+      return { sessionId: session.id, descriptor }
+    }
+    expect((await create("unknown")).descriptor).toBeUndefined()
+    expect((await create("disabled")).descriptor).toBeUndefined()
+    expect((await create("explicit")).descriptor).toBeDefined()
+    const { sessionId, descriptor } = await create("known")
+    if (!descriptor || !("command" in descriptor))
+      throw new Error("Missing computer bridge")
+    expect(descriptor.command).not.toBe(command)
+    await client.connect(
+      new StdioClientTransport({
+        command: descriptor.command,
+        args: [...descriptor.args],
+        env: Object.fromEntries(
+          descriptor.env.map(({ name, value }) => [name, value]),
+        ),
+      }),
+    )
+    const tools = (await client.listTools()).tools
+    expect(tools.map((tool) => tool.name)).toEqual(["observe", "input", "app"])
+    expect(tools[0]?.inputSchema.properties?.mode).toMatchObject({
+      enum: ["ax"],
+    })
+    const observe = (mode = "ax") =>
+      client.callTool({
+        name: "observe",
+        arguments: { action: "observe", mode },
+      })
+    expect((await observe()).structuredContent).toMatchObject({
+      code: "computer_inactive",
+    })
+    const start = () =>
+      rpc.request("engineSession/send", {
+        sessionId,
+        requestId: crypto.randomUUID(),
+        text: "hold for steer",
+      })
+    const first = await start()
+    if (first.status !== "accepted") throw new Error("Expected a running turn")
+    const pending = () =>
+      vi.waitFor(async () => {
+        const { permissions } = projectEngineSession(
+          await rpc.request("engineSession/read", { sessionId }),
+        )
+        if (!permissions[0])
+          throw new Error("Expected a host permission request")
+        return permissions[0]
+      })
+    const respond = async (optionId: string) => {
+      const { requestId, turnId } = await pending()
+      expect(
+        await rpc.request("engineSession/respondPermission", {
+          sessionId,
+          requestId,
+          turnId,
+          optionId,
+        }),
+      ).toBe(true)
+    }
+    expect(
+      (
+        await client.callTool({
+          name: "internal",
+          arguments: { action: "turn_ended" },
+        })
+      ).isError,
+    ).toBe(true)
+    const denied = observe()
+    await respond("reject_once")
+    expect((await denied).structuredContent).toMatchObject({
+      code: "permission_denied",
+    })
+    expect(await readFile(trace, "utf8")).toBe("")
+    const granted = observe()
+    await respond("allow_engine")
+    expect((await granted).content).toEqual([
+      { type: "text", text: "observed" },
+    ])
+    expect((await observe("both")).structuredContent).toMatchObject({
+      code: "unsupported_model",
+    })
+    const input = client.callTool({
+      name: "input",
+      arguments: { action: "press" },
+    })
+    await respond("allow_once")
+    expect((await input).structuredContent).toMatchObject({
+      code: "computer_input_unconfirmed",
+    })
+    await rpc.request("computer/takeover", {})
+    expect((await observe()).isError).toBe(true)
+    await vi.waitFor(async () => {
+      const { events } = await rpc.request("engineSession/read", { sessionId })
+      expect(
+        events.some(
+          ({ event }) =>
+            event.type === "turn.status" &&
+            event.turnId === first.turnId &&
+            event.status === "cancelled",
+        ),
+      ).toBe(true)
+    })
+    await rpc.request("computer/connect", {})
+    await start()
+    const retry = observe()
+    const permission = await pending()
+    await rpc.request("computer/disconnect", {})
+    expect((await retry).isError).toBe(true)
+    await rpc.request("engineSession/cancel", {
+      sessionId,
+      turnId: permission.turnId,
+    })
+    expect(
+      await rpc.request("engineSession/respondPermission", {
+        sessionId,
+        requestId: permission.requestId,
+        turnId: permission.turnId,
+        optionId: "allow_once",
+      }),
+    ).toBe(false)
+    expect(await readFile(trace, "utf8")).toBe(
+      "observe/observe\ninput/press\ninternal/turn_ended\n",
+    )
+  } finally {
+    await client.close()
+    rpc.close()
+    await new Promise<void>((done) => server.close(() => done()))
+    await app.close()
+    vi.unstubAllEnvs()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
 
 it("starts all required MCP handshakes before waiting for any of them to finish", async () => {
   const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-parallel-"))

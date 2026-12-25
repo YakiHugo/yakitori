@@ -17,6 +17,7 @@ export type ChatGPTConnectionState = Readonly<{
 }>
 
 export const computerUseServerName = "computer"
+export const computerGrantLabel = "Allow and remember this engine"
 
 export type ComputerUseStatus = Readonly<{
   available: boolean

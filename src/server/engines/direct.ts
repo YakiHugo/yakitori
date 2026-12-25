@@ -10,6 +10,7 @@ import {
   EngineSessionStateError,
 } from "./engine.ts"
 import type { EngineCommand } from "./stdio.ts"
+import type { DirectComputer, OpenDirectComputer } from "./direct-computer.ts"
 import {
   toolActivityEvent,
   toolCall,
@@ -77,12 +78,12 @@ type Outcome = "completed" | "cancelled" | "failed" | "disconnected"
 export class DirectTurn {
   readonly id = `turn_${randomUUID()}`
   readonly #emit: Emit
-  readonly #onEnd: () => void
+  readonly #onEnd: () => void | Promise<void>
   readonly #approvals = new Map<string, { key: string; answer: Answer }>()
   readonly #tools = new Set<string>()
   ended = false
 
-  constructor(emit: Emit, onEnd: () => void) {
+  constructor(emit: Emit, onEnd: () => void | Promise<void>) {
     this.#emit = emit
     this.#onEnd = onEnd
   }
@@ -180,12 +181,22 @@ export class DirectTurn {
     if (this.ended) return
     this.ended = true
     for (const pending of this.#approvals.values()) this.expire(pending.key)
-    this.#onEnd()
-    this.#emit({
-      type: "turn.status",
-      turnId: this.id,
-      status,
-      ...(message && { message }),
+    const complete = () =>
+      this.#emit({
+        type: "turn.status",
+        turnId: this.id,
+        status,
+        ...(message && { message }),
+      })
+    const cleanup = this.#onEnd()
+    if (!cleanup) return complete()
+    void cleanup.then(complete, () => {
+      this.#emit({
+        type: "turn.status",
+        turnId: this.id,
+        status: "failed",
+        message: "Computer cleanup was not confirmed. Reconnect this session.",
+      })
     })
   }
 }
@@ -204,6 +215,7 @@ export type DirectConnection = {
 type Session = {
   binding: EngineBinding
   connection: DirectConnection
+  computer?: DirectComputer
   buffered: EngineEvent[]
   listener?: Emit
   turn?: DirectTurn
@@ -243,10 +255,15 @@ export function directEngine(
     catalog(
       cwd?: string,
     ): Promise<{ controls: AcpConfigControl[]; agentVersion?: string }>
-    open(input: Bind, attach: boolean): Promise<DirectConnection>
+    open(
+      input: Bind,
+      attach: boolean,
+      computer?: DirectComputer,
+    ): Promise<DirectConnection>
     listSessions?: NonNullable<EngineAdapter["listSessions"]>
     close(): Promise<void>
   },
+  openComputer?: OpenDirectComputer,
 ): EngineAdapter {
   const sessions = new Map<string, Session>()
   const capabilities = {
@@ -260,6 +277,14 @@ export function directEngine(
     prompt: {},
   }
   let closed = false
+
+  async function dispose(session: Session) {
+    await Promise.all([session.computer?.close(), session.connection.close()])
+  }
+
+  async function cancel(session: Session) {
+    await Promise.all([session.computer?.finish(), session.connection.cancel()])
+  }
 
   function current(binding: EngineBinding) {
     const session = sessions.get(binding.appSessionId)
@@ -279,17 +304,20 @@ export function directEngine(
         throw new EngineSessionStateError("Engine session binding conflict.")
       if (existing.connection.connected()) return existing.binding
       sessions.delete(appSessionId)
-      await existing.connection.close()
+      await dispose(existing)
     }
     if (closed) throw new EngineSessionStateError("Engine is closed.")
-    const connection = await driver.open(input, attach)
+    const computer = await openComputer?.(input)
+    let connection: DirectConnection | undefined
     try {
+      connection = await driver.open(input, attach, computer)
+      const openedId = connection.engineSessionId
       if (
         closed ||
         !connection.connected() ||
         (engineSessionId && connection.engineSessionId !== engineSessionId) ||
         [...sessions.values()].some(
-          (s) => s.binding.engineSessionId === connection.engineSessionId,
+          (s) => s.binding.engineSessionId === openedId,
         )
       )
         throw new EngineSessionStateError(
@@ -318,10 +346,15 @@ export function directEngine(
       }
       const buffered = connection.history ?? []
       buffered.push(initialView(connection.controls))
-      sessions.set(appSessionId, { binding, connection, buffered })
+      sessions.set(appSessionId, {
+        binding,
+        connection,
+        buffered,
+        ...(computer && { computer }),
+      })
       return binding
     } catch (error) {
-      await connection.close()
+      await Promise.all([computer?.close(), connection?.close()])
       throw error
     }
   }
@@ -346,6 +379,13 @@ export function directEngine(
       attachSession: (input) => bind(input, true),
     }),
     isConnected: (binding) => !!current(binding)?.connection.connected(),
+    computerOffered(appSessionId) {
+      const session = sessions.get(appSessionId)
+      return (
+        !!session?.connection.connected() &&
+        session.computer?.available === true
+      )
+    },
     configControls: (binding) => current(binding)?.connection.controls ?? [],
     async configure(binding, configId, value, onSelected) {
       const session = current(binding)
@@ -392,12 +432,23 @@ export function directEngine(
       const turn = new DirectTurn(
         (event) => emit(session, event),
         () => {
+          if (session.computer)
+            return session.computer.finish().finally(() => {
+              delete session.turn
+            })
           delete session.turn
         },
       )
       session.turn = turn
       emit(session, { type: "turn.status", turnId: turn.id, status: "running" })
       try {
+        session.computer?.begin(
+          turn.id,
+          (event) => emit(session, event),
+          async () => {
+            if (session.turn === turn && !turn.ended) await cancel(session)
+          },
+        )
         session.connection.start(
           turn,
           promptText(input),
@@ -413,26 +464,30 @@ export function directEngine(
       const session = current(binding)
       if (!session?.turn || session.turn.id !== turnId)
         return { status: "not_running" }
-      await session.connection.cancel()
+      await cancel(session)
       return { status: "requested" }
     },
-    hasPendingInteractions: (binding) =>
-      current(binding)?.turn?.waiting ?? false,
+    hasPendingInteractions(binding) {
+      const session = current(binding)
+      return !!(session?.turn?.waiting || session?.computer?.waiting)
+    },
     async respondPermission(binding, response) {
-      return current(binding)?.turn?.respond(response) ?? false
+      const session = current(binding)
+      return (
+        session?.computer?.respond(response) ||
+        (session?.turn?.respond(response) ?? false)
+      )
     },
     async releaseBinding(binding) {
       const session = current(binding)
       if (!session) return
       sessions.delete(binding.appSessionId)
-      await session.connection.close()
+      await dispose(session)
     },
     async close() {
       closed = true
       try {
-        await Promise.all(
-          [...sessions.values()].map((s) => s.connection.close()),
-        )
+        await Promise.all([...sessions.values()].map(dispose))
       } finally {
         sessions.clear()
         await driver.close()

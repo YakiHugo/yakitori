@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync } from "node:fs"
+import { appendFileSync, existsSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 
 const source = "private-source"
@@ -52,6 +52,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     case "thread/start":
     case "thread/resume":
     case "thread/fork": {
+      if (process.env.TEST_COMPUTER_RELAY && params.config) {
+        writeFileSync(
+          process.env.TEST_COMPUTER_RELAY,
+          JSON.stringify({
+            command: params.config["mcp_servers.yakitori_computer.command"],
+            args: params.config["mcp_servers.yakitori_computer.args"],
+            env: params.config["mcp_servers.yakitori_computer.env"],
+          }),
+        )
+      }
       const fork = method === "thread/fork"
       const threadId = fork
         ? `private-child-${id}`

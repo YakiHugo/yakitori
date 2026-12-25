@@ -19,7 +19,7 @@ export class ComputerControl {
   #disconnected = false
   #cleanupPending = false
   #stopping: Promise<void> | undefined
-  #epoch = 0
+  #epoch = new AbortController()
 
   get takenOver(): boolean {
     return this.#takenOver
@@ -29,9 +29,20 @@ export class ComputerControl {
     return this.#takenOver || this.#disconnected
   }
 
+  // An approval started before disconnect must not survive a later reconnect.
+  get epoch(): AbortSignal {
+    return this.#epoch.signal
+  }
+
+  #revoke(): void {
+    const previous = this.#epoch
+    this.#epoch = new AbortController()
+    previous.abort()
+  }
+
   disconnect(): void {
     this.#disconnected = true
-    this.#epoch++
+    this.#revoke()
   }
 
   get owner(): ComputerUseOwner | undefined {
@@ -90,7 +101,7 @@ export class ComputerControl {
 
   takeOver(disconnect: () => Promise<void> = async () => {}): Promise<void> {
     this.#takenOver = true
-    this.#epoch++
+    this.#revoke()
     if (this.#stopping) return this.#stopping
     const active = new Set(this.#observingTurns)
     if (this.#owner) active.add(this.#owner)
@@ -126,14 +137,14 @@ export class ComputerControl {
       )
   }
 
-  prepareResume(): number {
+  prepareResume(): AbortSignal {
     this.#assertCanResume()
-    return this.#epoch
+    return this.epoch
   }
 
-  resume(epoch: number): void {
+  resume(epoch: AbortSignal): void {
     this.#assertCanResume()
-    if (epoch !== this.#epoch)
+    if (epoch !== this.epoch)
       throw new ComputerControlError(
         "The user took over while computer use was connecting. Reconnect again to allow input.",
       )

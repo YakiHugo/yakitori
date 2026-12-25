@@ -1,4 +1,4 @@
-import { copyFile, mkdir } from "node:fs/promises"
+import { copyFile, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { resolveLocalSigningIdentity } from "../src/desktop/app-signing.ts"
 import { capture, runBuild } from "./lib/build-process.ts"
@@ -33,6 +33,14 @@ await copyFile(
   join(contents, "MacOS", executable),
 )
 await copyFile(`native/${kind}/Info.plist`, join(contents, "Info.plist"))
+if (kind === "computer") {
+  const manifest = await capture(join(stdout.trim(), executable), [
+    "--mcp-manifest",
+  ])
+  const resources = join(contents, "Resources")
+  await mkdir(resources, { recursive: true })
+  await writeFile(join(resources, "mcp-tools.json"), manifest.stdout)
+}
 const signing = await resolveLocalSigningIdentity()
 await runBuild("/usr/bin/codesign", [
   "--force",

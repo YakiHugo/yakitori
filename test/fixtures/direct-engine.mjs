@@ -1,9 +1,42 @@
+import { writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { createInterface } from "node:readline"
 
 const [protocol, flag, id] = process.argv.slice(2)
 const write = (event) => console.log(JSON.stringify(event))
 const prompt = { command: "echo approved" }
+
+if (process.env.TEST_COMPUTER_RELAY) {
+  const capture = (config) =>
+    writeFileSync(process.env.TEST_COMPUTER_RELAY, JSON.stringify(config))
+  if (
+    protocol === "claude-stream-json" &&
+    process.argv.includes("--mcp-config")
+  ) {
+    const options = JSON.parse(
+      process.argv[process.argv.indexOf("--mcp-config") + 1],
+    )
+    capture(options.mcpServers.yakitori_computer)
+  } else if (protocol === "pi-rpc" && process.argv.includes("--extension")) {
+    const extension = await import(
+      process.argv[process.argv.indexOf("--extension") + 1]
+    )
+    extension.default({
+      registerMcpServer(name, config) {
+        if (name === "yakitori_computer" && config.exposure === "direct")
+          capture(config)
+      },
+    })
+  } else if (
+    protocol === "opencode-http" &&
+    process.env.OPENCODE_CONFIG_CONTENT
+  ) {
+    const server = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).mcp
+      .yakitori_computer
+    const [command, ...args] = server.command
+    capture({ command, args, env: server.environment })
+  }
+}
 
 if (protocol === "opencode-http") {
   const streams = new Set()
@@ -23,7 +56,9 @@ if (protocol === "opencode-http") {
       return
     }
     const reply = (value) => res.end(JSON.stringify(value))
-    const sessionID = "ses_private"
+    const sessionID = process.env.TEST_COMPUTER_RELAY
+      ? `ses_${process.pid}`
+      : "ses_private"
     switch (url.pathname) {
       case "/global/health":
         return reply({ healthy: true, version: "1.15.10" })

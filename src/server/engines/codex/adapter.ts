@@ -1,5 +1,6 @@
 import type { AcpConfigControl } from "../../../protocol/acp-config.ts"
 import { initialView, promptText } from "../direct.ts"
+import type { DirectComputer, OpenDirectComputer } from "../direct-computer.ts"
 import {
   type EngineAdapter,
   type EngineBinding,
@@ -35,6 +36,8 @@ type Session = {
   buffered: EngineEvent[]
   listener?: Listener
   turn?: CodexTurn
+  computer?: DirectComputer
+  finishing?: Promise<void>
   starting: boolean
 }
 
@@ -46,6 +49,7 @@ function emit(session: Session, event: EngineEvent) {
 export function createCodexEngine(
   id: string,
   command: () => Promise<EngineCommand>,
+  openComputer?: OpenDirectComputer,
 ): EngineAdapter {
   const protocol = "codex-app-server"
   const capabilities = {
@@ -69,11 +73,46 @@ export function createCodexEngine(
     | Promise<{ rpc: EngineStdioConnection; version: string }>
     | undefined
 
+  const closing = new Set<Promise<void>>()
+
+  function finish(session: Session, result?: Record<string, unknown>) {
+    if (session.finishing) return session.finishing
+    const turn = session.turn
+    if (!turn) return
+    const complete = (outcome?: Record<string, unknown>) => {
+      delete session.turn
+      delete session.finishing
+      turn.complete(outcome)
+    }
+    if (!session.computer) return complete(result)
+    session.finishing = session.computer.finish().then(
+      () => complete(result),
+      () =>
+        complete({
+          status: "failed",
+          error: {
+            message:
+              "Computer cleanup was not confirmed. Reconnect this session.",
+          },
+        }),
+    )
+    return session.finishing
+  }
+
   function forget(session: Session) {
     sessions.delete(session.binding.appSessionId)
     threads.delete(session.binding.engineSessionId)
-    session.turn?.complete()
-    delete session.turn
+    const finished = finish(session)
+    if (!session.computer) return
+    const cleanup = Promise.resolve(finished).then(() =>
+      session.computer?.close(),
+    )
+    closing.add(cleanup)
+    void cleanup.then(
+      () => closing.delete(cleanup),
+      () => {},
+    )
+    return cleanup
   }
 
   function current(binding: EngineBinding) {
@@ -89,7 +128,7 @@ export function createCodexEngine(
     const session =
       typeof params.threadId === "string" && threads.get(params.threadId)
     if (!session) return
-    if (method === "thread/closed") return forget(session)
+    if (method === "thread/closed") return void forget(session)
     if (
       method === "thread/name/updated" &&
       typeof params.threadName === "string"
@@ -107,8 +146,7 @@ export function createCodexEngine(
       const turn = record(params.turn)
       const active = session.turn
       if (active && active.nativeId === turn.id) {
-        delete session.turn
-        active.complete(turn)
+        void finish(session, turn)
       }
     } else session.turn?.notify(method, params)
   }
@@ -181,21 +219,32 @@ export function createCodexEngine(
       : engineSessionId
         ? "thread/resume"
         : "thread/start"
-    input.recordIntent?.()
-    const result = await request(rpc, method, {
-      cwd,
-      approvalsReviewer: "user",
-      ...(source && { threadId: source, excludeTurns: true }),
-      ...(cutoff && { lastTurnId: cutoff.lastTurnId }),
-      ...(input.selectedModel && { model: input.selectedModel }),
-    })
-    const thread = record(result.thread)
-    const threadId = identifier(thread.id)
-    if (threads.has(threadId) || threadId === fork?.parent.engineSessionId)
-      throw new EngineSessionStateError(
-        "Codex did not return an independent thread.",
-      )
+    const computer = await openComputer?.(input)
+    let subscribed: string | undefined
     try {
+      input.recordIntent?.()
+      const result = await request(rpc, method, {
+        cwd,
+        approvalsReviewer: "user",
+        // Thread-scoped overrides also work on resume and fork.
+        ...(computer && {
+          config: {
+            "mcp_servers.yakitori_computer.command": computer.config.command,
+            "mcp_servers.yakitori_computer.args": computer.config.args,
+            "mcp_servers.yakitori_computer.env": computer.config.env,
+          },
+        }),
+        ...(source && { threadId: source, excludeTurns: true }),
+        ...(cutoff && { lastTurnId: cutoff.lastTurnId }),
+        ...(input.selectedModel && { model: input.selectedModel }),
+      })
+      const thread = record(result.thread)
+      const threadId = identifier(thread.id)
+      if (threads.has(threadId) || threadId === fork?.parent.engineSessionId)
+        throw new EngineSessionStateError(
+          "Codex did not return an independent thread.",
+        )
+      subscribed = threadId
       if (
         thread.cwd !== cwd ||
         (engineSessionId && threadId !== engineSessionId) ||
@@ -219,6 +268,7 @@ export function createCodexEngine(
       }
       const session: Session = {
         binding,
+        ...(computer && { computer }),
         buffered: [],
         starting: false,
         controls: controls.map((model) => ({
@@ -233,7 +283,10 @@ export function createCodexEngine(
       threads.set(threadId, session)
       return binding
     } catch (error) {
-      await unsubscribe(rpc, threadId)
+      await Promise.all([
+        computer?.close(),
+        subscribed && unsubscribe(rpc, subscribed),
+      ])
       throw error
     }
   }
@@ -244,6 +297,17 @@ export function createCodexEngine(
     } catch (error) {
       if (connection === rpc && !(error instanceof EngineRpcError)) throw error
     }
+  }
+
+  async function cancel(session: Session, active: CodexTurn) {
+    if (!connection || session.turn !== active || session.finishing) return
+    await Promise.all([
+      session.computer?.finish(),
+      request(connection, "turn/interrupt", {
+        threadId: session.binding.engineSessionId,
+        turnId: active.nativeId,
+      }),
+    ])
   }
 
   return {
@@ -301,6 +365,8 @@ export function createCodexEngine(
         input,
       ),
     isConnected: (binding) => !!current(binding),
+    computerOffered: (sessionId) =>
+      sessions.get(sessionId)?.computer?.available === true,
     configControls: (binding) => current(binding)?.controls ?? [],
     async configure(binding, configId, value, onSelected) {
       const session = current(binding)
@@ -360,6 +426,11 @@ export function createCodexEngine(
           (event) => emit(session, event),
         )
         session.turn = turn
+        session.computer?.begin(
+          turn.turnId,
+          (event) => emit(session, event),
+          () => cancel(session, turn),
+        )
         emit(session, {
           type: "turn.status",
           turnId: turn.turnId,
@@ -375,29 +446,35 @@ export function createCodexEngine(
       }
     },
     async cancel(binding, turnId) {
-      const active = current(binding)?.turn
-      if (!connection || !active || active.turnId !== turnId)
+      const session = current(binding)
+      const active = session?.turn
+      if (!connection || !session || !active || active.turnId !== turnId)
         return { status: "not_running" }
-      await request(connection, "turn/interrupt", {
-        threadId: binding.engineSessionId,
-        turnId: active.nativeId,
-      })
+      await cancel(session, active)
       return { status: "requested" }
     },
-    hasPendingInteractions: (binding) =>
-      current(binding)?.turn?.waiting ?? false,
+    hasPendingInteractions(binding) {
+      const session = current(binding)
+      return !!(session?.turn?.waiting || session?.computer?.waiting)
+    },
     async respondPermission(binding, response) {
-      return current(binding)?.turn?.respond(response) ?? false
+      const session = current(binding)
+      return (
+        session?.computer?.respond(response) ||
+        (session?.turn?.respond(response) ?? false)
+      )
     },
     async releaseBinding(binding) {
       const session = current(binding)
       if (!session) return
-      forget(session)
+      await forget(session)
       if (connection) await unsubscribe(connection, binding.engineSessionId)
     },
     async close() {
       closed = true
       await connection?.close()
+      for (const session of sessions.values()) forget(session)
+      await Promise.all(closing)
     },
   }
 }

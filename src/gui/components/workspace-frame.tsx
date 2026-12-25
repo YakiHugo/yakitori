@@ -1038,7 +1038,13 @@ export function WorkspaceFrame({
                     }
                   />
                 ) : tab.kind === "computer" ? (
-                  <ComputerPanel apiBase={apiBase} active={isActiveTab(tab)} />
+                  <ComputerPanel
+                    apiBase={apiBase}
+                    active={isActiveTab(tab)}
+                    {...(external && {
+                      externalSession: externalSessionId ?? null,
+                    })}
+                  />
                 ) : tab.kind === "chat" ? (
                   <SideChatPanel
                     tab={tab}

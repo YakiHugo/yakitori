@@ -1,4 +1,11 @@
 export const zhCNSettings = {
+  "Yakitori computer use": "Yakitori 电脑控制",
+  "Always offer": "始终提供",
+  "Automatic leaves computer use off for direct connections. Choose Always offer and start a new session after connecting your Mac. Desktop access requires approval.":
+    "直连引擎在「自动」模式下默认关闭电脑控制。选择「始终提供」，连接电脑后新建会话即可使用。访问桌面需要批准。",
+  Off: "关闭",
+  "Automatic offers tools to Antigravity when your Mac is connected. Other ACP engines need Always offer. Desktop access requires approval.":
+    "连接电脑后，自动向 Antigravity 提供工具。其他 ACP 引擎需选择「始终提供」。访问桌面需要批准。",
   "Press ⌘Q again to quit": "再按一次 ⌘Q 退出",
   "Release ⌘Q to quit": "松开 ⌘Q 退出",
   "Hold ⌘Q to quit": "长按 ⌘Q 退出",
