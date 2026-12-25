@@ -718,20 +718,22 @@ export function presentComputerBatch(
   entries: readonly [ToolEntry, ...ToolEntry[]],
   t: Translate = translators.en,
   computerContext: ComputerAppContext = EMPTY_COMPUTER_APP_CONTEXT,
+  current = false,
 ): ComputerBatchPresentation {
   const activeEntry = entries.findLast((entry) => entry.state === "requested")
-  const active = activeEntry !== undefined
   const failed = entries.some(
     (entry) => entry.state === "failed" || entry.resultError === true,
   )
   const interrupted = entries.some((entry) => entry.state === "interrupted")
+  const active =
+    activeEntry !== undefined || (current && !failed && !interrupted)
 
   let headline: string
-  if (active) {
-    const current = presentTool(activeEntry, t, computerContext)
-    headline = [current.activeVerb, current.subject].filter(Boolean).join(" ")
-  } else if (entries.length === 1) {
-    const single = presentTool(entries[0], t, computerContext)
+  if (activeEntry) {
+    const action = presentTool(activeEntry, t, computerContext)
+    headline = [action.activeVerb, action.subject].filter(Boolean).join(" ")
+  } else if (active || entries.length === 1) {
+    const single = presentTool(entries.at(-1) ?? entries[0], t, computerContext)
     headline = [single.verb, single.subject].filter(Boolean).join(" ")
   } else {
     const allObserve = entries.every(
@@ -768,14 +770,16 @@ export function presentComputerBatch(
         appName === undefined ? t("Used computer") : t("Used {0}", appName)
   }
 
-  const subtitle = active
+  const subtitle = activeEntry
     ? t("Using computer")
-    : t(
-        entries.length === 1
-          ? "Computer · {0} action"
-          : "Computer · {0} actions",
-        entries.length,
-      )
+    : active
+      ? t("Waiting for the next step")
+      : t(
+          entries.length === 1
+            ? "Computer · {0} action"
+            : "Computer · {0} actions",
+          entries.length,
+        )
 
   return { headline, subtitle, active, failed, interrupted }
 }

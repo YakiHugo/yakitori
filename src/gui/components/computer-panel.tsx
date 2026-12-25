@@ -11,6 +11,11 @@ import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { spinActivityIcon } from "./activity-motion.ts"
 import { ComputerLivePreview } from "./computer-live-preview.tsx"
+import {
+  ComputerPictureViewer,
+  dockPicture,
+  useComputerPicture,
+} from "./computer-picture.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 
 type ComputerMethod =
@@ -21,13 +26,26 @@ type ComputerMethod =
 export function ComputerPanel({
   apiBase,
   active = true,
+  tabId,
+  activeTurnId,
   externalSession,
 }: {
   apiBase: string
   active?: boolean
+  tabId?: string
+  activeTurnId?: string | undefined
   externalSession?: string | null
 }) {
   const { t } = useTranslation()
+  const nativeSession = useSessionStore((state) => state.selection.sessionId)
+  const sessionId =
+    externalSession === undefined ? nativeSession : externalSession
+  const picture = useComputerPicture(({ picture }) =>
+    picture?.source.apiBase === apiBase &&
+    (typeof picture.destination !== "string" || picture.destination === tabId)
+      ? picture
+      : undefined,
+  )
   const [status, setStatus] = useState<ComputerUseStatus>()
   const inFlight = useRef<
     { apiBase: string; method: ComputerMethod } | undefined
@@ -175,6 +193,27 @@ export function ComputerPanel({
         </button>
       </div>
       <div className="flex flex-col gap-5 p-5">
+        {active && status?.connected && !disconnecting && picture &&
+          (typeof picture.destination === "string" ? (
+            <>
+              {picture.blocked && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t(
+                    "Picture-in-picture was blocked. Showing the preview here.",
+                  )}
+                </p>
+              )}
+              <ComputerPictureViewer picture={picture} />
+            </>
+          ) : (
+            <button
+              type="button"
+              className="rounded-lg border px-3 py-2 text-xs font-medium hover:bg-accent"
+              onClick={() => dockPicture(picture.source)}
+            >
+              {t("Show in computer panel")}
+            </button>
+          ))}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="grid size-10 place-items-center rounded-xl border bg-muted/40">
@@ -272,11 +311,32 @@ export function ComputerPanel({
           </div>
         )}
         {status?.connected && !disconnecting && (
-          <ComputerLivePreview
-            apiBase={apiBase}
-            active={active}
-            enabled={status.permissions?.screenRecording === true}
-          />
+          <>
+            {!picture &&
+              activeTurnId &&
+              sessionId &&
+              status.permissions?.screenRecording &&
+              (externalSession === undefined || offered) && (
+                <button
+                  type="button"
+                  className="rounded-lg border px-3 py-2 text-xs font-medium hover:bg-accent"
+                  onClick={() =>
+                    dockPicture({
+                      apiBase,
+                      subject: { sessionId, turnId: activeTurnId },
+                    })
+                  }
+                >
+                  {t("Follow Mate’s window")}
+                </button>
+              )}
+            <ComputerLivePreview
+              apiBase={apiBase}
+              active={active}
+              suspended={Boolean(picture)}
+              enabled={status.permissions?.screenRecording === true}
+            />
+          </>
         )}
       </div>
       {externalSession === undefined && (

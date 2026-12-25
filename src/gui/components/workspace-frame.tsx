@@ -166,6 +166,7 @@ export function WorkspaceFrame({
   const sessionThreadIds = useSessionStore((state) => state.sessionThreadIds)
   const externalEngine = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
+  const externalTurnId = useEngineStore((state) => state.view?.activeTurnId)
   const accounts = useProvidersStore((state) => state.accounts)
   const engines = useEngineStore((state) => state.engines)
   const readTargetUsage = useProvidersStore((state) => state.readTargetUsage)
@@ -1084,6 +1085,8 @@ export function WorkspaceFrame({
                   <ComputerPanel
                     apiBase={apiBase}
                     active={isActiveTab(tab)}
+                    tabId={tab.id}
+                    activeTurnId={external ? externalTurnId : nativeActiveTurnId}
                     {...(external && {
                       externalSession: externalSessionId ?? null,
                     })}

@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client"
+import { ComputerPictureHost } from "./components/computer-picture.tsx"
 import { applyAppearance } from "./components/preferences-effects.tsx"
 import { ensureClientStateSync } from "./store/client-state-store.ts"
 import {
@@ -43,4 +44,9 @@ if (import.meta.env.DEV && preview === "transcript") {
   void useSessionStore.getState().boot().then(initializeEngineSessions)
 }
 
-createRoot(root).render(<App />)
+createRoot(root).render(
+  <>
+    <App />
+    <ComputerPictureHost />
+  </>,
+)

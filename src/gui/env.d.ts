@@ -48,6 +48,9 @@ type YakitoriDesktopBridge = {
 }
 
 interface Window {
+  readonly documentPictureInPicture?: {
+    requestWindow(size: { width: number; height: number }): Promise<Window>
+  }
   readonly yakitoriDesktop?: YakitoriDesktopBridge
   readonly __YAKITORI_INITIAL_PREFERENCES__?: unknown
 }

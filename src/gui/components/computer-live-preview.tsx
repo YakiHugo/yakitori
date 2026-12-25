@@ -1,5 +1,13 @@
 import { translate, useTranslation } from "../i18n/use-translation.ts"
-import { Circle, Maximize2, Pause, Play, RefreshCw, Square } from "lucide-react"
+import {
+  Circle,
+  Maximize2,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RefreshCw,
+  Square,
+} from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import type {
   ComputerPreviewCatalog,
@@ -7,6 +15,7 @@ import type {
 } from "../../protocol/computer-preview.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { usePreviewRecording } from "../use-preview-recording.ts"
+import { floatPicture, supportsComputerPicture } from "./computer-picture.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { Button } from "./ui/button.tsx"
 import { Field, FieldGroup, FieldLabel } from "./ui/field.tsx"
@@ -24,10 +33,12 @@ export function ComputerLivePreview({
   apiBase,
   active,
   enabled,
+  suspended = false,
 }: {
   apiBase: string
   active: boolean
   enabled: boolean
+  suspended?: boolean
 }) {
   const { locale, t } = useTranslation()
   const labelId = useId()
@@ -48,8 +59,9 @@ export function ComputerLivePreview({
     value: ComputerPreviewFrame
   }>()
   const [enlarged, setEnlarged] = useState(false)
-  const available = active && visible && enabled
-  const target = targets.find((entry) => entry.id === selectedId)?.target
+  const available = active && visible && enabled && !suspended
+  const selection = targets.find((entry) => entry.id === selectedId)
+  const target = selection?.target
   const image =
     available && frame?.targetId === selectedId && frame.viewerId === viewerId
       ? frame.value
@@ -67,8 +79,8 @@ export function ComputerLivePreview({
   }, [])
 
   useEffect(() => {
-    if (!enabled) setRunning(false)
-  }, [enabled])
+    if (!enabled || suspended) setRunning(false)
+  }, [enabled, suspended])
 
   useEffect(() => {
     // Each visible lifetime owns an identity. Late cleanup from a hidden panel
@@ -168,6 +180,7 @@ export function ComputerLivePreview({
     }
   }, [apiBase, available, running, loading, viewerId, target, selectedId])
 
+  if (suspended) return null
   const pointer = image?.pointer
   const pointerVisible =
     image &&
@@ -230,6 +243,25 @@ export function ComputerLivePreview({
               )}
               {running ? t("Stop preview") : t("Start preview")}
             </Button>
+            {selection &&
+              target?.scope === "window" &&
+              supportsComputerPicture() && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("Open picture-in-picture")}
+                  title={t("Open picture-in-picture")}
+                  disabled={loading || !available}
+                  onClick={() =>
+                    void floatPicture({
+                      apiBase,
+                      subject: { target, app: selection.label },
+                    })
+                  }
+                >
+                  <PictureInPicture2 />
+                </Button>
+              )}
             <Button
               variant="ghost"
               size="icon-sm"
