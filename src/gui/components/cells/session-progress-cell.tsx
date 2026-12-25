@@ -4,7 +4,7 @@ import {
   Circle,
   CircleDot,
   ListChecks,
-  MessageCircleQuestion,
+  LoaderCircle,
 } from "lucide-react"
 import { useEffect, useId, useState } from "react"
 import type {
@@ -18,16 +18,18 @@ import { executionEntries } from "../../execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../../lib/rpc-client.ts"
 import { cn } from "../../lib/utils.ts"
-import { questionAnswerMemory } from "../../question-answer-memory.ts"
+import {
+  questionAnswerMemory,
+  useQuestionDelivery,
+} from "../../question-answer-memory.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
-import { selectCurrentThreadId } from "../../store/session-state.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
-import { QuestionChoices, QuestionRecord } from "../question-choices.tsx"
+import { QuestionRecord } from "../question-choices.tsx"
+import { QuestionEditor } from "../question-editor.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
-import { FieldGroup, Input } from "../ui/field.tsx"
 
 export function QuestionAnswerCell({
   reply,
@@ -78,8 +80,7 @@ export function UserQuestionsCell({
   itemId: string
 }>) {
   const { t } = useTranslation()
-  const sessionId = useSessionStore((state) => state.selection.sessionId)
-  const apiBase = useSessionStore((state) => state.apiBase)
+  const { sessionId, apiBase, threadId } = useConversationScope()
   const reply = useSessionStore((state) =>
     executionEntries(state.execution).find(
       (entry) => entry.kind === "user_input" && entry.questionId === toolCallId,
@@ -89,34 +90,48 @@ export function UserQuestionsCell({
   const open = useSessionStore((state) =>
     state.execution.pendingQuestionIds.includes(toolCallId),
   )
-  const recovered =
-    sessionId === undefined
-      ? undefined
-      : questionAnswerMemory.read(apiBase, sessionId, toolCallId)
-  const threadId = useSessionStore(selectCurrentThreadId)
-  const [answers, setAnswers] = useThreadScopeState(
-    threadId,
-    `questions:${toolCallId}:answers`,
-    () => recovered?.slice() ?? request.questions.map(() => ""),
-  )
-  const [submitting, setSubmitting] = useState(false)
-  const [pending, setPending] = useThreadScopeState(
-    threadId,
-    `questions:${toolCallId}:pending`,
-    recovered !== undefined,
-  )
-  const [received, setReceived] = useState(false)
+  const delivery = useQuestionDelivery(apiBase, sessionId, toolCallId)
   const [error, setError] = useThreadScopeState<string | undefined>(
     threadId,
     `questions:${toolCallId}:error`,
     undefined,
   )
-  const done = answered || !open
-  const canSubmit = !answered && (open || pending)
   useEffect(() => {
     if (answered && sessionId !== undefined)
       questionAnswerMemory.acknowledge(apiBase, sessionId, toolCallId)
   }, [answered, apiBase, sessionId, toolCallId])
+
+  async function send(answers: readonly string[]) {
+    if (!sessionId || answered || (!open && !delivery)) return
+    const attempt = questionAnswerMemory.reserve(
+      apiBase,
+      sessionId,
+      toolCallId,
+      answers,
+    )
+    if (!attempt) return
+    setError(undefined)
+    try {
+      await getAppRpcClient(apiBase).request("session/question/answer", {
+        sessionId,
+        toolCallId,
+        answers: attempt.answers,
+      })
+      attempt.settle("received")
+    } catch (reason) {
+      const rejected =
+        reason instanceof ApiRequestError &&
+        reason.code !== undefined &&
+        reason.code !== "internal_error"
+      if (!attempt.settle(rejected ? "rejected" : "unconfirmed")) return
+      if (rejected)
+        useSessionStore.getState().restoreQuestionDraft(sessionId, toolCallId)
+      setError(
+        reason instanceof Error ? reason.message : t("Could not send answers."),
+      )
+    }
+  }
+
   const closedLabel =
     request.questions.length === 1
       ? t("Question closed")
@@ -134,56 +149,66 @@ export function UserQuestionsCell({
             },
       )}
       aria-label={t("Questions from your Mate")}
-      className={canSubmit ? "interaction-block" : "min-w-0"}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && event.nativeEvent.isComposing)
-          event.preventDefault()
-      }}
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (
-          !sessionId ||
-          submitting ||
-          !canSubmit ||
-          answers.length !== request.questions.length ||
-          answers.some((value) => !value.trim())
-        )
-          return
-        setSubmitting(true)
-        setError(undefined)
-        questionAnswerMemory.reserve(apiBase, sessionId, toolCallId, answers)
-        setPending(true)
-        void getAppRpcClient(apiBase)
-          .request("session/question/answer", {
-            sessionId,
-            toolCallId,
-            answers,
-          })
-          .then(() => setReceived(true))
-          .catch((reason: unknown) => {
-            if (
-              reason instanceof ApiRequestError &&
-              reason.code !== undefined &&
-              reason.code !== "internal_error"
-            ) {
-              questionAnswerMemory.acknowledge(apiBase, sessionId, toolCallId)
-              setPending(false)
-              useSessionStore
-                .getState()
-                .restoreQuestionDraft(sessionId, toolCallId)
-            }
-            setError(
-              reason instanceof Error
-                ? reason.message
-                : t("Could not send answers."),
-            )
-          })
-          .finally(() => setSubmitting(false))
-      }}
+      className={!answered && delivery ? "interaction-block" : "min-w-0"}
+      onSubmit={(event) => event.preventDefault()}
     >
       {answered ? (
         <QuestionAnswerCell reply={reply} request={request} />
-      ) : !canSubmit ? (
+      ) : delivery ? (
+        <>
+          <div
+            className="flex items-center gap-2 text-detail text-muted-foreground"
+            role="status"
+          >
+            {delivery.status !== "unconfirmed" && (
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 shrink-0 motion-safe:animate-spin"
+              />
+            )}
+            {delivery.status === "sending"
+              ? t("Sending…")
+              : delivery.status === "received"
+                ? t("Answers received; waiting for confirmation.")
+                : t(
+                    "Answer delivery is unconfirmed. Retry sends the same answers, not a new submission.",
+                  )}
+          </div>
+          <dl className="grid gap-2 pl-6 text-detail">
+            {request.questions.map(({ title }, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: The tool call fixes question order.
+              <div key={index}>
+                <dt className="text-muted-foreground">{title}</dt>
+                <dd className="whitespace-pre-wrap">
+                  {delivery.answers[index]}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {delivery.status === "unconfirmed" && (
+            <div className="interaction-actions">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void send(delivery.answers)}
+              >
+                {t("Retry same answers")}
+              </Button>
+            </div>
+          )}
+        </>
+      ) : open ? (
+        <QuestionEditor
+          threadId={threadId}
+          toolCallId={toolCallId}
+          questions={request.questions}
+          disabled={!sessionId}
+          onSkip={() => useSessionStore.getState().dismissQuestions(toolCallId)}
+          onSend={(answers) => void send(answers)}
+        />
+      ) : null}
+      {!answered && !open && (
         <QuestionRecord
           status={closedLabel}
           preview={request.questions[0]?.title ?? ""}
@@ -196,94 +221,11 @@ export function UserQuestionsCell({
             </div>
           ))}
         </QuestionRecord>
-      ) : (
-        <FieldGroup>
-          {done && (
-            <p className="text-detail text-muted-foreground">{closedLabel}</p>
-          )}
-          {request.questions.map((question, index) => (
-            <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: The tool call fixes question order.
-              key={index}
-              className="grid min-w-0 gap-2"
-            >
-              <div className="flex items-start gap-2 font-medium">
-                <MessageCircleQuestion
-                  className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400"
-                  aria-hidden="true"
-                />
-                <span>{question.title}</span>
-              </div>
-              {done ? (
-                <>
-                  <p>{answers[index]}</p>
-                  <QuestionOptionsHistory question={question} />
-                </>
-              ) : (
-                <QuestionInput
-                  question={question}
-                  value={answers[index] ?? ""}
-                  disabled={submitting || pending || sessionId === undefined}
-                  onChange={(value) =>
-                    setAnswers((previous) =>
-                      request.questions.map((_, position) =>
-                        position === index ? value : (previous[position] ?? ""),
-                      ),
-                    )
-                  }
-                />
-              )}
-            </div>
-          ))}
-        </FieldGroup>
       )}
-      {!answered && pending ? (
-        <p role="status" className="text-detail text-muted-foreground">
-          {received
-            ? t("Answers received; waiting for confirmation.")
-            : t(
-                "Answer delivery is unconfirmed. Retry sends the same answers, not a new submission.",
-              )}
-        </p>
-      ) : null}
       {!answered && error ? (
-        <p role="alert" className="text-detail text-destructive">
+        <p role="alert" className="mt-1 text-detail text-destructive">
           {error}
         </p>
-      ) : null}
-      {canSubmit ? (
-        <div className="interaction-actions">
-          {!done ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="mr-auto text-muted-foreground"
-              disabled={submitting || pending || !sessionId}
-              onClick={() =>
-                useSessionStore.getState().dismissQuestions(toolCallId)
-              }
-            >
-              {t("Skip questions")}
-            </Button>
-          ) : null}
-          <Button
-            type="submit"
-            size="sm"
-            disabled={
-              submitting ||
-              !sessionId ||
-              answers.length !== request.questions.length ||
-              answers.some((answer) => !answer.trim())
-            }
-          >
-            {submitting
-              ? t("Sending…")
-              : pending
-                ? t("Retry same answers")
-                : t("Send answers")}
-          </Button>
-        </div>
       ) : null}
     </form>
   )
@@ -299,53 +241,6 @@ function QuestionOptionsHistory({
         <li key={option}>{option}</li>
       ))}
     </ul>
-  )
-}
-
-function QuestionInput({
-  question,
-  value,
-  disabled,
-  onChange,
-}: Readonly<{
-  question: UserQuestion
-  value: string
-  disabled: boolean
-  onChange(value: string): void
-}>) {
-  const { t } = useTranslation()
-  const [custom, setCustom] = useState(false)
-  if (!question.options)
-    return (
-      <Input
-        aria-label={question.title}
-        value={value}
-        disabled={disabled}
-        autoComplete="off"
-        required
-        placeholder={t("Your answer")}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    )
-  return (
-    <QuestionChoices
-      label={question.title}
-      choices={[...new Set(question.options)].map((option) => ({
-        value: option,
-        label: option,
-      }))}
-      disabled={disabled}
-      allowCustom
-      answer={
-        custom || !question.options.includes(value)
-          ? { kind: "custom", value }
-          : { kind: "choice", value }
-      }
-      onChange={(answer) => {
-        setCustom(answer.kind === "custom")
-        onChange(answer.value)
-      }}
-    />
   )
 }
 
