@@ -377,10 +377,15 @@ it("selecting a source folder waits for explicit creation and preserves the chos
     const dialog = within(
       screen.getByRole("dialog", { name: "Create project" }),
     )
+    const submit = dialog.getByRole("button", {
+      name: "Create project",
+    }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
     await user.type(
       dialog.getByRole("textbox", { name: "Project name" }),
       "My app",
     )
+    expect(submit.disabled).toBe(false)
     await user.click(
       dialog.getByRole("button", {
         name: "Add a folder Yakitori can read and edit",
@@ -400,13 +405,7 @@ it("selecting a source folder waits for explicit creation and preserves the chos
     await user.click(
       dialog.getByRole("button", { name: "Remove source folder" }),
     )
-    expect(
-      (
-        dialog.getByRole("button", {
-          name: "Create project",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true)
+    expect(submit.disabled).toBe(false)
     await user.click(
       dialog.getByRole("button", {
         name: "Add a folder Yakitori can read and edit",

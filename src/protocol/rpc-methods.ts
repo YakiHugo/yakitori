@@ -182,11 +182,12 @@ export type ProjectListParams = Readonly<{
   limit?: number
 }>
 
-export type ProjectCreateParams = Readonly<{
-  name?: string
-  roots: readonly string[]
-  idempotencyKey?: string
-}>
+// A name alone allocates a fresh folder. Idempotency keys apply to registration
+// of caller-supplied roots in the project store.
+export type ProjectCreateParams = Readonly<
+  | { name: string; roots?: never; idempotencyKey?: never }
+  | { name?: string; roots: readonly string[]; idempotencyKey?: string }
+>
 
 export type ProjectUpdateParams = Readonly<{
   projectId: string
