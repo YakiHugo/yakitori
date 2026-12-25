@@ -1,5 +1,9 @@
 import { Folder, FolderPlus, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import {
+  defaultProjectsDirectory,
+  isProjectFolderName,
+} from "../../shared/project-folder.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
@@ -35,6 +39,12 @@ export function CreateProjectDialog({
   const [path, setPath] = useState("")
   const [error, setError] = useState<string>()
   const [pending, setPending] = useState(false)
+  const projectName = name.trim()
+  const usesDefaultFolder = path.trim() === ""
+  const invalidName =
+    usesDefaultFolder && projectName !== "" && !isProjectFolderName(projectName)
+  const canCreate = projectName !== "" && !invalidName && !pending
+  const defaultPath = `~/${defaultProjectsDirectory}/${projectName || t("Project name")}`
   const active = useRef(false)
   const focusAfterDialog = useRef(false)
   useEffect(() => {
@@ -89,7 +99,7 @@ export function CreateProjectDialog({
         aria-busy={pending}
         onSubmit={(event) => {
           event.preventDefault()
-          if (active.current || !path.trim() || !name.trim()) return
+          if (active.current || !canCreate) return
           active.current = true
           setPending(true)
           setError(undefined)
@@ -119,15 +129,26 @@ export function CreateProjectDialog({
           <input
             data-autofocus
             aria-label={t("Project name")}
+            aria-invalid={invalidName}
+            aria-describedby={
+              invalidName
+                ? "project-folder-error"
+                : usesDefaultFolder
+                  ? "project-folder-hint"
+                  : undefined
+            }
             placeholder={t("Project name")}
             autoComplete="off"
             value={name}
             disabled={pending}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value)
+              setError(undefined)
+            }}
           />
         </div>
         <div className="create-project-source">
-          <h3>{t("Source folder")}</h3>
+          <h3>{t("Source folder (optional)")}</h3>
           {window.yakitoriDesktop ? (
             path ? (
               <div className="create-project-folder">
@@ -174,7 +195,7 @@ export function CreateProjectDialog({
               <FolderPlus size={22} aria-hidden="true" />
               <input
                 aria-label={t("Project path")}
-                placeholder="/Users/you/Projects/my-project"
+                placeholder={t("Absolute path to an existing folder")}
                 autoComplete="off"
                 spellCheck={false}
                 value={path}
@@ -188,24 +209,32 @@ export function CreateProjectDialog({
               />
             </div>
           )}
+          {usesDefaultFolder && !invalidName && (
+            <p
+              id="project-folder-hint"
+              className="mt-2 truncate text-xs text-muted-foreground"
+              title={defaultPath}
+            >
+              {t("Creates {0}, adding a number if needed.", defaultPath)}
+            </p>
+          )}
         </div>
-        {error && (
+        {(invalidName || error) && (
           <p
             id="project-folder-error"
             role="alert"
             className="text-sm text-destructive"
           >
-            {error}
+            {invalidName
+              ? t("Enter a valid folder name or choose a source folder.")
+              : error}
           </p>
         )}
         <div className="create-project-actions">
           <button type="button" disabled={pending} onClick={close}>
             {t("Cancel")}
           </button>
-          <button
-            type="submit"
-            disabled={pending || !path.trim() || !name.trim()}
-          >
+          <button type="submit" disabled={!canCreate}>
             {pending ? t("Creating…") : t("Create project")}
           </button>
         </div>
