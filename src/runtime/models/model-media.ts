@@ -1,7 +1,7 @@
 import { InvalidImageDataError } from "../../kernel/image-metadata.ts"
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
 import { formatPromptMentionContext } from "../../shared/prompt-mentions.ts"
-import { formatInputContext } from "../input-context.ts"
+import { formatInputContext } from "../../shared/input-context.ts"
 import type {
   ModelImageBlock,
   ModelMessage,

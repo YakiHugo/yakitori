@@ -7,6 +7,7 @@ import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { UserAttachment } from "../../src/protocol/asset-types.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
+import { formatInputContext } from "../../src/shared/input-context.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
 import {
@@ -280,6 +281,39 @@ describe("external ACP v1 process boundary", () => {
       expect(request).toHaveBeenCalledWith("session/prompt", {
         sessionId: binding.engineSessionId,
         prompt,
+      })
+      await expect
+        .poll(() => events)
+        .toContainEqual(
+          expect.objectContaining({ type: "turn.status", status: "completed" }),
+        )
+    })
+
+    it("sends quoted excerpts and annotations as structured text blocks even without embeddedContext", async () => {
+      const { adapter, binding } = await bind("resume")
+      const request = vi.spyOn(AcpStdioConnection.prototype, "request")
+      const events: EngineEvent[] = []
+      adapter.subscribe(binding, (event) => events.push(event))
+      const references = [
+        {
+          id: "excerpt_1",
+          text: "quoted snippet",
+          comment: "Is this necessary?",
+          source: { kind: "file" as const, label: "README.md", path: "README.md" },
+        },
+      ]
+      const sent = await adapter.send(binding, {
+        requestId: "quoted",
+        text: "Check this",
+        content: createUserInput("Check this", [], [], references),
+      })
+      expect(sent.status).toBe("accepted")
+      expect(request).toHaveBeenCalledWith("session/prompt", {
+        sessionId: binding.engineSessionId,
+        prompt: [
+          { type: "text", text: "Check this" },
+          { type: "text", text: formatInputContext(references) },
+        ],
       })
       await expect
         .poll(() => events)

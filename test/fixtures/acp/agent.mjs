@@ -582,16 +582,16 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       return
     }
     if (content === "Use the quote" || content === "Use the output quote") {
-      const resource = m.params.prompt.find(
-        (part) => part.type === "resource",
-      )?.resource
+      const quote = m.params.prompt[1]
+      const expected =
+        content === "Use the output quote"
+          ? "The ACP resource is ready."
+          : "Engine received the image."
       if (
         mode !== "config" ||
-        resource?.mimeType !== "text/plain" ||
-        resource.text !==
-          (content === "Use the output quote"
-            ? "The ACP resource is ready."
-            : "Engine received the image.")
+        quote?.type !== "text" ||
+        !quote.text.includes(`"text":${JSON.stringify(expected)}`) ||
+        !quote.text.includes('"source":')
       )
         process.exit(19)
       text(m.params.sessionId, "Engine received the quote.")

@@ -2,14 +2,12 @@ import {
   type EngineInheritedContext,
   parentHistoryTool,
 } from "../protocol/engine.ts"
-import type { ContextExcerpt } from "../protocol/input-context.ts"
 
 const prefixMarker = "Yakitori side conversation request "
 
 export function sidePromptPrefix(
   requestId: string,
   inherited: EngineInheritedContext | undefined,
-  references: readonly ContextExcerpt[],
   parentHistoryAvailable = false,
 ): string {
   const sections = [
@@ -41,11 +39,6 @@ export function sidePromptPrefix(
   if (inherited?.attachmentIds?.length && parentHistoryAvailable)
     sections.push(
       `For an original parent image or PDF, call ${parentHistoryTool} with its attachmentId. Omit both IDs to list available attachments and pass nextOffset as offset to continue.`,
-    )
-  for (const reference of references)
-    sections.push(
-      "Quoted for reference:",
-      [reference.comment, reference.text].filter(Boolean).join("\n"),
     )
   sections.push("Current user input follows.\n")
   return sections.join("\n\n")

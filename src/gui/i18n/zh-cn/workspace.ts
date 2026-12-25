@@ -34,8 +34,6 @@ export const zhCNWorkspace = {
   "Completed · refused": "已完成 · 回复被拒绝",
   Starting: "正在启动",
   Closed: "已关闭",
-  "This engine accepts selected text in side chats.":
-    "此引擎支持在侧聊中引用选中的文本。",
   "Unread result": "有未读回复",
   Delete: "删除",
   "Capture current parent history": "使用父会话当前的对话记录",

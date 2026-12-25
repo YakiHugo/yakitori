@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { AcpConfigControl } from "../../protocol/acp-config.ts"
 import type { DirectEngineProtocol } from "../../protocol/engine.ts"
+import { formatInputContext } from "../../shared/input-context.ts"
 import {
   type EngineAdapter,
   type EngineBinding,
@@ -58,12 +59,11 @@ export function modelControls(
 }
 
 export function promptText(input: EngineInput) {
+  const references = input.content?.references
   return [
     input.sidePromptPrefix,
-    ...(input.content?.references ?? []).map(
-      (ref) => `Quoted for reference:\n${ref.comment ?? ""}\n${ref.text}`,
-    ),
     input.text,
+    references?.length ? formatInputContext(references) : undefined,
   ]
     .filter(Boolean)
     .join("\n\n")

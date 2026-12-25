@@ -2,6 +2,10 @@ import type { DatabaseSync } from "node:sqlite"
 import type { EngineSessionSnapshot } from "../protocol/engine.ts"
 import { acpRecord, acpString } from "../shared/acp-message-content.ts"
 import { sidePromptReceipt } from "../shared/acp-side-chat.ts"
+import {
+  INPUT_CONTEXT_HEADER,
+  matchesReplayedInputContext,
+} from "../shared/input-context.ts"
 import { literalMatches } from "../shared/literal-matches.ts"
 import { markdownVisibleText } from "../shared/markdown-visible-text.ts"
 
@@ -104,7 +108,7 @@ function indexSession(db: DatabaseSync, id: string) {
       const requestId = replayedInput
         ? sidePromptReceipt(message.text)
         : undefined
-      const authored =
+      let authored: unknown =
         requestId &&
         db
           .prepare(
@@ -113,6 +117,31 @@ function indexSession(db: DatabaseSync, id: string) {
         WHERE r.session_id=? AND r.request_id=?`,
           )
           .get(id, requestId)?.text
+      if (
+        replayedInput &&
+        typeof authored !== "string" &&
+        message.text.includes(INPUT_CONTEXT_HEADER)
+      ) {
+        for (const row of db
+          .prepare(
+            `SELECT json_extract(data,'$.input.text') AS text,
+              json_extract(data,'$.input.content.references') AS refs
+        FROM external_requests
+        WHERE session_id=? AND json_extract(data,'$.input.content.references') IS NOT NULL`,
+          )
+          .all(id)) {
+          if (typeof row.text !== "string" || typeof row.refs !== "string")
+            continue
+          const refs: unknown = JSON.parse(row.refs)
+          if (
+            Array.isArray(refs) &&
+            matchesReplayedInputContext(message.text, row.text, refs)
+          ) {
+            authored = row.text
+            break
+          }
+        }
+      }
       write.run(
         id,
         lane,
