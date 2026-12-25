@@ -207,11 +207,15 @@ export function createSessionTurnFactory({
     const activeNonInteractiveTurns = new Set<string>()
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
-        (tool) =>
-          (tool.toolName.name !== "request_user_input_async" &&
-            tool.toolName.name !== "create_thread" &&
-            tool.toolName.name !== "configure_model_sources") ||
-          (!sideConversation && !isSubagentThread(stored)),
+        ({ toolName: { name } }) => {
+          if (name === "create_visualization") return !isSubagentThread(stored)
+          return (
+            (name !== "request_user_input_async" &&
+              name !== "create_thread" &&
+              name !== "configure_model_sources") ||
+            (!sideConversation && !isSubagentThread(stored))
+          )
+        },
       ),
       ...(desktopBrowser
         ? [

@@ -71,6 +71,21 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
   writeClipboardImage(data) {
     return ipcRenderer.invoke("yakitori:write-clipboard-image", data)
   },
+  visualization: {
+    mount: (id, html) =>
+      ipcRenderer.invoke("yakitori:visualization-mount", id, html),
+    restore: (id, state) =>
+      ipcRenderer.send("yakitori:visualization-restore", id, state),
+    layout: (id, box) =>
+      ipcRenderer.send("yakitori:visualization-layout", id, box),
+    close: (id) => ipcRenderer.send("yakitori:visualization-close", id),
+    subscribe(listener) {
+      const handler = (_event, data) => listener(data)
+      ipcRenderer.on("yakitori:visualization-event", handler)
+      return () =>
+        ipcRenderer.removeListener("yakitori:visualization-event", handler)
+    },
+  },
   browser: {
     setContextMenuLabels: (labels) =>
       ipcRenderer.invoke("yakitori:browser-set-context-menu-labels", labels),

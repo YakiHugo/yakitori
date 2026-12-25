@@ -1,12 +1,13 @@
 import {
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ThreadManager } from "../../../src/core/thread-manager.ts"
@@ -154,6 +155,50 @@ async function createSession(
 }
 
 describe("session methods over real handlers", () => {
+  it("accepts only well-formed bounded choices for a published visualization", async () => {
+    const { connection } = realSetup()
+    await initializeConnection(connection)
+    const sessionId = createSessionId()
+    const method = "session/visualization/update"
+    const request = {
+      sessionId,
+      rolloutId: sessionId,
+      turnId: "turn_a",
+      id: `viz_${crypto.randomUUID()}`,
+      revision: 0,
+      content: {
+        privateContent: { sample: "engine" },
+        modelContent: "选择 · 示例",
+      },
+    }
+    expect(await rpcError(connection, method, request)).toMatchObject({
+      data: { code: "not_found" },
+    })
+    for (const invalid of [
+      { revision: -1 },
+      { revision: 1.5 },
+      { revision: Number.MAX_SAFE_INTEGER },
+      { content: [] },
+      { content: { ...request.content, privateContent: { sample: 42 } } },
+      {
+        content: {
+          ...request.content,
+          privateContent: { sample: "码".repeat(1400) },
+        },
+      },
+      { content: { ...request.content, modelContent: "界".repeat(180) } },
+      { content: { ...request.content, modelContent: "hidden\ntext" } },
+      { content: { ...request.content, html: "<button>Unexpected</button>" } },
+    ]) {
+      expect(
+        await rpcError(connection, method, { ...request, ...invalid }),
+      ).toMatchObject({
+        code: INVALID_PARAMS,
+        data: { code: "invalid_input" },
+      })
+    }
+  })
+
   it("searches task summaries and visible message occurrences", async () => {
     const { connection } = realSetup()
     await initializeConnection(connection)
@@ -516,6 +561,56 @@ describe("project methods over a real store", () => {
     return { processor, connection, projectStore }
   }
 
+  it("gives each name-only project a fresh folder without following existing links", async () => {
+    const { connection, projectStore } = projectSetup()
+    const parent = join(await realpath(homedir()), "Yakitori")
+    try {
+      await initializeConnection(connection)
+      const create = () =>
+        rpc<{ project: ApiProject }>(connection, "project/create", {
+          name: "  历史 History  ",
+        })
+      const first = await create()
+      const folder = join(parent, "历史 History")
+      expect(first.project).toMatchObject({
+        name: "历史 History",
+        roots: [folder],
+      })
+      await writeFile(join(folder, "existing.md"), "keep")
+      await symlink(folder, `${folder}-2`)
+      const second = await create()
+      expect(second.project.roots).toEqual([`${folder}-3`])
+      expect(await readdir(`${folder}-3`)).toEqual([])
+      expect(await readdir(folder)).toEqual(["existing.md"])
+      const reopened = await rpc<{ project: ApiProject }>(
+        connection,
+        "project/open",
+        { path: `${folder}-3` },
+      )
+      expect(reopened.project.id).toBe(second.project.id)
+    } finally {
+      projectStore.close()
+    }
+  })
+
+  it("rolls back only the newly allocated folder when saving fails", async () => {
+    const projectStore = createSqliteProjectStore(":memory:")
+    const { connection } = realSetup({
+      projectStore,
+      reportOperationalFailure: () => {},
+    })
+    projectStore.close()
+    await initializeConnection(connection)
+    const parent = join(await realpath(homedir()), "Yakitori")
+    await mkdir(join(parent, "Unsaved"), { recursive: true })
+    const before = await readdir(parent)
+    const error = await rpcError(connection, "project/create", {
+      name: "Unsaved",
+    })
+    expect(error.code).toBe(INTERNAL_ERROR)
+    expect(await readdir(parent)).toEqual(before)
+  })
+
   it("opens a folder once across concurrent requests and symbolic links", async () => {
     const { processor, connection, projectStore } = projectSetup()
     const root = await mkdtemp(join(tmpdir(), "yakitori-project-open-"))
@@ -726,6 +821,12 @@ describe("project methods over a real store", () => {
       await initializeConnection(connection)
       for (const params of [
         {},
+        { name: "   " },
+        { name: ".." },
+        { name: "../outside" },
+        { name: "nested/folder" },
+        { name: "nested\\folder" },
+        { name: "named", roots: [] },
         { roots: [] },
         { roots: ["relative/path"] },
         { roots: ["/work/a", "/work/a"] },

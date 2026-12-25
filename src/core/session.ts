@@ -15,8 +15,10 @@ import { createInputId, createTurnId } from "../kernel/ids.ts"
 import type { ModelOutputPresentation } from "../protocol/model-output.ts"
 import { answerTextParts } from "../protocol/model-output.ts"
 import { canResumeTurn, windowInputReason } from "../protocol/turn-recovery.ts"
+import type { VisualizationReference } from "../protocol/visualization.ts"
 import { ContextManager, type ContextSnapshot } from "./context-manager.ts"
 import { SessionJournal } from "./session-journal.ts"
+import { displayStartedItem } from "./display-window.ts"
 import type {
   ModelAttemptRecord,
   ModelContextSettings,
@@ -120,6 +122,7 @@ type ActiveTurn = {
   inputRecorded: boolean
   // Compaction can replace model history before a continued answer finishes.
   assistantItems: ResponseItemEnvelope[]
+  visualizations: VisualizationReference[]
   executionStarted: boolean
   readonly execution: ExecutionContext
   readonly definition: SessionTask
@@ -804,6 +807,7 @@ export class Session {
       inputItem,
       inputRecorded: false,
       assistantItems: [],
+      visualizations: [],
       executionStarted: false,
       execution,
       definition,
@@ -1054,6 +1058,14 @@ export class Session {
       active.input.submissionId,
       outcome.completion?.answerItemIds,
     )
+    // Only the session can publish receipts. The live turn.completed event
+    // can survive a failed terminal write, so keep its payload independent.
+    const { visualizations: _ignored, ...answer } = outcome.completion ?? {}
+    const publish =
+      active.visualizations.length > 0 &&
+      answer.reason === undefined &&
+      (answer.answerItemIds?.length ?? 0) > 0 &&
+      Boolean(completedText?.trim())
     await this.#journal.terminal([
       {
         type: "turn_completed",
@@ -1061,7 +1073,11 @@ export class Session {
         outcome: "completed",
         ...(outcome.completion === undefined
           ? {}
-          : { completion: outcome.completion }),
+          : {
+              completion: publish
+                ? { ...answer, visualizations: active.visualizations }
+                : answer,
+            }),
         ...(active.lastRequestStartedAt === undefined
           ? {}
           : { lastRequestStartedAt: active.lastRequestStartedAt }),
@@ -1073,9 +1089,7 @@ export class Session {
       type: "turn.completed",
       threadId: this.id,
       input: active.input,
-      ...(outcome.completion === undefined
-        ? {}
-        : { completion: outcome.completion }),
+      ...(outcome.completion === undefined ? {} : { completion: answer }),
     })
     this.#setAgentStatus({
       completed: completedText,
@@ -1410,7 +1424,7 @@ export class Session {
       {
         type: "item_started",
         turnId: active.input.submissionId,
-        item: structuredClone(item),
+        item: structuredClone(displayStartedItem(item)),
       },
     ])
     this.#requireExecution(execution)
@@ -1552,6 +1566,20 @@ export class Session {
           if (previousProjections.length)
             this.#contextManager.replaceToolProjections(previousProjections)
           this.#contextManager.record([response])
+          if (
+            completion.type === "visualization" &&
+            completion.name === "create_visualization" &&
+            completion.visualizationId !== undefined &&
+            !completion.error &&
+            completion.parentToolCallId === undefined
+          ) {
+            active.visualizations.push({
+              id: completion.visualizationId,
+              itemId: completion.itemId,
+              title: completion.title,
+              version: 1,
+            })
+          }
         },
       )
       this.#notifyExecution(execution, { type: "tool_result", completion })

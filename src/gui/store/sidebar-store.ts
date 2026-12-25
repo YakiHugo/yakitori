@@ -124,7 +124,7 @@ export type SidebarStore = SidebarData & {
   ): Promise<boolean>
   loadProjects(): Promise<void>
   toggleProject(projectId: string): Promise<void>
-  addProject(path: string, name?: string): Promise<string | undefined>
+  addProject(path: string, name: string): Promise<string | undefined>
   updateProject(
     projectId: string,
     input: Readonly<{ name?: string; roots?: readonly string[] }>,
@@ -1134,19 +1134,18 @@ export function createSidebarStore(
         }
       },
 
-      addProject: async (path, name) => {
-        const trimmed = path.trim()
-        if (trimmed === "" || host.read().inFlightActions.has("project-open"))
+      addProject: async (inputPath, inputName) => {
+        const name = inputName.trim()
+        const path = inputPath.trim()
+        if (name === "" || host.read().inFlightActions.has("project-open"))
           return undefined
         host.markAction("project-open", true)
         let openedId: string | undefined
         await runTask(async () => {
-          const { project } = await getAppRpcClient(
-            host.read().apiBase,
-          ).request("project/open", {
-            path: trimmed,
-            ...(name === undefined ? {} : { name: name.trim() }),
-          })
+          const client = getAppRpcClient(host.read().apiBase)
+          const { project } = path
+            ? await client.request("project/open", { path, name })
+            : await client.request("project/create", { name })
           set((state) => ({
             projects: [
               ...state.projects.filter((entry) => entry.id !== project.id),

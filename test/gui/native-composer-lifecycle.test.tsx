@@ -1,10 +1,15 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
+import { Composer } from "../../src/gui/components/composer.tsx"
+import { Transcript } from "../../src/gui/components/transcript.tsx"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
+import { offerVisualizationSelection } from "../../src/gui/visualization-selection.ts"
 import type { ApiAdmitInputRequest } from "../../src/protocol/application.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 import { pastePrompt } from "./prompt-editor-helpers.ts"
@@ -40,6 +45,222 @@ const session: ApiSessionDetail = {
     permissions: 0,
   },
 }
+
+const card = {
+  apiBase: "http://api.test",
+  threadId: session.id,
+  sessionId: session.id,
+  rolloutId: session.rolloutId,
+  turnId: "turn_a",
+  messageId: "answer",
+  id: "viz_a",
+  title: "Spacing",
+  modelContent: "16 px",
+  revision: 1,
+  multiple: false,
+}
+
+function renderFollowup(working = false) {
+  const { execution } = useSessionStore.getState()
+  useSessionStore.setState({
+    apiBase: card.apiBase,
+    selection: { sessionId: session.id },
+    selectedSession: session,
+    promptDraft: createUserInput("Apply this"),
+    execution: working ? { ...execution, activeTurnId: "current" } : execution,
+  })
+  fake.current.respond = (method, params) => {
+    if (method === "session/input" || method === "session/input/queue") {
+      const { requestId, content } = params as ApiAdmitInputRequest
+      return { requestId, content, turnId: "next", inputId: "input_next" }
+    }
+    if (method === "session/queue/list") return { items: [] }
+    throw new ApiRequestError("not found", "not_found")
+  }
+  render(
+    <Transcript>
+      <Composer />
+    </Transcript>,
+  )
+  return userEvent.setup()
+}
+
+it("queues only the latest visible selection and keeps later changes for another input", async () => {
+  const user = renderFollowup(true)
+  act(() => {
+    offerVisualizationSelection({ ...card, revision: 2, modelContent: "24 px" })
+    offerVisualizationSelection(card)
+  })
+  expect(
+    screen.getByRole("button", { name: /24 px/, pressed: true }),
+  ).toBeTruthy()
+  expect(fake.current.requestsFor("session/input")).toHaveLength(0)
+  expect(fake.current.requestsFor("session/input/queue")).toHaveLength(0)
+  await user.click(screen.getByRole("textbox", { name: "Message the Mate" }))
+  await user.keyboard("{Control>}{Enter}{/Control}")
+  expect(screen.queryByText("24 px")).toBeNull()
+  act(() =>
+    offerVisualizationSelection({
+      ...card,
+      revision: 3,
+      modelContent: "32 px",
+    }),
+  )
+  expect(
+    screen.getByRole("button", { name: /32 px/, pressed: true }),
+  ).toBeTruthy()
+  expect(
+    fake.current.requestsFor("session/input/queue")[0]?.params,
+  ).toMatchObject({
+    sessionId: session.id,
+    content: createUserInput(
+      "Apply this",
+      [],
+      [],
+      [
+        {
+          id: "viz_a:2",
+          text: "24 px",
+          source: {
+            kind: "message",
+            label: "Spacing",
+            messageId: "answer",
+            sessionId: session.id,
+          },
+        },
+      ],
+    ),
+  })
+})
+
+it("leaves a multi-card answer out of the input even if only one card was touched", async () => {
+  const user = renderFollowup()
+  act(() => offerVisualizationSelection({ ...card, multiple: true }))
+  expect(
+    screen.getByRole("button", { name: /16 px/, pressed: false }),
+  ).toBeTruthy()
+  await user.click(screen.getByRole("button", { name: "Send" }))
+  expect(fake.current.requestsFor("session/input")[0]?.params).toHaveProperty(
+    "content",
+    createUserInput("Apply this"),
+  )
+})
+
+it("requires choosing one card in a multi-card answer and preserves ordinary excerpts", async () => {
+  const user = renderFollowup()
+  const excerpt = {
+    id: "original",
+    text: "header",
+    source: { kind: "file", label: "style.css", path: "/style.css" },
+  } as const
+  act(() => {
+    useSessionStore.getState().addPromptExcerpt(excerpt)
+    offerVisualizationSelection({ ...card, multiple: true })
+    offerVisualizationSelection({
+      ...card,
+      multiple: true,
+      id: "viz_b",
+      title: "Border",
+      modelContent: "1 px",
+    })
+  })
+  const spacing = screen.getByRole("button", { name: /16 px/, pressed: false })
+  const border = screen.getByRole("button", { name: /1 px/, pressed: false })
+  await user.click(spacing)
+  await user.click(border)
+  expect(spacing.getAttribute("aria-pressed")).toBe("false")
+  await user.click(screen.getByRole("button", { name: "Send" }))
+  expect(fake.current.requestsFor("session/input")[0]?.params).toMatchObject({
+    content: {
+      text: "Apply this",
+      references: [excerpt, { id: "viz_b:1", text: "1 px" }],
+    },
+  })
+})
+
+it("replaces the restored card snapshot after a failed submission and a newer choice", async () => {
+  const user = renderFollowup()
+  const respond = fake.current.respond
+  fake.current.respond = (method, params) => {
+    if (
+      method === "session/input" &&
+      fake.current.requestsFor(method).length === 1
+    )
+      throw new Error("Connection lost")
+    return respond(method, params)
+  }
+  act(() => offerVisualizationSelection(card))
+  await user.click(screen.getByRole("button", { name: "Send" }))
+  expect(useSessionStore.getState().promptExcerpts).toMatchObject([
+    { text: "16 px" },
+  ])
+  act(() =>
+    offerVisualizationSelection({
+      ...card,
+      revision: 2,
+      modelContent: "20 px",
+    }),
+  )
+  await user.click(screen.getByRole("button", { name: "Send" }))
+  expect(fake.current.requestsFor("session/input")[1]?.params).toMatchObject({
+    content: {
+      text: "Apply this",
+      references: [{ id: "viz_a:2", text: "20 px" }],
+    },
+  })
+})
+
+it("omits dismissed selections, old rollouts and hidden references in recalled history", async () => {
+  const user = renderFollowup()
+  act(() => {
+    useSessionStore.getState().setPromptDraft(
+      createUserInput(
+        "Apply this",
+        [],
+        [],
+        [
+          {
+            id: "old",
+            text: "hidden",
+            source: {
+              kind: "message",
+              label: "Previous",
+              sessionId: session.id,
+              messageId: "old",
+            },
+          },
+        ],
+      ),
+    )
+    offerVisualizationSelection({
+      ...card,
+      id: "viz_old",
+      title: "Old",
+      rolloutId: "old",
+    })
+    offerVisualizationSelection({
+      ...card,
+      id: "viz_other",
+      title: "Other pane",
+      threadId: "other",
+    })
+    offerVisualizationSelection(card)
+  })
+  expect(
+    screen.getByRole("button", { name: /Spacing/, pressed: true }),
+  ).toBeTruthy()
+  await user.click(
+    screen.getByRole("button", { name: "Remove selection from Spacing" }),
+  )
+  expect(
+    screen.queryByRole("group", { name: "Visualization selections" }),
+  ).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Send" }))
+  expect(fake.current.requestsFor("session/input")[0]?.params).toHaveProperty(
+    "content",
+    createUserInput("Apply this"),
+  )
+})
 
 it("keeps an unallocated native draft and its quotes when switching engines", async () => {
   const { chooseNewEngine } = await import(

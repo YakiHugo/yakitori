@@ -1,4 +1,8 @@
 import type { StoredRolloutItem } from "../core/rollout.ts"
+import {
+  displayStartedItem,
+  displayCompletedItem,
+} from "../core/display-window.ts"
 import { inputContentFromModelMessage } from "../core/user-input.ts"
 import type { ModelUserMessage } from "../kernel/events.ts"
 import {
@@ -155,7 +159,7 @@ export function mapRolloutEvent(
       ...base,
       event: {
         type: "item.started",
-        data: { turnId: item.turnId, item: item.item },
+        data: { turnId: item.turnId, item: displayStartedItem(item.item) },
       },
     })
   }
@@ -190,7 +194,7 @@ export function mapRolloutEvent(
                   ...completed,
                   content: completed.content.map(readAssistantCitations),
                 }
-              : completed,
+              : displayCompletedItem(completed),
         },
       },
     })

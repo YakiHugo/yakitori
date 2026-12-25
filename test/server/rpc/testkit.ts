@@ -295,6 +295,12 @@ export function createFakeHandlers(
       return okResult({ session, watermarkSeq: session.seq })
     },
     readDisplayActivity: async () => okResult({ events: [] }),
+    readVisualization: async () => {
+      throw new Error("Unexpected visualization request")
+    },
+    updateVisualization: async () => {
+      throw new Error("Unexpected visualization update")
+    },
   }
   return { ...base, ...overrides }
 }

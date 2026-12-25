@@ -37,6 +37,7 @@ export const zhCNShell = {
   "↑↓ Navigate · ⏎ Open": "↑↓ 选择 · ⏎ 打开",
   "⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues":
     "⌘ / Ctrl + Enter 调整当前任务 · Shift + ⌘ / Ctrl + Enter 加入队列",
+  "Absolute path to an existing folder": "已有文件夹的绝对路径",
   Add: "添加",
   "Add a folder Yakitori can read and edit":
     "添加 Yakitori 可以读取和编辑的文件夹",
@@ -169,6 +170,8 @@ export const zhCNShell = {
   "Fast speed": "快速",
   "File search failed.": "文件搜索失败。",
   Files: "文件",
+  "Enter a valid folder name or choose a source folder.":
+    "请输入有效的文件夹名称，或选择已有文件夹。",
   "Files and folders": "文件和文件夹",
   "Fill view with content · Option-click for Chat":
     "用内容填满视图 · 按住 Option 点击可展开会话",
@@ -203,6 +206,9 @@ export const zhCNShell = {
   "Mark all as read": "全部标为已读",
   "Requests for input": "待回答的问题",
   "Message the Mate": "给 Mate 发消息",
+  "Visualization selections": "交互卡片中的选择",
+  "Choose a selection to include in your message": "可选一项随消息发送",
+  "Remove selection from {0}": "移除「{0}」中的选择",
   "Move down": "下移",
   "Move project down": "下移项目",
   "Move project up": "上移项目",
@@ -328,7 +334,7 @@ export const zhCNShell = {
   "Sign in": "登录",
   Skills: "技能",
   "Some accounts need attention": "部分账号需要处理",
-  "Source folder": "源文件夹",
+  "Source folder (optional)": "源文件夹（可选）",
   "Source folders": "源文件夹",
   "Standard speed": "标准速度",
   "Start queued input": "立即发送排队中的消息",

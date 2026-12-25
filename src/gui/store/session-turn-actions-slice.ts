@@ -21,10 +21,16 @@ import {
   cancelConversationTurn,
   nativeQueue,
 } from "../lib/conversation-actions.ts"
+import {
+  consumeVisualizationSelection,
+  isCurrentVisualizationSelection,
+  selectionReferences,
+} from "../visualization-selection.ts"
 import type { SessionContext } from "./session-context.ts"
 import {
   firstInputDraftSessionId,
   resolveEffectiveModel,
+  selectCurrentThreadId,
   type SessionStoreActions,
 } from "./session-state.ts"
 import {
@@ -96,7 +102,20 @@ export function createSessionTurnActions(
   }
 
   return {
-    admitInput: async (parts, mode = "auto") => {
+    admitInput: async (parts, mode = "auto", visualization) => {
+      if (
+        visualization &&
+        !isCurrentVisualizationSelection(
+          {
+            threadId: selectCurrentThreadId(get()),
+            apiBase: get().apiBase,
+            sessionId: get().selection.sessionId,
+            rolloutId: get().selectedSession?.rolloutId,
+          },
+          visualization,
+        )
+      )
+        return
       const excerpts = get().promptExcerpts
       const submittedDraft = get().promptDraft
       const clearsSubmittedDraft =
@@ -106,10 +125,10 @@ export function createSessionTurnActions(
       const queueAdmission = route === "queue"
       const content: InputContent = inputContent(
         parts,
-        excerpts.length ? excerpts : undefined,
+        selectionReferences(excerpts, visualization),
       )
       const text = inputContentText(content)
-      if (text === COMPACT_DIRECTIVE && excerpts.length > 0) return
+      if (text === COMPACT_DIRECTIVE && content.references?.length) return
       let queuedModelSelection: ModelSelection | undefined
       let queuedForCreation = false
       let firstInputAdmission: PendingAdmission | undefined
@@ -260,6 +279,7 @@ export function createSessionTurnActions(
             }
             // Recovery owns this snapshot before editor cleanup can release
             // its staged files. A later identical draft is a separate input.
+            if (visualization) consumeVisualizationSelection(visualization)
             set((current) => ({
               recoveredAdmission: undefined,
               promptDraft:

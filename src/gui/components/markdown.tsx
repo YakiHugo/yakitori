@@ -56,6 +56,10 @@ import { cn } from "../lib/utils.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
+import {
+  InlineVisualization,
+  type VisualizationPlacement,
+} from "./inline-visualization.tsx"
 import { MarkdownCitation } from "./markdown-citation.tsx"
 import {
   MarkdownImage,
@@ -513,8 +517,29 @@ function createMarkdownComponents(
   citations: readonly InlineCitation[],
   citationListId: string | undefined,
   compactImages: boolean,
+  placements: VisualizationPlacement | undefined,
 ): Components {
   return {
+    ...(placements?.positions.size
+      ? {
+          p: ({ node, ...props }) => {
+            const offset = node?.position?.start.offset
+            const source =
+              offset === undefined
+                ? undefined
+                : placements.positions.get(offset)
+            return source ? (
+              <InlineVisualization
+                key={source.id}
+                placements={placements}
+                source={source}
+              />
+            ) : (
+              <p {...props} />
+            )
+          },
+        }
+      : {}),
     a: (props) => (
       <MarkdownImageInLink value={true}>
         <MarkdownLink
@@ -635,6 +660,7 @@ export const MarkdownView = memo(function MarkdownView({
   compactImages = false,
   sources,
   citationListId,
+  placements,
 }: Readonly<{
   text: string
   className?: string
@@ -648,6 +674,7 @@ export const MarkdownView = memo(function MarkdownView({
   compactImages?: boolean
   sources?: readonly CitationSource[] | undefined
   citationListId?: string
+  placements?: VisualizationPlacement | undefined
 }>) {
   const defaultApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? defaultApiBase
@@ -697,6 +724,7 @@ export const MarkdownView = memo(function MarkdownView({
         citations,
         citationListId,
         compactImages,
+        placements,
       ),
     [
       workspaceRoot,
@@ -706,6 +734,7 @@ export const MarkdownView = memo(function MarkdownView({
       citations,
       citationListId,
       compactImages,
+      placements,
     ],
   )
   const sections = useMarkdownSections(text, streaming && !allowRawHtml)
@@ -725,6 +754,13 @@ export const MarkdownView = memo(function MarkdownView({
   }, [allowRawHtml])
   return (
     <div className={cn("markdown", className)}>
+      {placements?.missing.map((source) => (
+        <InlineVisualization
+          key={source.id}
+          placements={placements}
+          source={source}
+        />
+      ))}
       {sections.map(({ offset, text, fence }) => (
         <Fragment key={offset}>
           {offset > 0 ? "\n" : null}

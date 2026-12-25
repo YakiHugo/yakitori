@@ -1,7 +1,17 @@
 import { compareRecentSessions } from "../../src/shared/session-order.ts"
 import { DatabaseSync } from "node:sqlite"
+import {
+  emptyVisualizationState,
+  type VisualizationAddress,
+  type VisualizationDocument,
+  type VisualizationState,
+  type VisualizationUpdateResult,
+} from "../../src/protocol/visualization.ts"
 import { SessionSidebarStore } from "../../src/server/session-sidebar-store.ts"
-import { modelContextAt } from "../../src/core/thread-history.ts"
+import {
+  modelContextAt,
+  publishedVisualization,
+} from "../../src/core/thread-history.ts"
 import {
   displayRecord,
   selectDisplayWindow,
@@ -68,6 +78,7 @@ export class MemoryThreadStore implements ThreadStore {
     return (await this.listThreads({ limit: Number.MAX_SAFE_INTEGER })).threads
   }
   readonly #threads = new Map<string, StoredThread>()
+  readonly #visualizations = new Map<string, Map<string, VisualizationState>>()
   readonly #versions = new Map<string, StoredThread>()
   readonly #writers = new Map<string, Writer>()
   readonly #forks = new Map<
@@ -479,6 +490,56 @@ export class MemoryThreadStore implements ThreadStore {
     return undefined
   }
 
+  #visualization({
+    sessionId,
+    rolloutId,
+    turnId,
+    id,
+  }: VisualizationAddress): VisualizationDocument | undefined {
+    const stored = this.#threads.get(sessionId)
+    if (stored?.metadata.rolloutId !== rolloutId) return undefined
+    const terminal = stored.rollout.findLast(
+      ({ item }) => item.type === "turn_completed" && item.turnId === turnId,
+    )
+    const html = publishedVisualization(
+      terminal,
+      id,
+      (itemId, before) =>
+        stored.rollout.findLast(
+          ({ item, seq }) =>
+            seq < before &&
+            item.type === "item_completed" &&
+            item.turnId === turnId &&
+            item.item.itemId === itemId,
+        )?.item,
+    )
+    if (html === undefined) return undefined
+    const state =
+      this.#visualizations.get(sessionId)?.get(JSON.stringify([turnId, id])) ??
+      emptyVisualizationState
+    return { html, state: structuredClone(state) }
+  }
+
+  async readVisualization(address: VisualizationAddress) {
+    return this.#visualization(address)
+  }
+
+  async updateVisualization(
+    input: VisualizationAddress & VisualizationState,
+  ): Promise<VisualizationUpdateResult | undefined> {
+    const document = this.#visualization(input)
+    if (!document) return undefined
+    if (document.state.revision !== input.revision)
+      return { updated: false, state: document.state }
+    const states =
+      this.#visualizations.get(input.sessionId) ??
+      new Map<string, VisualizationState>()
+    const state = { revision: input.revision + 1, content: input.content }
+    states.set(JSON.stringify([input.turnId, input.id]), structuredClone(state))
+    this.#visualizations.set(input.sessionId, states)
+    return { updated: true, state }
+  }
+
   async readInputAdmissions(
     threadId: string,
     requestIds: readonly string[],
@@ -624,6 +685,7 @@ export class MemoryThreadStore implements ThreadStore {
     await this.sidebar.delete(threadId, async () => {
       this.#writers.delete(threadId)
       this.#threads.delete(threadId)
+      this.#visualizations.delete(threadId)
       for (const [rolloutId, version] of this.#versions) {
         if (version.metadata.id === threadId) this.#versions.delete(rolloutId)
       }

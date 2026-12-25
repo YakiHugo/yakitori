@@ -31,6 +31,7 @@ export type ToolIconName =
   | "thread"
   | "monitor"
   | "tool"
+  | "visualization"
 
 export type FileTarget = {
   readonly kind: "file"
@@ -175,6 +176,20 @@ export function presentTool(
       return presentMcpToolCall(entry, entry.execution, t, computerContext)
     case "dynamic_tool_call":
       return presentDynamicToolCall(entry, entry.execution, t)
+    case "visualization": {
+      const text = entry.execution.visualizationId
+        ? t("Visualization accepted for this response.")
+        : entry.resultErrorMessage
+      return {
+        icon: "visualization",
+        verb: t("Create visualization"),
+        activeVerb: t("Creating visualization"),
+        subject: entry.execution.title,
+        subjectTone: "text",
+        meta: [],
+        ...(text && { detail: { kind: "text" as const, text } }),
+      }
+    }
   }
 }
 
