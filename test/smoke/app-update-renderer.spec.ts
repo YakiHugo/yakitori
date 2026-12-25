@@ -239,3 +239,127 @@ test("desktop update control guides build, retry, and explicit restart in the br
     await environment.cleanup()
   }
 })
+
+test("general settings shows app version and runs manual update check", async ({
+  page,
+}, testInfo) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+
+  await page.addInitScript(() => {
+    const current: DesktopBuildInfo = {
+      repository: "YakiHugo/yakitori",
+      version: "0.0.0",
+      commit: "abcdef0123456789abcdef0123456789abcdef01",
+      dirty: false,
+      builtAt: "2026-11-14T12:00:00Z",
+      platform: "darwin",
+      arch: "arm64",
+    }
+    const release: DesktopUpdateRelease = {
+      commit: "123456789abcdef0123456789abcdef0123456789",
+    }
+    let state: DesktopUpdateState = { phase: "idle", current }
+    let checkCount = 0
+    const listeners = new Set<(state: DesktopUpdateState) => void>()
+    const emit = (next: DesktopUpdateState) => {
+      state = next
+      for (const listener of listeners) listener(state)
+    }
+    const updates: DesktopUpdateBridge = {
+      async getState() {
+        return state
+      },
+      async check() {
+        checkCount += 1
+        emit({ phase: "checking", current })
+        if (checkCount === 1) {
+          emit({
+            phase: "idle",
+            current,
+            checkedAt: "2026-11-14T12:30:00Z",
+          })
+          return
+        }
+        emit({ phase: "available", current, release })
+      },
+      async build() {
+        emit({ phase: "building", current, release })
+      },
+      async install() {
+        emit({ phase: "installing", current, release })
+      },
+      onState(listener) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+    }
+    Object.defineProperty(window, "yakitoriDesktop", {
+      value: { platform: "darwin", updates },
+      configurable: true,
+    })
+  })
+
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    await page
+      .getByRole("complementary", { name: "Sidebar" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .click()
+
+    const general = page.getByRole("region", { name: "General settings" })
+    const checkButton = general.getByRole("button", {
+      name: "Check for updates",
+      exact: true,
+    })
+    await checkButton.scrollIntoViewIfNeeded()
+    await expect(general).toContainText("v0.0.0")
+    await expect(general).toContainText("abcdef0")
+
+    await checkButton.click()
+    await expect(general).toContainText("You’re up to date")
+    await general.getByRole("status").scrollIntoViewIfNeeded()
+
+    const upToDateScreenshot = testInfo.outputPath(
+      "settings-about-up-to-date.png",
+    )
+    await page.screenshot({ path: upToDateScreenshot })
+    await testInfo.attach("Settings about up to date", {
+      path: upToDateScreenshot,
+      contentType: "image/png",
+    })
+
+    await checkButton.click()
+    await expect(general).toContainText("1234567")
+    const buildButton = general.getByRole("button", {
+      name: "Build update",
+      exact: true,
+    })
+    await expect(buildButton).toBeVisible()
+    await general.getByText("1234567").scrollIntoViewIfNeeded()
+
+    const availableScreenshot = testInfo.outputPath(
+      "settings-about-available.png",
+    )
+    await page.screenshot({ path: availableScreenshot })
+    await testInfo.attach("Settings about update available", {
+      path: availableScreenshot,
+      contentType: "image/png",
+    })
+
+    expect(errors).toEqual([])
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})

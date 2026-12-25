@@ -866,5 +866,18 @@ export const zhCNSettings = {
   "Partial pricing · {0} of {1} token priced.":
     "价格覆盖不完整 · {1} 个 token 中有 {0} 个已计价。",
   "{0}D": "{0} 天",
+  About: "关于",
+  Version: "版本",
+  "Copy version": "复制版本号",
+  "Current version of the application.": "当前应用版本。",
+  "Local build with uncommitted changes.": "包含未提交改动的本地构建。",
+  "Loading update status…": "正在加载更新状态…",
+  "Updates are available in the installed macOS app.":
+    "仅在已安装的 macOS 应用中支持检查更新。",
+  "Checking for updates…": "正在检查更新…",
+  "Checking…": "检查中…",
+  "Building…": "构建中…",
+  "Restarting…": "重启中…",
+  "You’re up to date.": "已是最新版本。",
   "{0} turns have no reported usage or cost.": "有 {0} 轮未报告用量或费用。",
 } as const

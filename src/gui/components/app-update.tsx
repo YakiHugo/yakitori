@@ -6,58 +6,21 @@ import {
 } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import type { DesktopUpdateState } from "../../protocol/desktop-update.ts"
-import { translate, useTranslation } from "../i18n/use-translation.ts"
+import { useAppUpdate } from "../hooks/use-app-update.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { spinActivityIcon, sweepActivityBar } from "./activity-motion.ts"
 import "../styles/app-update.css"
-
-type UpdateAction = "getState" | "check" | "build" | "install"
-type TransportError = { message: string; retry: UpdateAction }
 
 export function AppUpdate({
   sidebarTarget,
 }: Readonly<{ sidebarTarget?: HTMLElement | null }>) {
   const { t } = useTranslation()
-  const bridge = window.yakitoriDesktop?.updates
-  const [state, setState] = useState<DesktopUpdateState>()
-  const [error, setError] = useState<TransportError>()
-  const [pending, setPending] = useState<UpdateAction>()
+  const { bridge, state, error, pending, run } = useAppUpdate()
   const [open, setOpen] = useState(false)
-  const revision = useRef(0)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const titleId = useId()
-
-  useEffect(() => {
-    if (!bridge) return
-    let active = true
-    const unsubscribe = bridge.onState((next) => {
-      revision.current += 1
-      setState(next)
-      setError(undefined)
-    })
-    const requestedRevision = revision.current
-    void bridge.getState().then(
-      (next) => {
-        if (active && revision.current === requestedRevision) setState(next)
-      },
-      (failure: unknown) => {
-        if (active && revision.current === requestedRevision)
-          setError({
-            message:
-              failure instanceof Error
-                ? failure.message
-                : translate("Could not load update status."),
-            retry: "getState",
-          })
-      },
-    )
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [bridge])
 
   const visible =
     bridge !== undefined &&
@@ -103,30 +66,6 @@ export function AppUpdate({
   }, [open, visible])
 
   if (!visible || !bridge) return null
-
-  const run = async (action: UpdateAction) => {
-    const requestedRevision = revision.current
-    setPending(action)
-    try {
-      const next = await bridge[action]()
-      if (revision.current === requestedRevision) {
-        setError(undefined)
-        if (action === "getState" && next) setState(next)
-      }
-    } catch (failure) {
-      // Bridge rejections are transport failures; updater failures arrive as state.
-      if (revision.current === requestedRevision)
-        setError({
-          message:
-            failure instanceof Error
-              ? failure.message
-              : t("Could not complete the update request."),
-          retry: action,
-        })
-    } finally {
-      setPending(undefined)
-    }
-  }
 
   const failed = error !== undefined || state?.phase === "error"
   const message =

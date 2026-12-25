@@ -262,6 +262,17 @@ test("surfaces a previous installation failure without immediately overwriting i
   )
 })
 
+test("throttles focus checks after an explicit renderer update check", async () => {
+  await fixture(async ({ window }) => {
+    const updater = mock.updaters[0]
+    expect(updater).toBeDefined()
+    await invoke("yakitori:update-check")
+    expect(updater?.check).toHaveBeenCalledOnce()
+    window.emit("focus")
+    expect(updater?.check).toHaveBeenCalledOnce()
+  })
+})
+
 test("reports unavailable in unpackaged runs and rejects build or install", async () => {
   await fixture(
     async () => {
