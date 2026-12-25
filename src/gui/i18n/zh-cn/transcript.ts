@@ -115,6 +115,8 @@ export const zhCNTranscript = {
   "Lets the page read the selected local files.":
     "允许网页读取所选的本机文件。",
   "Computer control": "桌面控制",
+  "You used the target window. Say “continue” to check it again and resume.":
+    "你正在操作目标窗口。发「继续」后，我会重新核对。",
   "Can control local apps, send input, and access the clipboard.":
     "可控制本机应用、发送输入并访问剪贴板。",
   "Model source": "模型来源",

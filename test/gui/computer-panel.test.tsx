@@ -34,7 +34,7 @@ it("can stop input before the initial probe returns and ignores a late connected
     method === "computer/takeover" ? disconnected : probe.promise,
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
-  fireEvent.click(screen.getByRole("button", { name: "Take over computer" }))
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
   await screen.findByRole("button", { name: "Connect computer" })
   await act(async () => {
     probe.resolve({ ...disconnected, connected: true })
@@ -60,7 +60,7 @@ it("a slow refresh cannot interrupt takeover or expose reconnection while input 
   fireEvent.click(
     screen.getByRole("button", { name: "Refresh computer connection" }),
   )
-  fireEvent.click(screen.getByRole("button", { name: "Take over computer" }))
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
   panel.rerender(
     <ComputerPanel apiBase="http://localhost:4100" active={false} />,
   )
@@ -115,10 +115,8 @@ it.each([
     method === "computer/takeover" ? stopped.promise : status,
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
-  await screen.findByRole("button", {
-    name: connected ? "Disconnect" : "Connect computer",
-  })
-  fireEvent.click(screen.getByRole("button", { name: "Take over computer" }))
+  await screen.findByRole("button", { name: "Disconnect" })
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
   expect(screen.queryByRole("button", { name: "Connect computer" })).toBeNull()
   expect(
     screen

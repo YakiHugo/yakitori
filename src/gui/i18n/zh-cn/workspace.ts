@@ -7,8 +7,8 @@ export const zhCNWorkspace = {
   "Computer tools unavailable in this session. Check the engine settings and start a new session after connecting.":
     "当前会话无法使用电脑工具。请检查引擎设置，连接电脑后新建会话。",
   "Allow and remember this engine": "允许并记住此引擎",
-  "Allow this action. Until you disconnect or take over, this engine can observe your desktop across sessions. Further input and app actions require approval unless you enable bypass.":
-    "允许本次操作。断开或接管电脑前，此引擎的所有会话都能查看桌面。除非你开启了跳过审批，后续输入和应用操作仍需批准。",
+  "Allow this action. Until you disconnect, this engine can observe your desktop across sessions. Further input and app actions require approval unless you enable bypass.":
+    "允许本次操作。断开电脑连接前，此引擎的所有会话都能查看桌面。除非你开启了跳过审批，后续输入和应用操作仍需批准。",
   "Developer tools are off. Save or discard your edits to return to the preview.":
     "开发工具已关闭。保存或放弃修改后，将返回预览。",
   "Open excerpt {0} in {1}": "在「{1}」中打开摘录 {0}",
@@ -391,15 +391,13 @@ export const zhCNWorkspace = {
   "Stop recording": "停止录制",
   "Stop turn and take over": "停止本轮并接管",
   Stopped: "已停止",
-  "Stopping computer input…": "正在停止电脑输入…",
   "Subagent activity": "子代理活动",
   Subagents: "子代理",
   "Subagents will appear here when this conversation delegates work.":
     "此对话委派任务时，子代理会在这里显示。",
   "Taking over…": "正在接管…",
-  "Take over computer": "接管电脑",
-  "Take over stops the turn using the computer and waits for its input to be released. Reconnect to allow agent control again.":
-    "接管会停止正在操作电脑的任务，并等待释放输入控制权。重新连接后，代理可以继续操作。",
+  "Click, type or scroll in the target window to pause that task. Disconnecting stops computer use across all conversations.":
+    "在目标窗口点击、输入或滚动，就会暂停该任务。断开连接会停止所有对话中的电脑操作。",
   Task: "任务",
   "The desktop app displays websites here. In this browser, open the page in a separate tab.":
     "桌面应用会在此处显示网页。在浏览器中，请在单独的标签页打开。",

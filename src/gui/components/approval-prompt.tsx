@@ -131,7 +131,7 @@ export function ApprovalPrompt<OptionId extends string>({
               option.label === computerGrantLabel,
           )
             ? t(
-                "Allow this action. Until you disconnect or take over, this engine can observe your desktop across sessions. Further input and app actions require approval unless you enable bypass.",
+                "Allow this action. Until you disconnect, this engine can observe your desktop across sessions. Further input and app actions require approval unless you enable bypass.",
               )
             : t(
                 "The engine may remember this decision for similar requests. It determines which requests are covered.",
