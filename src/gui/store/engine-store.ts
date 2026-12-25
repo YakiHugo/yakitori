@@ -762,11 +762,16 @@ function preferredEngineKey(projectId: string | undefined): string {
   return JSON.stringify(["newSessionEngine", projectId ?? null])
 }
 export function chooseNewEngine(
-  engineId: string,
+  requestedId: string,
   project: { projectId: string | undefined } = {
     projectId: useSidebarStore.getState().currentProject,
   },
 ) {
+  const engineId =
+    useEngineStore
+      .getState()
+      .engines.find((engine) => engine.id === requestedId)?.preferredEngineId ??
+    requestedId
   clearEngineSelection()
   useSessionStore.getState().clearSessionSelection(project)
   const { projectId } = project
@@ -1140,6 +1145,17 @@ export async function initializeEngineSessions(
           engineId: current.engineId,
         })
       useEngineStore.setState({ engines, sessions: [...merged.values()] })
+      const preferred = engines.find(
+        (engine) => engine.id === current.engineId,
+      )?.preferredEngineId
+      if (
+        preferred &&
+        !current.sessionId &&
+        !current.sending &&
+        !current.startingSubmission &&
+        !current.retry
+      )
+        chooseNewEngine(preferred, { projectId: current.draftProjectId })
       const currentRemembered = readActiveSessionRecord()
       const currentRestore =
         currentRemembered?.kind === "engine"

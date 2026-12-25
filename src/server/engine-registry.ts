@@ -5,7 +5,11 @@ import {
 } from "./engines/acp/antigravity-login.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
 import type { ExternalSessionCreate } from "./external-session-creation.ts"
-import { engineTemplates, scanLocalEngines } from "./engines/discovery.ts"
+import {
+  engineTemplates,
+  scanLocalEngines,
+  standardTemplate,
+} from "./engines/discovery.ts"
 import { readRegistry } from "./engines/acp-registry.ts"
 import {
   changePackage,
@@ -760,9 +764,22 @@ export class EngineRegistry {
 
   #descriptor(id: string, entry: RegisteredEngine): EngineDescriptor {
     const catalog = this.#catalogs.get(id)
+    const template =
+      entry.settings &&
+      !entry.settings.protocol &&
+      standardTemplate(entry.settings)
+    const preferred =
+      template &&
+      [...this.#entries].find(
+        ([, candidate]) =>
+          candidate.available &&
+          candidate.settings?.protocol &&
+          standardTemplate(candidate.settings) === template,
+      )
     return {
       id,
       label: entry.settings?.label ?? id,
+      ...(preferred && { preferredEngineId: preferred[0] }),
       ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
       kind: entry.settings?.protocol ?? "acp",
       available: entry.available,

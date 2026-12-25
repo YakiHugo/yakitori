@@ -22,7 +22,7 @@ import { AntigravityLogin } from "./antigravity-login.tsx"
 import { EngineEditor } from "./engine-editor.tsx"
 import { EngineHistory } from "./engine-history.tsx"
 import { EngineIcon } from "./engine-icon.tsx"
-import { LocalEngines } from "./local-engines.tsx"
+import { LocalEngines, useLocalEngines } from "./local-engines.tsx"
 import { Button } from "./ui/button.tsx"
 
 function userLayer(snapshot: ConfigurationSnapshot) {
@@ -144,7 +144,10 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
     )
       return {
         tone: "attention",
-        label: t("ACP verified · Sign-in not checked"),
+        label:
+          engine.kind === "acp"
+            ? t("ACP verified · Sign-in not checked")
+            : t("Sign-in not checked"),
         version: verified.agentVersion,
       }
     if (engine.googleSignIn)
@@ -268,7 +271,8 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
     const id = candidate.suggestedId
     if (Object.hasOwn(configured, id) || catalog.some((item) => item.id === id))
       throw new Error(t("Engine ID {0} is already in use.", id))
-    const configuration = {
+    let configuration: AcpEngineSettings = {
+      ...(candidate.protocol && { protocol: candidate.protocol }),
       label: candidate.label,
       command: candidate.executable,
       args: candidate.args,
@@ -276,13 +280,27 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
     setSaving(true)
     setWriteError(undefined)
     try {
-      const result = await client.request("engine/probe", { id, configuration })
-      if (!result.ok)
-        throw new Error(
-          [result.error, result.stderr.trim()].filter(Boolean).join("\n"),
-        )
-      // An ACP initialize is not a login check. Only a user action should
-      // create a session, including the temporary one for model discovery.
+      let result = await client.request("engine/probe", { id, configuration })
+      if (!result.ok) {
+        const cause = [result.error, result.stderr.trim()]
+          .filter(Boolean)
+          .join("\n")
+        if (!candidate.fallback) throw new Error(cause)
+        configuration = {
+          label: candidate.label,
+          command: candidate.fallback.executable,
+          args: candidate.fallback.args,
+        }
+        result = await client.request("engine/probe", { id, configuration })
+        if (!result.ok)
+          throw new Error(
+            [cause, result.error, result.stderr.trim()]
+              .filter(Boolean)
+              .join("\n"),
+          )
+      }
+      // Failover ends at the handshake. Never retry a save or a session
+      // operation against another engine.
       try {
         const saved = await persist(snapshot, id, configuration)
         const user = userLayer(saved)
@@ -298,6 +316,33 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
     } finally {
       setSaving(false)
     }
+  }
+  const local = useLocalEngines(apiBase, revision, connect)
+  function upgrade(id: string) {
+    const candidate = local.discovery?.candidates.find(
+      (item) => item.upgradeFrom === id,
+    )
+    return (
+      candidate && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={saving || local.scanning || !!readError}
+          title={[candidate.executable, ...candidate.args].join(" ")}
+          onClick={() => void local.connect(candidate)}
+        >
+          {local.connecting === candidate.templateId
+            ? t("Connecting…")
+            : t("Update connection")}
+        </Button>
+      )
+    )
+  }
+  function connectionLabel(id: string) {
+    const engine = catalog.find((item) => item.id === id)
+    if (!engine) return
+    return engine.kind === "acp" ? "ACP" : t("Direct")
   }
   return (
     <>
@@ -321,102 +366,143 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
           <h3 className="mb-3 text-sm font-medium">
             {t("Configured engines")}
           </h3>
-          <ul className="settings-group" aria-label={t("Configured engines")}>
-            {userEntries.map(([id, configuration]) => (
-              <li key={id} className="settings-row flex-wrap">
-                <div className="flex min-w-0 flex-[1_1_245px] items-center gap-3">
-                  <EngineIcon
-                    engine={{ id, label: configuration.label, kind: "acp" }}
-                    className="[--engine-icon-size:24px]"
-                  />
-                  <div className="min-w-0">
-                    <h4>{configuration.label}</h4>
-                    {renderStatus(catalog.find((engine) => engine.id === id))}
-                    <p
-                      className="truncate"
-                      title={`${id} · ${configuration.command}`}
-                    >
-                      {id} · <code>{configuration.command}</code>
-                    </p>
-                  </div>
-                </div>
-                <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-                  {catalog.find((engine) => engine.id === id)?.googleSignIn && (
-                    <AntigravityLogin apiBase={apiBase} engineId={id} />
-                  )}
-                  <EngineHistory engineId={id} />
-                  {refreshButton(id)}
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-label={t("Edit {0}", configuration.label)}
-                      disabled={saving}
-                      onClick={() =>
-                        setEditor({ id, configuration, baseline: snapshot })
-                      }
-                    >
-                      {t("Edit")}
-                    </Button>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-checked={configuration.enabled !== false}
-                      aria-label={t("Enable {0}", configuration.label)}
-                      className="settings-switch"
-                      checked={configuration.enabled !== false}
-                      disabled={saving}
-                      onChange={async (event) => {
-                        setSaving(true)
-                        try {
-                          await persist(snapshot, id, {
-                            ...configuration,
-                            enabled: event.target.checked,
-                          })
-                        } catch (cause) {
-                          setWriteError(String(cause))
-                        } finally {
-                          setSaving(false)
-                        }
-                      }}
-                    />
-                  </div>
-                </div>
-              </li>
-            ))}
-            {environment.map((engine) => (
-              <li key={engine.id} className="settings-row flex-wrap">
-                <div className="flex min-w-0 flex-[1_1_245px] items-center gap-3">
-                  <EngineIcon
-                    engine={engine}
-                    className="[--engine-icon-size:24px]"
-                  />
-                  <div>
-                    <h4>{engine.label}</h4>
-                    {renderStatus(engine)}
-                    <p>
-                      {engine.id} · {t("Managed by environment")}
-                    </p>
-                  </div>
-                </div>
-                <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-                  {engine.googleSignIn && (
-                    <AntigravityLogin apiBase={apiBase} engineId={engine.id} />
-                  )}
-                  <EngineHistory engineId={engine.id} />
-                  {refreshButton(engine.id)}
-                </div>
-              </li>
-            ))}
-          </ul>
+          {[false, true].map((previous) => {
+            const users = userEntries.filter(
+              ([id]) =>
+                !!catalog.find((engine) => engine.id === id)
+                  ?.preferredEngineId === previous,
+            )
+            const managed = environment.filter(
+              (engine) => !!engine.preferredEngineId === previous,
+            )
+            if (!users.length && !managed.length) return null
+            const group = (
+              <ul
+                key="current"
+                className="settings-group"
+                aria-label={
+                  previous ? t("Previous connections") : t("Configured engines")
+                }
+              >
+                {users.map(([id, configuration]) => (
+                  <li key={id} className="settings-row flex-wrap">
+                    <div className="flex min-w-0 flex-[1_1_245px] items-center gap-3">
+                      <EngineIcon
+                        engine={{
+                          id,
+                          label: configuration.label,
+                          kind: configuration.protocol ?? "acp",
+                        }}
+                        className="[--engine-icon-size:24px]"
+                      />
+                      <div className="min-w-0">
+                        <h4>{configuration.label}</h4>
+                        {renderStatus(
+                          catalog.find((engine) => engine.id === id),
+                        )}
+                        <p
+                          className="truncate"
+                          title={`${id} · ${configuration.command}`}
+                        >
+                          {connectionLabel(id)} ·{" "}
+                          <code>{configuration.command}</code>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                      {catalog.find((engine) => engine.id === id)
+                        ?.googleSignIn && (
+                        <AntigravityLogin apiBase={apiBase} engineId={id} />
+                      )}
+                      {upgrade(id)}
+                      <EngineHistory engineId={id} />
+                      {refreshButton(id)}
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label={t("Edit {0}", configuration.label)}
+                          disabled={saving}
+                          onClick={() =>
+                            setEditor({ id, configuration, baseline: snapshot })
+                          }
+                        >
+                          {t("Edit")}
+                        </Button>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-checked={configuration.enabled !== false}
+                          aria-label={t("Enable {0}", configuration.label)}
+                          className="settings-switch"
+                          checked={configuration.enabled !== false}
+                          disabled={saving}
+                          onChange={async (event) => {
+                            setSaving(true)
+                            try {
+                              await persist(snapshot, id, {
+                                ...configuration,
+                                enabled: event.target.checked,
+                              })
+                            } catch (cause) {
+                              setWriteError(String(cause))
+                            } finally {
+                              setSaving(false)
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </li>
+                ))}
+                {managed.map((engine) => (
+                  <li key={engine.id} className="settings-row flex-wrap">
+                    <div className="flex min-w-0 flex-[1_1_245px] items-center gap-3">
+                      <EngineIcon
+                        engine={engine}
+                        className="[--engine-icon-size:24px]"
+                      />
+                      <div>
+                        <h4>{engine.label}</h4>
+                        {renderStatus(engine)}
+                        <p>
+                          {connectionLabel(engine.id)} ·{" "}
+                          {t("Managed by environment")}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                      {engine.googleSignIn && (
+                        <AntigravityLogin
+                          apiBase={apiBase}
+                          engineId={engine.id}
+                        />
+                      )}
+                      {upgrade(engine.id)}
+                      <EngineHistory engineId={engine.id} />
+                      {refreshButton(engine.id)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+            return previous ? (
+              <details key="previous" className="mt-3">
+                <summary className="mb-2 cursor-pointer text-xs text-muted-foreground">
+                  {t("Previous connections · Used by existing sessions")}
+                </summary>
+                {group}
+              </details>
+            ) : (
+              group
+            )
+          })}
         </>
       ) : null}
       <LocalEngines
-        apiBase={apiBase}
-        revision={revision}
+        local={local}
         disabled={!snapshot || !!readError || saving}
-        onConnect={connect}
         onManual={() =>
           snapshot &&
           setEditor({

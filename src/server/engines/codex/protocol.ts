@@ -52,6 +52,7 @@ export function nextCursor(page: Row) {
 export async function probeCodexConnection(connection: EngineStdioConnection) {
   try {
     const version = await initializeCodex(connection)
+    await connection.close()
     return {
       ok: true,
       protocol: "codex-app-server",
@@ -59,13 +60,18 @@ export async function probeCodexConnection(connection: EngineStdioConnection) {
       stderr: connection.stderr,
     } as const
   } catch (error) {
+    // A failed write may arrive before the CLI's final stderr. Wait for
+    // the probe to close and report its diagnostics once, as ACP does.
+    await connection.close()
+    const message = error instanceof Error ? error.message : String(error)
+    const suffix = `\n${connection.stderr.trim()}`
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: message.endsWith(suffix)
+        ? message.slice(0, -suffix.length)
+        : message,
       stderr: connection.stderr,
     } as const
-  } finally {
-    await connection.close()
   }
 }
 
