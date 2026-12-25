@@ -106,6 +106,9 @@ export type ThreadServerHandlerOptions = Readonly<{
       projectId?: string
     }>,
   ) => Promise<readonly SkillMetadata[]>
+  readExternalSessionLocation?: (
+    sessionId: string,
+  ) => Readonly<{ workingDirectory: string; projectId?: string }> | undefined
   // Enables projectId on session create/list and orphan suppression on reads.
   projectStore?: ProjectStore
   inputQueue?: InputQueue

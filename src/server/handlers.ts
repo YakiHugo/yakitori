@@ -335,21 +335,26 @@ export function createThreadServerHandlers(
       try {
         const { sessionId } = requireReadSessionRequest(input)
         const metadata = await options.store.readThreadMetadata(sessionId)
-        if (metadata === undefined) {
+        const external =
+          metadata === undefined
+            ? options.readExternalSessionLocation?.(sessionId)
+            : undefined
+        if (metadata === undefined && external === undefined) {
           throw notFound(`Session ${sessionId} was not found.`, { sessionId })
         }
         if (options.listSessionSkills === undefined) {
           return ok({ skills: [] })
         }
         const workingDirectory =
-          metadata.workingDirectory ?? options.sessionDefaults?.workingDirectory
+          metadata?.workingDirectory ??
+          external?.workingDirectory ??
+          options.sessionDefaults?.workingDirectory
         if (workingDirectory === undefined) return ok({ skills: [] })
+        const projectId = metadata?.projectId ?? external?.projectId
         const discovered = await options.listSessionSkills({
           sessionId,
           workingDirectory,
-          ...(metadata.projectId === undefined
-            ? {}
-            : { projectId: metadata.projectId }),
+          ...(projectId === undefined ? {} : { projectId }),
         })
         return ok({
           skills: discovered

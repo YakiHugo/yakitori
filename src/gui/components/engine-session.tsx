@@ -1,7 +1,12 @@
+import { BookOpen, Server } from "lucide-react"
 import { useMemo, useState } from "react"
 import { resolveDraftControls } from "../../protocol/acp-config.ts"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
-import { inputContent, inputContentText } from "../../protocol/user-input.ts"
+import {
+  inputContent,
+  inputContentAttachments,
+  inputContentText,
+} from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
@@ -21,12 +26,17 @@ import {
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
-import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { ArchivedConversationBar } from "./archived-conversation-bar.tsx"
 import { EngineConversationPane } from "./engine-conversation-pane.tsx"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
 import { NewSessionWelcome } from "./new-session-welcome.tsx"
+import { SessionCommandPanel } from "./session-command-panel.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import {
@@ -81,6 +91,10 @@ export function EngineConversation({
   )
   const sidebarPending = useSessionStore((app) =>
     app.inFlightActions.has("sidebar-update"),
+  )
+  const commandPanel = useUiOverlayStore((overlay) => overlay.commandPanel)
+  const closeCommandPanel = useUiOverlayStore(
+    (overlay) => overlay.closeCommandPanel,
   )
   const summary =
     snapshot?.session ??
@@ -155,6 +169,7 @@ export function EngineConversation({
         rememberMode={!!(sessionId ? summary?.projectId : state.draftProjectId)}
         view={view}
         cwd={cwd}
+        projectId={summary?.projectId ?? state.draftProjectId}
         loading={state.loading}
         sending={state.sending}
         stopping={state.stopping}
@@ -303,6 +318,23 @@ export function EngineConversation({
             })
           )
             return
+          const submittedText = inputContentText(submittedParts)
+          const submittedImages = inputContentAttachments(submittedParts)
+          if (submittedImages.length === 0 && excerpts.length === 0) {
+            if (submittedText === "/mcp") {
+              useUiOverlayStore.getState().openCommandPanel("mcp", sessionId)
+              if (sessionId === undefined)
+                useSessionStore.getState().setPromptDraft(textInputDraft(""))
+              else useEngineStore.setState({ draft: textInputDraft("") })
+              return
+            }
+            if (submittedText === "/skills") {
+              if (sessionId === undefined)
+                useSessionStore.getState().setPromptDraft(textInputDraft("$"))
+              else useEngineStore.setState({ draft: textInputDraft("$") })
+              return
+            }
+          }
           const content = inputContent(
             submittedParts,
             excerpts.length ? excerpts : undefined,
@@ -358,10 +390,33 @@ export function EngineConversation({
             return acknowledgeEngineRequest(requestId)
         }}
         onDismissError={dismissEngineError}
-        extraCommands={workbenchCommands(t, {
-          hideSessionCommands: sessionId === undefined,
-          completeSide: true,
-        })}
+        commandPanel={
+          commandPanel !== undefined &&
+          commandPanel.kind === "mcp" &&
+          commandPanel.sessionId === sessionId ? (
+            <SessionCommandPanel />
+          ) : null
+        }
+        dismissCommandPanel={closeCommandPanel}
+        extraCommands={[
+          {
+            name: "/mcp",
+            label: "MCP",
+            description: t("Show MCP server status"),
+            icon: Server,
+            allowWhileBusy: true,
+          },
+          ...workbenchCommands(t, {
+            hideSessionCommands: sessionId === undefined,
+            completeSide: true,
+          }),
+          {
+            name: "/skills",
+            label: "Skills",
+            description: t("Browse skills in the composer"),
+            icon: BookOpen,
+          },
+        ]}
         emptyState={sessionId === undefined ? <NewSessionWelcome /> : undefined}
         beforeMessages={
           inheritedSummary && (

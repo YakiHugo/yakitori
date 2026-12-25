@@ -12,6 +12,7 @@ import {
   type AcpSlashCommand,
   withClientBypassMode,
 } from "../../protocol/acp-config.ts"
+import type { ApiSkillSummary } from "../../protocol/application.ts"
 import type {
   EngineDescriptor,
   EngineQueueAction,
@@ -114,6 +115,7 @@ export function EngineConversationPane({
   draftCommands,
   draftLoading,
   cwd,
+  projectId,
   composer,
   attachmentTarget,
   onSubmit,
@@ -138,6 +140,8 @@ export function EngineConversationPane({
   beforeMessages,
   extraCommands = [],
   onOpenSideChat,
+  commandPanel,
+  dismissCommandPanel,
   composerReplacement,
   footerNotice,
   scrollPosition,
@@ -155,6 +159,7 @@ export function EngineConversationPane({
   draftCommands?: readonly AcpSlashCommand[] | undefined
   draftLoading?: boolean | undefined
   cwd: string | undefined
+  projectId?: string | undefined
   composer: Pick<
     ComponentProps<typeof ComposerSurface>,
     | "draft"
@@ -195,6 +200,8 @@ export function EngineConversationPane({
   beforeMessages?: ReactNode
   extraCommands?: readonly ComposerCommand[]
   onOpenSideChat?: ((throughSeq?: number) => void) | undefined
+  commandPanel?: ReactNode
+  dismissCommandPanel?: (() => void) | undefined
   composerReplacement?: ReactNode
   footerNotice?: ReactNode
   scrollPosition?: Omit<
@@ -207,9 +214,41 @@ export function EngineConversationPane({
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string>()
   const [queueError, setQueueError] = useState<string>()
+  const [sessionSkills, setSessionSkills] = useState<
+    readonly ApiSkillSummary[]
+  >([])
+  const [sessionSkillsError, setSessionSkillsError] = useState<string>()
   const [acknowledging, setAcknowledging] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
+  const draftProjectId = sessionId ? undefined : projectId
+  useEffect(() => {
+    setSessionSkills([])
+    setSessionSkillsError(undefined)
+    const scope = sessionId
+      ? { sessionId }
+      : draftProjectId
+        ? { projectId: draftProjectId }
+        : undefined
+    if (!scope) return
+    let current = true
+    void getAppRpcClient(apiBase)
+      .request("session/skills", scope)
+      .then(
+        ({ skills }) => {
+          if (current) setSessionSkills(skills)
+        },
+        (cause: unknown) => {
+          if (current)
+            setSessionSkillsError(
+              cause instanceof Error ? cause.message : String(cause),
+            )
+        },
+      )
+    return () => {
+      current = false
+    }
+  }, [apiBase, sessionId, draftProjectId])
   const prompt = view?.chrome.prompt ?? descriptor?.capabilities.prompt
   const controls =
     view?.chrome.controls ?? (sessionId ? [] : (draftControls ?? []))
@@ -674,7 +713,10 @@ export function EngineConversationPane({
             engineId={engineId}
             editorKey={threadId}
             onOpenSideChat={onOpenSideChat}
-            sessionSkills={[]}
+            sessionSkills={sessionSkills}
+            sessionSkillsError={sessionSkillsError}
+            commandPanel={commandPanel}
+            {...(dismissCommandPanel ? { dismissCommandPanel } : {})}
             apiBase={apiBase}
             inFlightAttachments={startingInput?.content.attachments}
             historyParts={
