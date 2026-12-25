@@ -76,6 +76,7 @@ export function WindowChrome({
     <header
       className="window-titlebar"
       data-sidebar-open={sidebarOpen && !settingsOpen}
+      data-settings-open={settingsOpen}
     >
       <nav className="window-navigation" aria-label={t("History and sidebar")}>
         {!settingsOpen && (

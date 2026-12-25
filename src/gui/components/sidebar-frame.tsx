@@ -41,11 +41,15 @@ export function SidebarFrame({
   setOpen,
   usageTarget,
   updateSlot,
+  onWidthChange,
+  onResizingChange,
 }: Readonly<{
   open: boolean
   setOpen(value: boolean): void
   usageTarget?: UsageTarget | undefined
   updateSlot?: Ref<HTMLSpanElement>
+  onWidthChange?(width: number): void
+  onResizingChange?(resizing: boolean): void
 }>) {
   const { t } = useTranslation()
   const settingsOpen = useUiOverlayStore(
@@ -86,10 +90,14 @@ export function SidebarFrame({
   }, [preferredWidth, resizing])
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--sidebar-width", `${width}px`)
+    onWidthChange?.(width)
     return () => {
       document.documentElement.style.removeProperty("--sidebar-width")
     }
-  }, [width])
+  }, [width, onWidthChange])
+  useEffect(() => {
+    onResizingChange?.(resizing)
+  }, [resizing, onResizingChange])
   useEffect(() => {
     const resize = () => setWindowWidth(window.innerWidth)
     window.addEventListener("resize", resize)
@@ -147,25 +155,27 @@ export function SidebarFrame({
         data-resizing={resizing}
         style={{ "--sidebar-width": `${width}px` } as CSSProperties}
       >
-        <div className="sidebar-inner" inert={!open}>
-          <SidebarDragSurface>
-            <Sidebar onSearch={() => setSearching(true)} />
-          </SidebarDragSurface>
-          <nav className="sidebar-footer" aria-label={t("App navigation")}>
-            {open && !settingsOpen && (
-              <SidebarAccountUsage target={usageTarget} placement="sidebar" />
-            )}
-            <span className="contents" ref={updateSlot} />
-            <button
-              type="button"
-              className="sidebar-icon"
-              aria-label={t("Settings")}
-              title={t("Settings")}
-              onClick={() => openSettings()}
-            >
-              <Settings size={17} />
-            </button>
-          </nav>
+        <div className="sidebar-clip">
+          <div className="sidebar-inner" inert={!open}>
+            <SidebarDragSurface>
+              <Sidebar onSearch={() => setSearching(true)} />
+            </SidebarDragSurface>
+            <nav className="sidebar-footer" aria-label={t("App navigation")}>
+              {open && !settingsOpen && (
+                <SidebarAccountUsage target={usageTarget} placement="sidebar" />
+              )}
+              <span className="contents" ref={updateSlot} />
+              <button
+                type="button"
+                className="sidebar-icon"
+                aria-label={t("Settings")}
+                title={t("Settings")}
+                onClick={() => openSettings()}
+              >
+                <Settings size={17} />
+              </button>
+            </nav>
+          </div>
         </div>
         <hr
           tabIndex={open ? 0 : -1}
