@@ -17,7 +17,7 @@ import {
 import { commandApprovalRequirement } from "./approval-requirements.ts"
 import { matchBlockedCommand } from "./command-fuse.ts"
 import { commandExecution } from "./execution-descriptors.ts"
-import { resolveCommandCwd } from "./path-policy.ts"
+import { resolveCommandCwd, type ResolvedFileTarget } from "./path-policy.ts"
 import { fitText, headTailPreview } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool, ToolExecutionResult } from "./types.ts"
@@ -129,6 +129,10 @@ export function createUnifiedExecTools(
     killGraceMs: options.killGraceMs ?? ToolLimitDefaults.commandKillGraceMs,
   })
   const log = options.log ?? (() => {})
+  const commandTargets = new WeakMap<
+    object,
+    { command: string; cwd: ResolvedFileTarget }
+  >()
 
   const execCommand: RuntimeTool = {
     toolName: plainToolName("exec_command"),
@@ -143,6 +147,10 @@ export function createUnifiedExecTools(
         context.workspaceRoot,
         parsed.value.workdir,
       )
+      // Pin failed lookups too. The directory may appear while the call queues.
+      const key = context.invocationKey ?? rawInput
+      if (key && typeof key === "object")
+        commandTargets.set(key, { command: parsed.value.cmd, cwd })
       return cwd.ok
         ? commandApprovalRequirement({
             command: parsed.value.cmd,
@@ -195,11 +203,6 @@ export function createUnifiedExecTools(
       const parsed = parseExecInput(rawInput, maxCommandBytes)
       if (!parsed.ok) return parsed.result
       if (context.signal?.aborted) return abortedBeforeStart()
-      const cwd = await resolveCommandCwd(
-        context.workspaceRoot,
-        parsed.value.workdir,
-      )
-      if (!cwd.ok) return failure("invalid_cwd", cwd.error.message)
       const blocked = matchBlockedCommand(parsed.value.cmd)
       if (blocked !== undefined) {
         return failure(
@@ -210,6 +213,30 @@ export function createUnifiedExecTools(
           { blocked },
         )
       }
+      const key = context.invocationKey ?? rawInput
+      const target =
+        key && typeof key === "object" ? commandTargets.get(key) : undefined
+      if (key && typeof key === "object") commandTargets.delete(key)
+      if (
+        (context.invocationKey && !target) ||
+        (target && target.command !== parsed.value.cmd)
+      )
+        return failure(
+          "command_changed",
+          "Command does not match its preflight. Submit a new call.",
+        )
+      if (target && !target.cwd.ok)
+        return failure("invalid_cwd", target.cwd.error.message)
+      const cwd = await resolveCommandCwd(
+        context.workspaceRoot,
+        parsed.value.workdir,
+      )
+      if (!cwd.ok) return failure("invalid_cwd", cwd.error.message)
+      if (target?.cwd.ok && target.cwd.absolutePath !== cwd.absolutePath)
+        return failure(
+          "cwd_changed",
+          "Command directory changed after preflight. Submit a new call.",
+        )
       const environment = await userShellEnv.commandEnvironment(
         cwd.absolutePath,
       )
@@ -218,9 +245,6 @@ export function createUnifiedExecTools(
         snapshot === undefined
           ? { command: parsed.value.cmd, env: environment.env }
           : wrapWithShellSnapshot(snapshot, parsed.value.cmd, environment.env)
-      log(
-        `exec_command start token=${firstCommandToken(parsed.value.cmd)} bytes=${Buffer.byteLength(parsed.value.cmd, "utf8")}`,
-      )
       try {
         const logFile =
           context.rolloutAssets !== undefined &&
@@ -233,6 +257,20 @@ export function createUnifiedExecTools(
                 new Uint8Array(),
               )
             : undefined
+        if (target) {
+          const current = await resolveCommandCwd(
+            context.workspaceRoot,
+            parsed.value.workdir,
+          )
+          if (!current.ok || current.absolutePath !== cwd.absolutePath)
+            return failure(
+              "cwd_changed",
+              "Command directory changed before launch. Submit a new call.",
+            )
+        }
+        log(
+          `exec_command start token=${firstCommandToken(parsed.value.cmd)} bytes=${Buffer.byteLength(parsed.value.cmd, "utf8")}`,
+        )
         const output = await manager.exec({
           ...(logFile === undefined ? {} : { logFile }),
           command: prepared.command,
