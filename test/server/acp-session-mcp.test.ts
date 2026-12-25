@@ -25,6 +25,16 @@ import {
 } from "../../src/server/engines/acp/session-mcp.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 
+// Reconnect the fixture on Linux CI through the real RPC, probe and config write.
+vi.mock(import("../../src/server/computer-use.ts"), async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    connectComputerUse: (config, options) =>
+      actual.connectComputerUse(config, { ...options, platform: "darwin" }),
+  }
+})
+
 async function computerFixture() {
   const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-computer-"))
   const command = join(folder, "MacOS", "computer.cjs")
