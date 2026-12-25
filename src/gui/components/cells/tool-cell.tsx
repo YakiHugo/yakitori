@@ -338,7 +338,10 @@ function ResourceAction({
   const [copiedPath, setCopiedPath] = useState<string>()
   const fileKey =
     target.kind === "file" ? `${target.path}:${target.line ?? ""}` : undefined
-  const rawFileLabel = target.kind === "file" ? fileActionLabel() : undefined
+  const rawFileLabel =
+    target.kind === "file"
+      ? fileActionLabel(target.path, workspaceRoot)
+      : undefined
   const isCopyPath = rawFileLabel === "Copy path"
   const label =
     rawFileLabel !== undefined
@@ -353,7 +356,13 @@ function ResourceAction({
     (target.kind === "file" || target.kind === "url") &&
     !copied &&
     error === undefined
-  const Icon = copied ? Check : isCopyPath ? Copy : ExternalLink
+  const Icon = copied
+    ? Check
+    : isCopyPath
+      ? Copy
+      : target.kind === "file"
+        ? FileText
+        : ExternalLink
   return (
     <button
       type="button"
@@ -366,12 +375,12 @@ function ResourceAction({
         "text-muted-foreground hover:text-foreground",
         error !== undefined && "text-destructive hover:text-destructive",
       )}
-      onClick={async () => {
+      onClick={async (event) => {
         setError(undefined)
         setCopiedPath(undefined)
         const action =
           target.kind === "file"
-            ? openFileTarget(target, workspaceRoot)
+            ? openFileTarget(target, workspaceRoot, event)
             : target.kind === "url"
               ? openUrlTarget(target)
               : onOpenSession?.(target.sessionId)

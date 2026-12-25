@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/react"
-import { afterEach, describe, expect, it } from "vitest"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { ToolCell } from "../../src/gui/components/cells/tool-cell.tsx"
 import type { ExecutionEntry, ToolDiff } from "../../src/gui/execution-view.ts"
+import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
   JsonValue,
   ToolExecutionDescriptor,
@@ -30,6 +31,42 @@ afterEach(() => {
 })
 
 describe("tool cell", () => {
+  it("previews the requested line without launching a desktop application", () => {
+    const openFile = vi.fn()
+    const original = useWorkspaceStore.getState()
+    Object.defineProperty(window, "yakitoriDesktop", {
+      value: { openFile },
+      configurable: true,
+    })
+    try {
+      render(
+        <ToolCell
+          workspaceRoot="/project"
+          entry={toolEntry({
+            kind: "tool",
+            toolCallId: "read",
+            turnId: "turn_1",
+            name: "read_file",
+            input: { path: "src/page.ts", offset: 31 },
+            state: "completed",
+            resultText: "const page = {}",
+          })}
+        />,
+      )
+      fireEvent.click(screen.getByRole("button", { name: "Open file" }))
+      expect(openFile).not.toHaveBeenCalled()
+      expect(useWorkspaceStore.getState().tabs.at(-1)).toMatchObject({
+        kind: "file",
+        cwd: "/project",
+        path: "src/page.ts",
+        lineTarget: { startLine: 31 },
+      })
+    } finally {
+      useWorkspaceStore.setState(original, true)
+      Reflect.deleteProperty(window, "yakitoriDesktop")
+    }
+  })
+
   it.each([
     "read_file",
     "run_command",
