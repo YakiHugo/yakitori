@@ -79,6 +79,14 @@ enum ComputerProtocol {
     var closing = false
     var finishingShutdown = false
 
+    init() {
+        computer.onWindowInput = { [weak self] in
+            guard let self, !closing else { return }
+            active?.task.cancel()
+            reply(["method": "notifications/yakitori/window-input"])
+        }
+    }
+
     func receive(_ line: String) {
         do {
             guard let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -177,7 +185,10 @@ enum ComputerProtocol {
                 let evidence = (failure?.evidence ?? [:]).merging(["code": code, "message": message]) { _, value in value }
                 result = ["isError": true, "content": [["type": "text", "text": "\(code): \(message)"]], "structuredContent": evidence]
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled || computer.yielded else { return }
+            if computer.yielded {
+                result = ["isError": true, "content": [["type": "text", "text": "The user is operating this window. Stop and wait for the user to continue."]]]
+            }
             reply(["id": id, "result": modern ? ComputerProtocol.complete(result) : result])
         })
     }
