@@ -69,6 +69,8 @@ export class GoalRuntime {
   readonly #emptyTurns = new Map<string, number>()
   readonly #executionFailures = new Map<string, number>()
   readonly #timeRemainders = new Map<string, number>()
+  readonly #suppressed = new Map<string, number>()
+  readonly #nonInteractiveIdle = new Set<string>()
   #stopping = false
 
   constructor(options: {
@@ -247,8 +249,20 @@ export class GoalRuntime {
     this.wake(thread.id)
   }
 
+  suppress(threadId: string): () => void {
+    this.#suppressed.set(threadId, (this.#suppressed.get(threadId) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const remaining = (this.#suppressed.get(threadId) ?? 1) - 1
+      if (remaining <= 0) this.#suppressed.delete(threadId)
+      else this.#suppressed.set(threadId, remaining)
+    }
+  }
+
   wake(threadId: string): void {
-    if (this.#stopping) return
+    if (this.#stopping || this.#suppressed.has(threadId)) return
     if (this.#continuing.has(threadId)) {
       this.#pendingWake.add(threadId)
       return
@@ -287,6 +301,10 @@ export class GoalRuntime {
         return {
           ...task,
           run: async (session, execution) => {
+            if (input.executionPolicy?.approvalMode !== undefined) {
+              this.#nonInteractiveIdle.add(threadId)
+              return task.run(session, execution)
+            }
             if (input.goalId === undefined)
               this.#store.setContinuationDeferred(threadId, false)
             const ownGoal = this.#store.read(threadId)
@@ -684,7 +702,8 @@ export class GoalRuntime {
         if (empty >= 3) this.#changeStatus(goal, "blocked")
       }
     }
-    if (!this.#stopping) this.wake(threadId)
+    if (this.#nonInteractiveIdle.delete(threadId)) return
+    if (!this.#stopping && !this.#suppressed.has(threadId)) this.wake(threadId)
   }
 
   async #continue(threadId: string): Promise<void> {
@@ -692,7 +711,8 @@ export class GoalRuntime {
     if (
       installed === undefined ||
       installed.thread.status !== "idle" ||
-      this.#stopping
+      this.#stopping ||
+      this.#suppressed.has(threadId)
     )
       return
     if (!(await installed.eligible())) return

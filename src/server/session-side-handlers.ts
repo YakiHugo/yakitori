@@ -65,6 +65,7 @@ export function createSideSessionHandlers(
     await (options.discardThread?.(id) ?? options.manager.discardThread(id))
     queuedItems.deleteSession(id)
     options.goals?.clear(id)
+    options.eventHub?.resetSession(id)
     coordinator.forgetWatermark(id)
   }
 

@@ -757,6 +757,8 @@ export async function createYakitoriApplication(
       notifyQueueChanged: (sessionId) =>
         broadcastNotification(sessionQueueChangedMethod, { sessionId }),
       projectStore,
+      hasExternalSession: (id) => engineRegistry.hasSession(id),
+      readDefaultModelSelection: () => userConfig.read(),
       resolvePermission: (input) => permissionGate.resolve(input),
       listPendingPermissions: (sessionId) => permissionGate.list(sessionId),
       availableProviders: modelRouter.namespaces,
@@ -860,6 +862,7 @@ export async function createYakitoriApplication(
     })
 
     const capabilities: ServerCapabilities = {
+      sessionExec: true,
       desktopBrowser: desktopBrowser !== undefined,
       computerUse: true,
     }

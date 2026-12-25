@@ -9,6 +9,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "cli": "node src/cli/main.ts",
+    "build:cli": "vite build --mode desktop",
     "rpc:stats": "node scripts/rpc-stats.ts",
     "session:export": "node scripts/export-session.ts",
     "dev": "pnpm build:desktop && pnpm run --parallel \"/^dev:(gui|shell)$/\"",

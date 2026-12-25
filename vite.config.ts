@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => {
             // The sidecar server entry runs under plain Node
             // (ELECTRON_RUN_AS_NODE) in the packaged app.
             server: "src/server/desktop-entry.ts",
+            cli: "src/cli/main.ts",
             "read-pdf-worker": "src/runtime/tools/read-pdf-worker.ts",
             "usage-scan-worker": "src/server/usage/adapters/usage-scan-worker.ts",
             "script-worker": "src/runtime/script/worker.ts",

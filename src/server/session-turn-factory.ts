@@ -204,6 +204,7 @@ export function createSessionTurnFactory({
       process.platform === "win32" ? "rg.exe" : "rg",
     )
     let activeComputerTurn: ComputerUseOwner | undefined
+    const activeNonInteractiveTurns = new Set<string>()
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
         (tool) =>
@@ -236,13 +237,17 @@ export function createSessionTurnFactory({
               isNativeComputerUseConfig,
               authProvider: (name, config) =>
                 "url" in config ? mcpOAuth.provider(name, config) : undefined,
-              onElicitation: (request, signal) =>
-                elicitations.request(
+              onElicitation: (request, signal) => {
+                if (activeNonInteractiveTurns.size > 0) {
+                  return Promise.resolve({ action: "cancel" as const })
+                }
+                return elicitations.request(
                   stored.metadata.id,
                   request.serverName,
                   request.params,
                   signal,
-                ),
+                )
+              },
               turnEndTools: {
                 [computerUseServerName]: {
                   name: computerInternalTool,
@@ -499,9 +504,24 @@ export function createSessionTurnFactory({
                 if (activeComputerTurn === owner) activeComputerTurn = undefined
               }
             }
+            if (input.executionPolicy?.approvalMode !== undefined) {
+              activeNonInteractiveTurns.add(input.submissionId)
+            }
+            const timeoutMs = input.executionPolicy?.timeoutMs
+            const timeoutTimer =
+              timeoutMs !== undefined && timeoutMs > 0
+                ? setTimeout(() => {
+                    void interrupt(
+                      `Non-interactive execution timed out after ${timeoutMs}ms.`,
+                    )
+                  }, timeoutMs)
+                : undefined
+            timeoutTimer?.unref()
             try {
               return await task.run(session, execution)
             } finally {
+              if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+              activeNonInteractiveTurns.delete(input.submissionId)
               await settleTaskResources(async () => {
                 const results = await Promise.allSettled([
                   releaseComputer(),

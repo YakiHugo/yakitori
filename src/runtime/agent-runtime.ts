@@ -152,6 +152,9 @@ export function createAgentRuntime(input: {
           ...(request.messageId === undefined
             ? { modelSelection: toModelSelection(request.target) }
             : {}),
+          ...(request.executionPolicy === undefined
+            ? {}
+            : { executionPolicy: request.executionPolicy }),
         })
         if (submission.type !== "started" && submission.type !== "replayed") {
           if (controller.signal.aborted) return { type: "interrupted" }

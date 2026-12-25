@@ -129,6 +129,7 @@ type ActiveTurn = {
   readonly steeringFingerprints: Map<string, string>
   acceptingSteering: boolean
   finishing: boolean
+  readonly nonInteractive: boolean
   usage: TokenUsage | undefined
   lastRequestStartedAt: string | undefined
   metrics: TurnMetrics | undefined
@@ -660,6 +661,12 @@ export class Session {
         ? this.#startTurn(input)
         : notSubmitted(Reason.NoActiveTurn)
     }
+    // Non-interactive CLI executions own their active turn exclusively: external
+    // human/goal/thread-collaboration inputs must not steer into it, while
+    // internal subagent steering (source === "agent") remains allowed.
+    if (active.nonInteractive && inputSource(input) !== "agent") {
+      return notSubmitted(Reason.NotIdle)
+    }
     if (!active.acceptingSteering || active.finishing) {
       return notSubmitted(
         mode.type === "start_or_steer"
@@ -792,6 +799,7 @@ export class Session {
     const active: ActiveTurn = {
       ...(messageAdmission === undefined ? {} : { messageAdmission }),
       finishing: false,
+      nonInteractive: input.executionPolicy?.approvalMode !== undefined,
       input,
       inputItem,
       inputRecorded: false,

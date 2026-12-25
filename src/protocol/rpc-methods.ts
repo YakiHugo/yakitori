@@ -82,6 +82,7 @@ import type {
   WorkspaceRpcParams,
   WorkspaceRpcResponses,
 } from "./rpc-workspace.ts"
+import type { NonInteractiveApprovalMode } from "./input-queue.ts"
 import type { SessionSidebar, SidebarChange } from "./sidebar.ts"
 import type {
   SessionActiveTurn,
@@ -137,6 +138,22 @@ export type OpenSessionSnapshot = LiveSessionSnapshot &
 export type SessionInputStatusParams = Readonly<{
   sessionId: string
   requestIds: readonly string[]
+}>
+
+export type SessionExecParams = Readonly<{
+  sessionId: string
+  requestId: string
+  content: ApiAdmitInputRequest["content"]
+  modelSelection?: ApiAdmitInputRequest["modelSelection"]
+  approvalMode: NonInteractiveApprovalMode
+  timeoutMs?: number
+}>
+
+export type SessionExecResponse = Readonly<{
+  sessionId: string
+  rolloutId: string
+  turnId: string
+  requestId: string
 }>
 
 export type SessionInputStatusResponse = Readonly<{
@@ -308,6 +325,7 @@ export type RpcMethodParams = Readonly<
         Readonly<{ sessionId: string }>
       "session/compact": Readonly<{ sessionId: string; requestId?: string }>
       "session/input": ApiAdmitInputRequest
+      "session/exec": SessionExecParams
       "session/input/status": SessionInputStatusParams
       "session/input/queue": ApiAdmitInputRequest
       "session/queue/list": ApiReadSessionRequest
@@ -389,6 +407,7 @@ export type RpcMethodResponses = Readonly<
       "session/revert": ApiRevertSessionResponse
       "session/compact": ApiCompactSessionResponse
       "session/input": ApiAdmitInputResponse | ApiSteerInputResponse
+      "session/exec": SessionExecResponse
       "session/input/status": SessionInputStatusResponse
       "session/input/queue": ApiAdmitInputResponse
       "session/queue/list": Readonly<{ items: readonly QueuedInput[] }>
