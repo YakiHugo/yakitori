@@ -127,7 +127,6 @@ export const zhCNShell = {
   "Could not search this conversation.": "无法搜索此会话。",
   "Could not send your response.": "无法发送你的回复。",
   "Create project": "创建项目",
-  "Creates {0}, adding a number if needed.": "默认新建 {0}，重名时自动加序号。",
   "Creating…": "正在创建…",
   Decline: "拒绝",
   "Delete conversation": "删除会话",

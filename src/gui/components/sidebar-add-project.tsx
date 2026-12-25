@@ -44,7 +44,9 @@ export function CreateProjectDialog({
   const invalidName =
     usesDefaultFolder && projectName !== "" && !isProjectFolderName(projectName)
   const canCreate = projectName !== "" && !invalidName && !pending
-  const defaultPath = `~/${defaultProjectsDirectory}/${projectName || t("Project name")}`
+  const defaultParent = `~/${defaultProjectsDirectory}/`
+  const folderName = invalidName ? "" : projectName
+  const defaultPath = defaultParent + folderName
   const active = useRef(false)
   const focusAfterDialog = useRef(false)
   useEffect(() => {
@@ -133,8 +135,8 @@ export function CreateProjectDialog({
             aria-describedby={
               invalidName
                 ? "project-folder-error"
-                : usesDefaultFolder
-                  ? "project-folder-hint"
+                : window.yakitoriDesktop && usesDefaultFolder
+                  ? "project-folder-preview"
                   : undefined
             }
             placeholder={t("Project name")}
@@ -150,7 +152,7 @@ export function CreateProjectDialog({
         <div className="create-project-source">
           <h3>{t("Source folder (optional)")}</h3>
           {window.yakitoriDesktop ? (
-            path ? (
+            !usesDefaultFolder ? (
               <div className="create-project-folder">
                 <Folder size={20} aria-hidden="true" />
                 <button
@@ -183,11 +185,20 @@ export function CreateProjectDialog({
               <button
                 type="button"
                 className="create-project-choose"
+                aria-label={t("Add a folder Yakitori can read and edit")}
+                aria-describedby="project-folder-preview"
+                title={defaultPath}
                 disabled={pending}
                 onClick={() => void choose()}
               >
                 <FolderPlus size={22} aria-hidden="true" />
-                <span>{t("Add a folder Yakitori can read and edit")}</span>
+                <span
+                  id="project-folder-preview"
+                  className="max-w-full truncate"
+                >
+                  <span className="text-muted-foreground">{defaultParent}</span>
+                  {folderName}
+                </span>
               </button>
             )
           ) : (
@@ -195,10 +206,11 @@ export function CreateProjectDialog({
               <FolderPlus size={22} aria-hidden="true" />
               <input
                 aria-label={t("Project path")}
-                placeholder={t("Absolute path to an existing folder")}
+                placeholder={defaultPath}
+                title={t("Absolute path to an existing folder")}
                 autoComplete="off"
                 spellCheck={false}
-                value={path}
+                value={usesDefaultFolder ? "" : path}
                 disabled={pending}
                 aria-invalid={!!error}
                 aria-describedby={error ? "project-folder-error" : undefined}
@@ -208,15 +220,6 @@ export function CreateProjectDialog({
                 }}
               />
             </div>
-          )}
-          {usesDefaultFolder && !invalidName && (
-            <p
-              id="project-folder-hint"
-              className="mt-2 truncate text-xs text-muted-foreground"
-              title={defaultPath}
-            >
-              {t("Creates {0}, adding a number if needed.", defaultPath)}
-            </p>
           )}
         </div>
         {(invalidName || error) && (
