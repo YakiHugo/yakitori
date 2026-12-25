@@ -1130,6 +1130,7 @@ export function WorkspaceFrame({
                   />
                 ) : tab.kind === "file" ? (
                   <WorkspaceFilePreview
+                    active={isActiveTab(tab)}
                     cwd={tab.cwd}
                     path={tab.path}
                     apiBase={apiBase}

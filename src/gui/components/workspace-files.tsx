@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import type {
+  WorkspaceReadHtmlResponse,
   WorkspaceReadMediaResponse,
   WorkspaceReadOfficeResponse,
   WorkspaceReadResponse,
@@ -105,6 +106,7 @@ export function WorkspaceFilePreview(
     cwd: string
     apiBase: string
     path: string
+    active?: boolean
     lineTarget?: FileLineTarget
     skill?: boolean
     skillSessionId?: string
@@ -138,10 +140,15 @@ export function WorkspaceFilePreview(
         />
       </Suspense>
     )
+  // Returning focus from an iframe to the composer fires window.focus.
+  // Re-read HTML on refresh, but don't restart an unchanged running page.
+  const html = !props.skill && languageForPath(props.path) === "html"
+  const refreshKey = `${activeTurnId ?? ""}:${revision}`
   return (
     <FilePreview
-      key={`${props.apiBase}:${props.cwd}:${props.path}:${activeTurnId ?? ""}:${revision}`}
+      key={`${props.apiBase}:${props.cwd}:${props.path}:${html ? "" : refreshKey}`}
       {...props}
+      htmlRevision={html ? refreshKey : undefined}
       onEdit={plugins ? () => setEditing(true) : undefined}
     />
   )
@@ -151,6 +158,8 @@ function FilePreview({
   cwd,
   apiBase,
   path,
+  active = true,
+  htmlRevision,
   lineTarget,
   onEdit,
   skill,
@@ -160,6 +169,8 @@ function FilePreview({
   cwd: string
   apiBase: string
   path: string
+  active?: boolean
+  htmlRevision: string | undefined
   lineTarget?: FileLineTarget
   skill?: boolean
   skillSessionId?: string
@@ -167,11 +178,14 @@ function FilePreview({
   onEdit: (() => void) | undefined
 }>) {
   const { t } = useTranslation()
-  const [preview, setPreview] = useState<WorkspaceReadResponse>()
+  const [page, setPage] = useState<WorkspaceReadResponse>()
+  const [htmlDocument, setHtmlDocument] = useState<
+    WorkspaceReadHtmlResponse | { error: string }
+  >()
   const [imageAsset, setImageAsset] = useState<ResolvedAssetUrl>()
   const [media, setMedia] = useState<WorkspaceReadMediaResponse>()
   const [office, setOffice] = useState<WorkspaceReadOfficeResponse>()
-  const [loading, setLoading] = useState(true)
+  const [fileLoading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const [wrap, setWrap] = useState(skill === true)
   const [mode, setMode] = useState<"source" | "preview">(
@@ -192,10 +206,35 @@ function FilePreview({
   const isImage = extension !== undefined && imageExtensions.has(extension)
   const isPdf = extension !== undefined && pdfExtensions.has(extension)
   const isOffice = extension !== undefined && officeExtensions.has(extension)
+  const language = languageForPath(path)
+  const markdown = language === "markdown"
+  const html = htmlRevision !== undefined
+  const data =
+    extension === "csv" || extension === "json" ? extension : undefined
+  const diff = extension === "diff" || extension === "patch"
+  const hasRenderedView =
+    markdown || html || data !== undefined || diff || isSvg
+  const documentOnly = hasRenderedView && !onEdit && !skill && !lineTarget
+  const rendered = documentOnly || (hasRenderedView && mode === "preview")
+  const htmlView = html && rendered
+  const liveRevision = htmlView && active ? htmlRevision : undefined
+  const preview = htmlView ? undefined : page
+  const loading = htmlView ? htmlDocument === undefined : fileLoading
+  const document =
+    htmlDocument && "content" in htmlDocument ? htmlDocument : undefined
+  const content = htmlView ? document?.content : preview?.content
+  const previewError =
+    htmlView && htmlDocument && "error" in htmlDocument
+      ? htmlDocument.error
+      : undefined
 
   useEffect(() => {
     const id = ++request.current
     const initialTarget = initialLineTarget.current
+    if (html && !initialTarget) {
+      setLoading(false)
+      return
+    }
     if (skill && !skillSessionId && !skillProjectId) {
       setError(
         translate("Select a project or conversation to view this skill."),
@@ -277,7 +316,7 @@ function FilePreview({
             )
             if (request.current !== id) return
           }
-          setPreview(textResult)
+          setPage(textResult)
         }
         setLoading(false)
       } catch (cause) {
@@ -303,20 +342,52 @@ function FilePreview({
     isSvg,
     isPdf,
     isOffice,
+    html,
     skill,
     skillSessionId,
     skillProjectId,
   ])
 
+  // Only source views can use line windows. A page can end inside a style
+  // block or have the middle of a long line replaced with a truncation marker.
   useEffect(() => {
-    if (lineTarget === undefined) return
-    if (handledTargetId.current === lineTarget.requestId) return
-    handledTargetId.current = lineTarget.requestId
+    if (liveRevision === undefined) {
+      setHtmlDocument(undefined)
+      return
+    }
+    let current = true
+    void getAppRpcClient(apiBase)
+      .request("workspace/readHtml", { cwd, path })
+      .then(
+        (result) => {
+          if (current) setHtmlDocument(result)
+        },
+        (cause: unknown) => {
+          if (current)
+            setHtmlDocument({
+              error:
+                cause instanceof Error
+                  ? cause.message
+                  : translate("Could not read file."),
+            })
+        },
+      )
+    return () => {
+      current = false
+    }
+  }, [apiBase, cwd, path, liveRevision])
+
+  useEffect(() => {
+    if (handledTargetId.current === lineTarget?.requestId) return
+    handledTargetId.current = lineTarget?.requestId
+    if (lineTarget === undefined) {
+      if (html) setMode("preview")
+      return
+    }
     if (!skill && (isPdf || isOffice || (isImage && !isSvg))) return
     setMode("source")
     if (skill) return
-    if (preview !== undefined && previewCoversTarget(preview, lineTarget))
-      return
+    if (page !== undefined && previewCoversTarget(page, lineTarget)) return
     const id = ++request.current
     setLoading(true)
     setError(undefined)
@@ -341,7 +412,7 @@ function FilePreview({
           })
           if (request.current !== id) return
         }
-        setPreview(result)
+        setPage(result)
       } catch (cause) {
         if (request.current === id)
           setError(
@@ -358,7 +429,8 @@ function FilePreview({
     cwd,
     path,
     lineTarget,
-    preview,
+    page,
+    html,
     skill,
     isImage,
     isSvg,
@@ -381,7 +453,7 @@ function FilePreview({
         limit,
       })
       if (request.current !== id) return
-      setPreview({
+      setPage({
         ...preview,
         offset: result.offset,
         content:
@@ -424,7 +496,7 @@ function FilePreview({
             offset: preview.nextOffset,
           })
       if (request.current !== id) return
-      setPreview({
+      setPage({
         ...result,
         offset: preview.offset,
         content: `${preview.content}\n${result.content}`,
@@ -443,8 +515,8 @@ function FilePreview({
 
   const showSource = async () => {
     setMode("source")
-    if (!isSvg || preview || loading) return
-    const id = request.current
+    if ((!isSvg && !html) || page || fileLoading) return
+    const id = ++request.current
     setLoading(true)
     setError(undefined)
     try {
@@ -452,7 +524,7 @@ function FilePreview({
         cwd,
         path,
       })
-      if (request.current === id) setPreview(result)
+      if (request.current === id) setPage(result)
     } catch (cause) {
       if (request.current === id)
         setError(
@@ -465,6 +537,7 @@ function FilePreview({
 
   const showPreview = async () => {
     setMode("preview")
+    if (html) setError(undefined)
     if (!isSvg || imageAsset || loading) return
     const id = ++request.current
     setLoading(true)
@@ -493,7 +566,9 @@ function FilePreview({
         {
           kind: "file",
           path,
-          ...(lineTarget === undefined ? {} : { line: lineTarget.startLine }),
+          ...(html || lineTarget === undefined
+            ? {}
+            : { line: lineTarget.startLine }),
         },
         cwd,
       )
@@ -509,16 +584,7 @@ function FilePreview({
   const absolutePath = path.startsWith("/")
     ? path
     : `${cwd.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`
-  const language = languageForPath(path)
-  const markdown = language === "markdown"
-  const html = language === "html"
-  const data =
-    extension === "csv" || extension === "json" ? extension : undefined
-  const diff = extension === "diff" || extension === "patch"
-  const hasRenderedView =
-    markdown || html || data !== undefined || diff || isSvg
-  const documentOnly = hasRenderedView && !onEdit && !skill && !lineTarget
-  const rendered = documentOnly || (hasRenderedView && mode === "preview")
+  const openLabel = html ? t("Open externally") : fileActionLabel()
   const image = imageAsset !== undefined
   const mediaUrl = imageAsset?.url
   const imageStage = !skill && isImage && (!isSvg || rendered)
@@ -588,13 +654,14 @@ function FilePreview({
             {!documentOnly && <span title={absolutePath}>{absolutePath}</span>}
           </div>
           {documentOnly ? (
-            preview && !preview.binary && (
-              <CopyIconButton text={preview.content} label="file content" />
+            content !== undefined &&
+            !preview?.binary && (
+              <CopyIconButton text={content} label="file content" />
             )
           ) : (
             <CopyIconButton text={absolutePath} label="path" />
           )}
-          {preview && !preview.binary && !skill && onEdit ? (
+          {content !== undefined && !preview?.binary && !skill && onEdit ? (
             <button
               type="button"
               className={iconButton}
@@ -608,18 +675,20 @@ function FilePreview({
           {window.yakitoriDesktop !== undefined ? (
             <button
               type="button"
-              className={iconButton}
-              title={fileActionLabel()}
-              aria-label={fileActionLabel()}
+              className={html ? "file-preview-open-external" : iconButton}
+              title={openLabel}
+              aria-label={openLabel}
               onClick={() => void open()}
             >
               <SquareArrowOutUpRight size={13} />
+              {html ? openLabel : null}
             </button>
           ) : null}
         </div>
       )}
       {!documentOnly &&
-      ((preview && !preview.binary && lines.length > 0) ||
+      (html ||
+        (preview && !preview.binary && lines.length > 0) ||
         (isSvg && imageAsset)) ? (
         <div className="file-preview-toolbar">
           {hasRenderedView ? (
@@ -660,8 +729,8 @@ function FilePreview({
                 <WrapText size={15} />
               </button>
             ) : null}
-            {preview ? (
-              <CopyIconButton text={preview.content} label="file content" />
+            {content !== undefined ? (
+              <CopyIconButton text={content} label="file content" />
             ) : null}
           </div>
         </div>
@@ -670,9 +739,9 @@ function FilePreview({
         ref={viewportRef}
         className="file-preview-viewport min-h-0 flex-1 overflow-auto"
       >
-        {error ? (
+        {error || previewError ? (
           <p role="alert" className="px-4 py-3 text-destructive">
-            {error}
+            {error ?? previewError}
           </p>
         ) : null}
         {preview?.binary && (!isSvg || !rendered) ? (
@@ -728,6 +797,17 @@ function FilePreview({
             <PdfPreview base64={media.base64} />
           </Suspense>
         ) : null}
+        {active && htmlView && document ? (
+          document.content === "" ? (
+            <p className="file-preview-empty">{t("This file is empty.")}</p>
+          ) : (
+            <div className="h-full" {...source}>
+              <HtmlPreview
+                content={document.withLocalAssets ?? document.content}
+              />
+            </div>
+          )
+        ) : null}
         {preview && !preview.binary && (!isSvg || !rendered) ? (
           lines.length === 0 ? (
             <p className="file-preview-empty">{t("This file is empty.")}</p>
@@ -742,11 +822,6 @@ function FilePreview({
                   imageScope="workspace-document"
                   className="file-preview-markdown"
                   allowRawHtml
-                />
-              ) : rendered && html ? (
-                <HtmlPreview
-                  content={preview.content}
-                  truncated={preview.truncated}
                 />
               ) : rendered && data ? (
                 <DataPreview
