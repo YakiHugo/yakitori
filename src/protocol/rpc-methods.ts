@@ -97,10 +97,21 @@ export type InitializeParams = Readonly<{
   }>
 }>
 
+export const CURRENT_RPC_PROTOCOL_VERSION = 1
+
+export type ServerCapabilities = Readonly<{
+  sessionExec?: boolean
+  desktopBrowser?: boolean
+  computerUse?: boolean
+}>
+
 export type InitializeResponse = Readonly<{
   userAgent: string
   platformFamily: string
   platformOs: string
+  protocolVersion?: number
+  instanceId?: string
+  capabilities?: ServerCapabilities
 }>
 
 export type SessionListParams = Readonly<{

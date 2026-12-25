@@ -1,4 +1,3 @@
-import type { YakitoriApplicationOptions } from "./application-options.ts"
 import {
   type DesktopActivity,
   isDesktopActivity,
@@ -7,82 +6,84 @@ import type {
   ServerControlRequest,
   ServerControlResponse,
 } from "../protocol/server-control.ts"
-import {
-  createYakitoriApplication,
-  type YakitoriApplication,
-} from "./application.ts"
+import type { YakitoriApplication } from "./application.ts"
+import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createDesktopBrowserClient } from "./desktop-browser.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
   reportOperationalFailure,
 } from "./operational-errors.ts"
-import { createRequestGate } from "./request-gate.ts"
 import { createServerControlMessageHandler } from "./server-control-handler.ts"
-import {
-  beginHttpServerShutdown,
-  createShutdownController,
-  drainAdmittedRequestsAndTurns,
-  type HttpServerShutdown,
-  shutdownHttpApplication,
-} from "./shutdown.ts"
+import { createHttpServerHost } from "./server-host.ts"
+import type { ServerOwnerKind } from "./server-state.ts"
+import { createShutdownController } from "./shutdown.ts"
 
 export type YakitoriServerProcessInput = Readonly<{
   host: string
   port: number
   application: YakitoriApplicationOptions
   desktopBrowserIpc?: boolean
+  desktopControlIpc?: boolean
+  publishState?: boolean
+  owner?: ServerOwnerKind
   onListening: (url: string, application: YakitoriApplication) => void
   reportOperationalFailure?: OperationalFailureReporter
 }>
 
 // Owns the process-wide server lifecycle. Both the standalone server and the
-// packaged Electron sidecar use this path so control IPC and shutdown cannot
-// drift between entry points.
+// packaged Electron sidecar use this path so control IPC, state discovery, and
+// shutdown cannot drift between entry points.
 export async function runYakitoriServerProcess(
   input: YakitoriServerProcessInput,
 ): Promise<void> {
-  // Codex refuses to start a non-loopback websocket listener without auth
-  // (transport/auth.rs). Yakitori has no auth mechanism, so the invariant
-  // becomes an outright startup refusal.
-  if (!isLoopbackHost(input.host)) {
-    throw new Error(
-      `Refusing to bind the Yakitori server to non-loopback host "${input.host}": the server has no authentication mechanism and must bind a loopback address.`,
-    )
-  }
   const reporter =
     input.reportOperationalFailure ?? consoleOperationalFailureReporter
+  const desktopControlIpc =
+    Boolean(process.send) &&
+    (input.desktopControlIpc ?? Boolean(input.desktopBrowserIpc))
   const browserClient =
     !input.application.desktopBrowser && process.send && input.desktopBrowserIpc
       ? createDesktopBrowserClient()
       : undefined
   let quitting: DesktopActivity | "drain" | undefined
-  const application = await createYakitoriApplication({
-    // Both desktop entry points have an IPC parent and use stdout for startup.
-    ...(process.send
-      ? {
-          onProjectionProgress: (processed: number) =>
-            console.log(`yakitori-projection-progress ${processed}`),
-        }
-      : {}),
-    ...input.application,
-    ...(process.send && input.desktopBrowserIpc
-      ? {
-          onDesktopActivity(activity: DesktopActivity) {
-            if (quitting) interruptOnQuit(activity, quitting)
-            if (process.connected) void sendControlMessage(activity, reporter)
-          },
-        }
-      : {}),
-    ...(browserClient ? { desktopBrowser: browserClient } : {}),
-    reportOperationalFailure: reporter,
-  }).catch((cause: unknown) => {
+  let host: Awaited<ReturnType<typeof createHttpServerHost>>
+  try {
+    host = await createHttpServerHost({
+      host: input.host,
+      port: input.port,
+      ...(input.publishState === undefined
+        ? {}
+        : { publishState: input.publishState }),
+      owner: input.owner ?? (desktopControlIpc ? "desktop" : "serve"),
+      reportOperationalFailure: reporter,
+      application: {
+        // Only desktop parent spawns parse stdout projection progress lines.
+        ...(desktopControlIpc
+          ? {
+              onProjectionProgress: (processed: number) =>
+                console.log(`yakitori-projection-progress ${processed}`),
+            }
+          : {}),
+        ...input.application,
+        ...(desktopControlIpc
+          ? {
+              onDesktopActivity(activity: DesktopActivity) {
+                if (quitting) interruptOnQuit(host.application, activity, quitting)
+                if (process.connected)
+                  void sendControlMessage(activity, reporter)
+              },
+            }
+          : {}),
+        ...(browserClient ? { desktopBrowser: browserClient } : {}),
+      },
+    })
+  } catch (error) {
     browserClient?.close()
-    throw cause
-  })
-  const requestGate = createRequestGate()
-  const server = application.createHttpServer({ requestGate })
-  let httpShutdown: HttpServerShutdown | undefined
+    throw error
+  }
+
+  const { application, requestGate } = host
   const handleMessage = createServerControlMessageHandler({
     requestGate,
     handleRequest: (request) =>
@@ -126,9 +127,9 @@ export async function runYakitoriServerProcess(
       }
     })
   }
-  // A file discard dialog can outlive the turn the user agreed to stop.
-  // Drain newer work, except approvals with no remaining window to answer.
+
   function interruptOnQuit(
+    app: YakitoriApplication,
     activity: DesktopActivity,
     confirmed: DesktopActivity | "drain",
   ) {
@@ -145,7 +146,7 @@ export async function runYakitoriServerProcess(
           ))
       )
         continue
-      void application.threadManager
+      void app.threadManager
         .getThread(task.sessionId)
         ?.interruptTurn(task.turnId, "Desktop quit")
         .catch((cause: unknown) => {
@@ -158,48 +159,22 @@ export async function runYakitoriServerProcess(
         })
     }
   }
+
   const turnsToDrain = () => application.threadManager.runningTurnCount
   const shutdown = createShutdownController({
-    runningTurnCount: turnsToDrain,
+    runningTurnCount: desktopControlIpc ? turnsToDrain : () => 0,
     subscribeRunningTurnCount: (listener) =>
       application.threadManager.subscribeRunningTurnCount(listener),
     beginShutdown: () => {
-      requestGate.close()
-      httpShutdown ??= beginHttpServerShutdown(server)
+      void host.beginShutdown()
     },
-    shutdown: async () => {
-      const requestsClean = await drainAdmittedRequestsAndTurns({
-        drainRequests: requestGate.shutdown(),
-        runningTurnCount: turnsToDrain,
-        subscribeRunningTurnCount: (listener) =>
-          application.threadManager.subscribeRunningTurnCount(listener),
-        onTimeout: (step) => {
-          reportOperationalFailure(reporter, {
-            component: "server-lifecycle",
-            operation: `timeout-${step}`,
-            cause: new Error(`Shutdown step ${step} timed out.`),
-          })
-        },
-      })
-      application.threadManager.beginShutdown()
-      const resourcesClean = await shutdownHttpApplication({
-        server,
-        ...(httpShutdown === undefined ? {} : { httpShutdown }),
-        closeApplication: () => application.close(),
-        onTimeout: (step) => {
-          reportOperationalFailure(reporter, {
-            component: "server-lifecycle",
-            operation: `timeout-${step}`,
-            cause: new Error(`Shutdown step ${step} timed out.`),
-          })
-        },
-      })
-      return requestsClean && resourcesClean
-    },
+    shutdown: () =>
+      host.close({
+        interruptActiveTurns: !desktopControlIpc,
+        interruptReason: "Server shutdown",
+      }),
     forceShutdown: () => {
-      requestGate.close()
-      httpShutdown ??= beginHttpServerShutdown(server)
-      httpShutdown.forceClose()
+      host.forceClose()
       process.exit(1)
     },
     reportOperationalFailure: reporter,
@@ -207,7 +182,7 @@ export async function runYakitoriServerProcess(
   const onSignal = (): void => shutdown.requestShutdown()
   const onMessage = (message: unknown) => {
     if (
-      input.desktopBrowserIpc &&
+      desktopControlIpc &&
       message &&
       typeof message === "object" &&
       "type" in message &&
@@ -217,7 +192,7 @@ export async function runYakitoriServerProcess(
     ) {
       if (shutdown.phase !== "running") return
       quitting = message.confirmed
-      requestGate.close()
+      void host.beginShutdown()
       void application.beginDesktopShutdown().catch((cause: unknown) => {
         reportOperationalFailure(reporter, {
           component: "server-lifecycle",
@@ -225,7 +200,7 @@ export async function runYakitoriServerProcess(
           cause,
         })
       })
-      interruptOnQuit(application.desktopActivity(), quitting)
+      interruptOnQuit(application, application.desktopActivity(), quitting)
       shutdown.requestShutdown()
     } else handleMessage(message)
   }
@@ -236,8 +211,7 @@ export async function runYakitoriServerProcess(
   process.on("SIGTERM", onSignal)
 
   try {
-    const url = await listen(server, input.host, input.port)
-    input.onListening(url, application)
+    input.onListening(host.url, application)
     void application.probeUserShellEnv().catch((error: unknown) => {
       reportOperationalFailure(reporter, {
         component: "user-shell-env",
@@ -248,25 +222,6 @@ export async function runYakitoriServerProcess(
     const result = await shutdown.termination
     browserClient?.close()
     process.exit(result.clean ? 0 : 1)
-  } catch (error) {
-    browserClient?.close()
-    try {
-      if (server.listening) {
-        await shutdownHttpApplication({
-          server,
-          closeApplication: () => application.close(),
-        })
-      } else {
-        await application.close()
-      }
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [error, cleanupError],
-        "Yakitori server startup and cleanup both failed.",
-        { cause: error },
-      )
-    }
-    throw error
   } finally {
     process.off("message", onMessage)
     process.off("disconnect", onSignal)
@@ -341,37 +296,4 @@ export async function handleServerControlRequest(
         error instanceof Error ? error.message : "Attachment import failed.",
     }
   }
-}
-
-function isLoopbackHost(host: string): boolean {
-  if (host === "localhost" || host === "::1" || host === "[::1]") return true
-  // IPv4 loopback is the whole 127.0.0.0/8 block.
-  const parts = host.split(".")
-  return (
-    parts.length === 4 &&
-    parts[0] === "127" &&
-    parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
-  )
-}
-
-function listen(
-  server: ReturnType<YakitoriApplication["createHttpServer"]>,
-  host: string,
-  port: number,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const onError = (error: Error): void => reject(error)
-    server.once("error", onError)
-    server.listen(port, host === "[::1]" ? "::1" : host, () => {
-      server.off("error", onError)
-      const address = server.address()
-      if (address === null || typeof address === "string") {
-        reject(new Error("Yakitori server did not bind a TCP address."))
-        return
-      }
-      const urlHost =
-        address.family === "IPv6" ? `[${address.address}]` : address.address
-      resolve(`http://${urlHost}:${address.port}`)
-    })
-  })
 }

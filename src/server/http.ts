@@ -15,7 +15,7 @@ import type { ChatGPTConnections } from "./chatgpt-connections.ts"
 import type { ClientStateStore } from "./client-state-store.ts"
 import type { ComputerControl } from "./computer-control.ts"
 import type { ComputerPreviewService } from "./computer-preview.ts"
-import { isAllowedCorsOrigin } from "./cors.ts"
+import { validateLocalRequest } from "./cors.ts"
 import type { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "./event-hub.ts"
 import type { McpService } from "./mcp-service.ts"
@@ -78,6 +78,10 @@ type YakitoriHttpServerCommonOptions = {
     processor: Pick<MessageProcessor, "broadcastNotification">,
   ) => () => void
   readonly userAgent?: string
+  readonly instanceId?: string
+  readonly protocolVersion?: number
+  readonly capabilities?: import("../protocol/rpc-methods.ts").ServerCapabilities
+  readonly allowedOrigins?: readonly string[]
   readonly diagnostics?: () => Readonly<Record<string, number>>
 }
 
@@ -107,6 +111,11 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
   const rolloutAssets = options.rolloutAssets
   const ownsAssetAccess = options.assetAccess === undefined
   const assetAccess = options.assetAccess ?? createAssetAccess()
+  const allowedOriginList = options.allowedOrigins
+  const allowedOrigins =
+    allowedOriginList && allowedOriginList.length > 0
+      ? new Set(allowedOriginList)
+      : undefined
   const staticAssets =
     options.staticAssets === undefined
       ? undefined
@@ -124,6 +133,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
               assetAccess,
               staticAssets,
               userConfig,
+              allowedOrigins,
             )
         } catch (error) {
           if (!(error instanceof URIError)) {
@@ -190,6 +200,15 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       ...(options.userAgent === undefined
         ? {}
         : { userAgent: options.userAgent }),
+      ...(options.instanceId === undefined
+        ? {}
+        : { instanceId: options.instanceId }),
+      ...(options.protocolVersion === undefined
+        ? {}
+        : { protocolVersion: options.protocolVersion }),
+      ...(options.capabilities === undefined
+        ? {}
+        : { capabilities: options.capabilities }),
       diagnostics: () => ({
         ...options.diagnostics?.(),
         ws_peak_queued_frames: transport.peakQueuedFrames,
@@ -206,6 +225,9 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
   const transport = attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,
+    ...(allowedOriginList === undefined
+      ? {}
+      : { allowedOrigins: allowedOriginList }),
   })
   return server
 }
@@ -233,17 +255,18 @@ async function handleRequest(
   assetAccess: AssetAccessService,
   staticAssets: StaticAssetContext | undefined,
   userConfig: UserConfigStore | undefined,
+  allowedOrigins: ReadonlySet<string> | undefined,
 ): Promise<void> {
-  const origin = requestOrigin(request)
-  if (origin !== undefined && !isAllowedCorsOrigin(origin)) {
+  const check = validateLocalRequest(request, allowedOrigins)
+  if (!check.ok) {
     writeResult(
       response,
-      errorResult(403, ApiErrorCode.Forbidden, "Origin is not allowed."),
+      errorResult(403, ApiErrorCode.Forbidden, check.reason),
     )
     return
   }
 
-  applyCorsHeaders(response, origin)
+  applyCorsHeaders(response, check.origin)
 
   if (request.method === "OPTIONS") {
     response.writeHead(204)
@@ -672,11 +695,6 @@ function applyCorsHeaders(
   // Only GET routes remain on the HTTP surface; API traffic moved to /rpc.
   response.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS")
   response.setHeader("Access-Control-Allow-Headers", "content-type")
-}
-
-function requestOrigin(request: IncomingMessage): string | undefined {
-  if (typeof request.headers.origin === "string") return request.headers.origin
-  return undefined
 }
 
 type Route =

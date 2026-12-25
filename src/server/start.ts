@@ -14,11 +14,18 @@ await runYakitoriServerProcess({
   host,
   port,
   desktopBrowserIpc: process.env.YAKITORI_DESKTOP_BROWSER === "1",
+  desktopControlIpc:
+    process.env.YAKITORI_DESKTOP_BROWSER === "1" ||
+    process.env.YAKITORI_DESKTOP_IPC === "1",
+  owner: process.env.YAKITORI_DESKTOP_BROWSER === "1" ? "desktop" : "serve",
   application: {
     rootDir,
     ...(process.env.YAKITORI_GUI_ORIGIN === undefined
       ? {}
-      : { attachmentUploadOrigins: [process.env.YAKITORI_GUI_ORIGIN] }),
+      : {
+          allowedOrigins: [process.env.YAKITORI_GUI_ORIGIN],
+          attachmentUploadOrigins: [process.env.YAKITORI_GUI_ORIGIN],
+        }),
     ...(process.env.YAKITORI_ASSET_BASE_URL === undefined
       ? {}
       : { assetBaseUrl: process.env.YAKITORI_ASSET_BASE_URL }),

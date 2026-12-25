@@ -10,6 +10,7 @@ import type { createRolloutAssets } from "../core/rollout-assets.ts"
 import { SessionDatabase } from "../core/session-database.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import { resolveYakitoriHome } from "../kernel/env-file.ts"
+import type { RuntimeLockMode } from "../kernel/runtime-lock.ts"
 import {
   createMateKernel,
   createSqliteMateStore,
@@ -18,7 +19,11 @@ import {
 } from "../mates/index.ts"
 import { requireAssetBaseUrl } from "../protocol/asset-url.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
-import type { SidebarChangedNotification } from "../protocol/rpc-methods.ts"
+import {
+  CURRENT_RPC_PROTOCOL_VERSION,
+  type ServerCapabilities,
+  type SidebarChangedNotification,
+} from "../protocol/rpc-methods.ts"
 import {
   browserOwnerChangedMethod,
   configChangedMethod,
@@ -69,6 +74,7 @@ import {
   reportOperationalFailure,
 } from "./operational-errors.ts"
 import { createProviderRuntime } from "./provider-runtime.ts"
+import { MessageProcessor } from "./rpc/message-processor.ts"
 import { createUsageService } from "./usage/usage-service.ts"
 import type { RequestGate } from "./request-gate.ts"
 import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
@@ -116,9 +122,16 @@ const defaultMateProfile = {
 // from the package manifest (bundled into the desktop build at build time).
 const serverUserAgent = `${packageJson.name}/${packageJson.version}`
 
+export type ApplicationMessageProcessor = Readonly<{
+  readonly processor: MessageProcessor
+  dispose(): void
+}>
+
 export type YakitoriApplication = {
   desktopActivity(): ReturnType<typeof desktopActivity>
   beginDesktopShutdown(): Promise<void>
+  readonly instanceId: string
+  setRuntimeLockMode(mode: RuntimeLockMode): Promise<void>
   readonly goals: SessionGoalService
   readonly handlers: ServerHandlers
   readonly mateKernel: MateKernel
@@ -138,6 +151,10 @@ export type YakitoriApplication = {
     readonly name: string
     readonly revision: number
   }
+  createMessageProcessor(options?: {
+    readonly requestGate?: RequestGate
+    readonly diagnostics?: () => Readonly<Record<string, number>>
+  }): ApplicationMessageProcessor
   createHttpServer(options?: {
     readonly requestGate?: RequestGate
   }): ReturnType<typeof createYakitoriHttpServer>
@@ -166,9 +183,10 @@ export async function createYakitoriApplication(
   )
   const activeMateId =
     options.activeMateId ?? process.env.YAKITORI_MATE_ID ?? undefined
-  const approvalPolicy = resolveApprovalPolicy(
-    process.env.YAKITORI_APPROVAL_POLICY,
-  )
+  const approvalPolicy =
+    options.approvalPolicy ??
+    resolveApprovalPolicy(process.env.YAKITORI_APPROVAL_POLICY)
+  const log = options.log ?? ((message: string) => console.error(message))
   let providerRuntime:
     | Awaited<ReturnType<typeof createProviderRuntime>>
     | undefined
@@ -223,8 +241,11 @@ export async function createYakitoriApplication(
         join(userConfigDir, "chatgpt-connections"),
       ],
     })
-    sessionDatabase = await SessionDatabase.open(sessionStoreRoot)
+    sessionDatabase = await SessionDatabase.open(sessionStoreRoot, {
+      ...(options.lockMode === undefined ? {} : { lockMode: options.lockMode }),
+    })
     const database = sessionDatabase.connection
+    const instanceId = sessionDatabase.instanceId
     initializeAppStateDatabase(database, {
       rootDir,
       sessionStoreRoot,
@@ -241,7 +262,9 @@ export async function createYakitoriApplication(
       publish: () => publishActivity?.(),
     })
     const projectStore = createSqliteProjectStore(database)
-    await ensureWorkspaceProject(projectStore, workspace)
+    if (options.registerWorkspaceProject !== false) {
+      await ensureWorkspaceProject(projectStore, workspace)
+    }
     const userConfig = createUserConfigStore({
       workspaceRoot: workspace,
       configPath: userConfigPath,
@@ -328,6 +351,7 @@ export async function createYakitoriApplication(
     const defaultUserShellEnv =
       options.userShellEnv ??
       createUserShellEnv({
+        log,
         ...(configuredShellEnvironmentPolicy === undefined
           ? {}
           : { shellEnvironmentPolicy: configuredShellEnvironmentPolicy }),
@@ -835,12 +859,105 @@ export async function createYakitoriApplication(
       },
     })
 
+    const capabilities: ServerCapabilities = {
+      desktopBrowser: desktopBrowser !== undefined,
+      computerUse: true,
+    }
+    const allowedOrigins = [
+      ...(options.allowedOrigins ?? []),
+      ...(options.attachmentUploadOrigins ?? []),
+    ]
+    const previewModel = async ({
+      selection,
+      requirements,
+      sessionId,
+    }: Parameters<
+      import("../protocol/model-routing.ts").ModelRoutePreviewer
+    >[0]) => {
+      const live =
+        sessionId === undefined
+          ? undefined
+          : threadManager.getThread(sessionId)?.snapshot()
+      const runtime = live
+      const stored =
+        sessionId === undefined || runtime !== undefined
+          ? undefined
+          : await threadStore.readModelRouting(sessionId)
+      const active =
+        runtime === undefined
+          ? {
+              ...(stored?.hasImage
+                ? { inputModalities: ["image" as const] }
+                : {}),
+              ...(stored?.preferredAccount === undefined
+                ? {}
+                : { preferredAccount: stored.preferredAccount }),
+              ...(stored?.contextWindowTokens === undefined
+                ? {}
+                : { contextWindowTokens: stored.contextWindowTokens }),
+            }
+          : modelRoutingRequirements({
+              history: runtime.context.history.map(({ item }) => item),
+              ...(runtime.configuration === undefined
+                ? {}
+                : { configuration: runtime.configuration }),
+            })
+      return modelRouter.preview(selection, {
+        ...active,
+        ...requirements,
+        inputModalities: [
+          ...new Set([
+            ...(active.inputModalities ?? []),
+            ...(requirements?.inputModalities ?? []),
+          ]),
+        ],
+        ...(active.contextWindowTokens === undefined
+          ? {}
+          : {
+              contextWindowTokens: Math.max(
+                active.contextWindowTokens,
+                requirements?.contextWindowTokens ?? 0,
+              ),
+            }),
+      })
+    }
+    const applicationDiagnostics = (): Readonly<Record<string, number>> => {
+      const mcpStatus = [...mcpManagers.values()].flatMap((manager) =>
+        manager.status(),
+      )
+      return {
+        resident_threads: threadManager.residentThreadCount,
+        active_turns: threadManager.runningTurnCount,
+        mcp_ready_servers: mcpStatus.filter((entry) => entry.state === "ready")
+          .length,
+        mcp_failed_servers: mcpStatus.filter(
+          (entry) => entry.state === "failed",
+        ).length,
+      }
+    }
+    const subscribeProcessorNotifications = (
+      processor: Pick<MessageProcessor, "broadcastNotification">,
+    ) => {
+      const publish = (method: string, params: unknown) =>
+        processor.broadcastNotification(method, params)
+      subscribers.add(publish)
+      return () => {
+        subscribers.delete(publish)
+      }
+    }
+
     let closePromise: Promise<void> | undefined
     return {
       desktopActivity: readActivity,
       async beginDesktopShutdown() {
         threadManager.beginShutdown()
         await Promise.all([coordinator.queuedItems.close(), goalRuntime.stop()])
+      },
+      instanceId,
+      setRuntimeLockMode(mode) {
+        return sessionDatabase
+          ? sessionDatabase.setLockMode(mode)
+          : Promise.resolve()
       },
       goals: sessionGoals,
       handlers,
@@ -861,6 +978,45 @@ export async function createYakitoriApplication(
         name: activeMate.currentRevision.name,
         revision: activeMate.currentRevision.revision,
       },
+      createMessageProcessor(processorOptions = {}) {
+        const processor = new MessageProcessor({
+          engines: engineRegistry,
+          mcp,
+          interactions,
+          eventHub,
+          goals: sessionGoals,
+          handlers,
+          projectStore,
+          providers,
+          previewModel,
+          providerConfiguration,
+          chatgpt: chatGPTConnections,
+          subscriptionUsage,
+          userConfig: routedUserConfig,
+          clientState: clientStateStore,
+          computerControl,
+          ...(desktopBrowser === undefined
+            ? {}
+            : { browserControl: desktopBrowser }),
+          ...(computerPreview === undefined ? {} : { computerPreview }),
+          availableProviders: modelRouter.namespaces,
+          assetAccess,
+          reportOperationalFailure: reporter,
+          userAgent: serverUserAgent,
+          instanceId,
+          protocolVersion: CURRENT_RPC_PROTOCOL_VERSION,
+          capabilities,
+          ...(processorOptions.requestGate === undefined
+            ? {}
+            : { requestGate: processorOptions.requestGate }),
+          diagnostics: () => ({
+            ...applicationDiagnostics(),
+            ...processorOptions.diagnostics?.(),
+          }),
+        })
+        const dispose = subscribeProcessorNotifications(processor)
+        return { processor, dispose }
+      },
       createHttpServer(httpOptions = {}) {
         return createYakitoriHttpServer({
           engines: engineRegistry,
@@ -871,54 +1027,7 @@ export async function createYakitoriApplication(
           handlers,
           projectStore,
           providers,
-          previewModel: async ({ selection, requirements, sessionId }) => {
-            const live =
-              sessionId === undefined
-                ? undefined
-                : threadManager.getThread(sessionId)?.snapshot()
-            const runtime = live
-            const stored =
-              sessionId === undefined || runtime !== undefined
-                ? undefined
-                : await threadStore.readModelRouting(sessionId)
-            const active =
-              runtime === undefined
-                ? {
-                    ...(stored?.hasImage
-                      ? { inputModalities: ["image" as const] }
-                      : {}),
-                    ...(stored?.preferredAccount === undefined
-                      ? {}
-                      : { preferredAccount: stored.preferredAccount }),
-                    ...(stored?.contextWindowTokens === undefined
-                      ? {}
-                      : { contextWindowTokens: stored.contextWindowTokens }),
-                  }
-                : modelRoutingRequirements({
-                    history: runtime.context.history.map(({ item }) => item),
-                    ...(runtime.configuration === undefined
-                      ? {}
-                      : { configuration: runtime.configuration }),
-                  })
-            return modelRouter.preview(selection, {
-              ...active,
-              ...requirements,
-              inputModalities: [
-                ...new Set([
-                  ...(active.inputModalities ?? []),
-                  ...(requirements?.inputModalities ?? []),
-                ]),
-              ],
-              ...(active.contextWindowTokens === undefined
-                ? {}
-                : {
-                    contextWindowTokens: Math.max(
-                      active.contextWindowTokens,
-                      requirements?.contextWindowTokens ?? 0,
-                    ),
-                  }),
-            })
-          },
+          previewModel,
           providerConfiguration,
           chatgpt: chatGPTConnections,
           subscriptionUsage,
@@ -935,28 +1044,12 @@ export async function createYakitoriApplication(
           attachmentUploads,
           reportOperationalFailure: reporter,
           userAgent: serverUserAgent,
-          subscribeNotifications: (processor) => {
-            const publish = (method: string, params: unknown) =>
-              processor.broadcastNotification(method, params)
-            subscribers.add(publish)
-            return () => {
-              subscribers.delete(publish)
-            }
-          },
-          diagnostics: () => {
-            const mcp = [...mcpManagers.values()].flatMap((manager) =>
-              manager.status(),
-            )
-            return {
-              resident_threads: threadManager.residentThreadCount,
-              active_turns: threadManager.runningTurnCount,
-              mcp_ready_servers: mcp.filter((entry) => entry.state === "ready")
-                .length,
-              mcp_failed_servers: mcp.filter(
-                (entry) => entry.state === "failed",
-              ).length,
-            }
-          },
+          instanceId,
+          protocolVersion: CURRENT_RPC_PROTOCOL_VERSION,
+          capabilities,
+          ...(allowedOrigins.length > 0 ? { allowedOrigins } : {}),
+          subscribeNotifications: subscribeProcessorNotifications,
+          diagnostics: applicationDiagnostics,
           ...httpOptions,
           ...(options.guiStaticDir === undefined
             ? {}

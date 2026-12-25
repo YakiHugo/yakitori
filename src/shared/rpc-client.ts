@@ -544,8 +544,10 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
           ),
         )
       }
+      let opened = false
       const handleOpen = (): void => {
-        if (transport !== current) return
+        if (opened || transport !== current) return
+        opened = true
         sendInitialize(
           current,
           (response) => {

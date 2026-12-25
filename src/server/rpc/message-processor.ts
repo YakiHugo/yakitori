@@ -1,7 +1,9 @@
 import type { ModelRoutePreviewer } from "../../protocol/model-routing.ts"
-import type {
-  InitializeParams,
-  InitializeResponse,
+import {
+  CURRENT_RPC_PROTOCOL_VERSION,
+  type InitializeParams,
+  type InitializeResponse,
+  type ServerCapabilities,
 } from "../../protocol/rpc-methods.ts"
 import type { AssetAccessService } from "../asset-access.ts"
 import type { BrowserControl } from "../browser-control.ts"
@@ -102,6 +104,9 @@ export type MessageProcessorOptions = Readonly<{
   availableProviders?: readonly string[]
   reportOperationalFailure?: OperationalFailureReporter
   userAgent?: string
+  instanceId?: string
+  protocolVersion?: number
+  capabilities?: ServerCapabilities
   drainTimeoutMs?: number
   requestGate?: RequestGate
   diagnostics?: () => Readonly<Record<string, number>>
@@ -161,6 +166,9 @@ export class MessageProcessor {
   private readonly assetAccess: AssetAccessService | undefined
   private readonly reporter: OperationalFailureReporter
   private readonly userAgent: string
+  private readonly instanceId: string | undefined
+  private readonly protocolVersion: number
+  private readonly capabilities: ServerCapabilities | undefined
   private readonly drainTimeoutMs: number
   private readonly requestGate: RequestGate
   private readonly diagnosticsSource: () => Readonly<Record<string, number>>
@@ -196,6 +204,10 @@ export class MessageProcessor {
     this.reporter =
       options.reportOperationalFailure ?? consoleOperationalFailureReporter
     this.userAgent = options.userAgent ?? "yakitori"
+    this.instanceId = options.instanceId
+    this.protocolVersion =
+      options.protocolVersion ?? CURRENT_RPC_PROTOCOL_VERSION
+    this.capabilities = options.capabilities
     this.drainTimeoutMs = options.drainTimeoutMs ?? defaultDrainTimeoutMs
     this.requestGate = options.requestGate ?? createRequestGate()
     this.diagnosticsSource = options.diagnostics ?? (() => ({}))
@@ -561,6 +573,13 @@ export class MessageProcessor {
         userAgent: this.userAgent,
         platformFamily: process.platform === "win32" ? "windows" : "unix",
         platformOs: process.platform,
+        protocolVersion: this.protocolVersion,
+        ...(this.instanceId === undefined
+          ? {}
+          : { instanceId: this.instanceId }),
+        ...(this.capabilities === undefined
+          ? {}
+          : { capabilities: this.capabilities }),
       } satisfies InitializeResponse),
     )
     if (this.browserControl)
