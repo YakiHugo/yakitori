@@ -1,13 +1,11 @@
 import { Clock3, X } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { hasIncompleteCost } from "../../protocol/usage.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useProvidersStore } from "../store/renderer-stores.ts"
 import { usageFormat } from "../usage-format.ts"
 import {
   usageView,
-  totalTokens,
   type UsageMetric,
   type UsageSource,
 } from "../usage-view.ts"
@@ -105,34 +103,10 @@ export function UsageSection() {
             )}
           </div>
           {view && !empty && (
-            <>
-              <p className="usage-summary">
-                {[
-                  f.count("sessions", view.totals.sessions),
-                  f.count("messages", view.totals.messages),
-                  f.count("tokens", totalTokens(view.totals), "compact"),
-                  f.estimate(view.totals),
-                ].join(" · ")}{" "}
-                (
-                {t(
-                  "{0} / active day",
-                  view.activeDays
-                    ? f.coveredCost(
-                        view.totals.estimatedCostUsd / view.activeDays,
-                        hasIncompleteCost(view.totals),
-                      )
-                    : "—",
-                )}
-                )
-              </p>
-              <p className="usage-summary-meta">
-                {period}
-                {view.models[0] && (
-                  <> · {t("Primary model: {0}", view.models[0].model)}</>
-                )}{" "}
-                · {f.count("projects", view.projects.length)}
-              </p>
-            </>
+            <p className="usage-summary-meta">
+              {period}
+              {view.models[0] ? ` · ${view.models[0].model}` : ""}
+            </p>
           )}
           <div className="usage-toolbar">
             <fieldset className="usage-segment" aria-label={t("Usage period")}>
@@ -191,7 +165,7 @@ export function UsageSection() {
                 />
                 <span className="usage-timezone" title={summary.timeZone}>
                   <Clock3 size={12} aria-hidden="true" />
-                  {t("Local · {0}", summary.timeZone)}
+                  {summary.timeZone}
                 </span>
               </>
             )}

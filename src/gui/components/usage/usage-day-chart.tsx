@@ -219,7 +219,7 @@ export function UsageDayChart({
           {partial && (
             <div className="usage-scale-key usage-muted">
               <i data-partial aria-hidden="true" />
-              {t("Hatching indicates incomplete pricing.")}
+              {t("Incomplete pricing")}
             </div>
           )}
         </>
