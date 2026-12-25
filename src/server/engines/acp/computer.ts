@@ -28,7 +28,7 @@ export type ComputerApproval = Readonly<{
 type ComputerTurn = Readonly<{
   sessionId: string
   turnId: string
-  interrupt(): Promise<void>
+  interrupt(reason?: string): Promise<void>
   approve(
     subject: string,
     signal: AbortSignal,
@@ -179,7 +179,12 @@ export function createAcpComputer(
                   "Computer use was disconnected.",
                 )
               signal.throwIfAborted()
-              used = helper
+              if (!used) {
+                used = helper
+                helper.onComputerEvents({
+                  windowInput: () => control.yieldWindow(owner),
+                })
+              }
               return helper.bindObjectTool(tool)(input, signal)
             },
             refusal,
@@ -201,6 +206,7 @@ export function createAcpComputer(
     }
     async function release() {
       stopped.abort()
+      used?.onComputerEvents(undefined)
       await Promise.allSettled(pending)
       try {
         if (used) {

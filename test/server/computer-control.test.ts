@@ -26,6 +26,29 @@ function lease(sessionId: string) {
 }
 
 describe("computer input ownership", () => {
+  it("seals only the interrupted window's turn between observations and rejects stale signals", async () => {
+    const control = new ComputerControl()
+    const first = lease("first")
+    const other = lease("other")
+    for (const { owner } of [first, other]) {
+      control.acquire(owner, "observe")
+      control.finishObservation(owner)
+    }
+    const epoch = control.epoch
+    const stopping = control.yieldWindow(first.owner)
+    expect(control.acquire(first.owner)).toBe("computer_user_input")
+    expect(control.acquire(other.owner)).toBeUndefined()
+    expect(epoch.aborted).toBe(false)
+    await stopping
+    await control.yieldWindow(first.owner)
+    control.release(first.owner)
+    control.release(other.owner)
+    await control.yieldWindow(other.owner)
+    expect(first.cancellations()).toBe(1)
+    expect(other.cancellations()).toBe(0)
+    expect(control.acquire(lease("first").owner)).toBeUndefined()
+  })
+
   it("disconnect seals new calls from the current lease without interrupting its in-flight input", async () => {
     const control = new ComputerControl()
     const current = lease("current")

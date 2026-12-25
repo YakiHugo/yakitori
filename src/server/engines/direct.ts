@@ -82,6 +82,7 @@ export class DirectTurn {
   readonly #approvals = new Map<string, { key: string; answer: Answer }>()
   readonly #tools = new Set<string>()
   ended = false
+  interruptionReason?: string
 
   constructor(emit: Emit, onEnd: () => void | Promise<void>) {
     this.#emit = emit
@@ -180,6 +181,10 @@ export class DirectTurn {
   end(status: Outcome, message?: string) {
     if (this.ended) return
     this.ended = true
+    if (this.interruptionReason && (status === "cancelled" || status === "completed")) {
+      status = "cancelled"
+      message = this.interruptionReason
+    }
     for (const pending of this.#approvals.values()) this.expire(pending.key)
     const complete = () =>
       this.#emit({
@@ -445,8 +450,10 @@ export function directEngine(
         session.computer?.begin(
           turn.id,
           (event) => emit(session, event),
-          async () => {
-            if (session.turn === turn && !turn.ended) await cancel(session)
+          async (reason) => {
+            if (session.turn !== turn || turn.ended) return
+            if (reason) turn.interruptionReason = reason
+            await cancel(session)
           },
         )
         session.connection.start(

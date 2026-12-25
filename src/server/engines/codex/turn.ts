@@ -108,7 +108,12 @@ function tool(
   }
 }
 
-function terminal(turnId: string, turn: Item): EngineEvent {
+function terminal(turnId: string, turn: Item, interruptionReason?: string): EngineEvent {
+  if (
+    interruptionReason &&
+    (turn.status === "interrupted" || turn.status === "completed")
+  )
+    return { type: "turn.status", turnId, status: "cancelled", message: interruptionReason }
   if (turn.status === "completed")
     return { type: "turn.status", turnId, status: "completed" }
   if (turn.status === "interrupted")
@@ -127,6 +132,7 @@ function terminal(turnId: string, turn: Item): EngineEvent {
 export class CodexTurn {
   readonly turnId: string
   readonly nativeId: string
+  interruptionReason?: string
   readonly #emit: Emit
   readonly #streamed = new Set<string>()
   readonly #tools = new Map<string, string>()
@@ -327,7 +333,7 @@ export class CodexTurn {
     this.#permissions.clear()
     this.#emit(
       turn
-        ? terminal(this.turnId, turn)
+        ? terminal(this.turnId, turn, this.interruptionReason)
         : {
             type: "turn.status",
             turnId: this.turnId,

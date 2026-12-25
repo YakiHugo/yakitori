@@ -18,6 +18,10 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
 @MainActor public final class Computer {
     var snapshot: Snapshot?
     var lastObservation: Snapshot?
+    let windowInput = WindowInputMonitor()
+    public var onWindowInput: (() -> Void)?
+    public var yielded: Bool { windowInput.yielded }
+    private var needsWindowReview = false
     var isolation: IsolationSession?
     var hovered: HoveredAlternate?
     var accessibilityProviders: [Int32: Date] = [:]
@@ -35,6 +39,8 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
     }
 
     public func reset(releaseDisplay: Bool = false) async throws {
+        if yielded { needsWindowReview = true }
+        windowInput.reset()
         snapshot = nil; lastObservation = nil
         // Keep live provider requests across turns: reissuing can restart a
         // Chromium debounce before its tree has appeared. Prune dead identities.
@@ -53,6 +59,9 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
 
     public func execute(_ args: [String: Any]) async throws -> [String: Any] {
         try Task.checkCancellation()
+        guard !yielded else {
+            throw ComputerFailure("user_input_active", "The user is operating the target window. Stop this turn and wait for the user to continue.")
+        }
         guard let action = args["action"] as? String else {
             throw ComputerFailure("invalid_arguments", "An action is required.")
         }
@@ -94,16 +103,23 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
             return try await launch(args)
         case "clipboard":
             return try await clipboardAccess(args, screenLocked: screenLocked)
-        case "observe":
-            return try await observe(args)
+        case "observe", "wait_for", "wait_for_change":
+            let observation = action == "observe" ? try await observe(args) : try await wait(args, change: action == "wait_for_change")
+            needsWindowReview = false
+            return observation
         case "preview":
             return try await observe(args, readOnly: true)
         case "query": return try query(args)
         case "zoom": return try await zoom(args)
         case "window": return try await manageWindow(args)
         case "isolation": return try await isolate(args)
-        case "sequence": return try await sequence(args)
-        case "wait_for", "wait_for_change": return try await wait(args, change: action == "wait_for_change")
+        case "sequence":
+            // Unlike single inputs, batches can mint their own tickets. After
+            // yielding, the caller must see the new state before planning one.
+            guard !needsWindowReview else {
+                throw ComputerFailure("stale_snapshot", "The user operated this window. Observe it again and skip completed steps before sending a sequence.")
+            }
+            return try await sequence(args)
         case "click", "press", "type", "key", "keys", "scroll", "drag", "paste", "set_value", "select_text", "perform_action", "hover", "invoke_menu":
             return try await input(action, args)
         default:

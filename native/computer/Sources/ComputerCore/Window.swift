@@ -41,6 +41,7 @@ extension Computer {
                 throw ComputerFailure("window_not_found", "The exact window is no longer accessible; list with include_hidden=true for minimized windows.")
             }
             window = element
+            try watchInput(in: [identity])
         }
         var change: (String, CFTypeRef)?
         switch action {
@@ -58,6 +59,7 @@ extension Computer {
             change = (kAXSizeAttribute, encoded)
         default: break
         }
+        try Task.checkCancellation()
         try requireIdleForeground(action == "activate")
         snapshot = nil
         try resource.advanceRevision(pid)

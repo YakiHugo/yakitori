@@ -12,12 +12,10 @@ import { useSessionStore } from "../store/renderer-stores.ts"
 import { spinActivityIcon } from "./activity-motion.ts"
 import { ComputerLivePreview } from "./computer-live-preview.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
-import { Button } from "./ui/button.tsx"
 
 type ComputerMethod =
   | "computer/status"
   | "computer/connect"
-  | "computer/disconnect"
   | "computer/takeover"
 
 export function ComputerPanel({
@@ -36,12 +34,12 @@ export function ComputerPanel({
   >(undefined)
   const [operation, setOperation] = useState<ComputerMethod>()
   const pending = operation !== undefined
-  const takingOver = operation === "computer/takeover"
-  const canTakeOver =
+  const disconnecting = operation === "computer/takeover"
+  const canDisconnect =
     status?.connected ||
     status?.inputOwner ||
-    operation === "computer/status" ||
-    takingOver
+    (!status && operation === "computer/status") ||
+    disconnecting
   const ready =
     status?.connected &&
     status.permissions?.accessibility &&
@@ -112,7 +110,7 @@ export function ComputerPanel({
       : undefined
   const run = useCallback(
     async (method: ComputerMethod) => {
-      // Reopening the panel must not replace a pending takeover with a probe.
+      // Reopening the panel must not replace a pending disconnect with a probe.
       if (
         inFlight.current?.apiBase === apiBase &&
         inFlight.current.method === "computer/takeover"
@@ -160,7 +158,11 @@ export function ComputerPanel({
           <span
             className={`size-1.5 rounded-full ${status?.connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
           />
-          {status?.connected ? t("Connected") : t("Not connected")}
+          {!status && operation === "computer/status"
+            ? t("Checking connection…")
+            : status?.connected
+              ? t("Connected")
+              : t("Not connected")}
         </span>
         <button
           type="button"
@@ -180,7 +182,7 @@ export function ComputerPanel({
             </div>
             <h3 className="text-sm font-medium">{t("Computer use")}</h3>
           </div>
-          {status?.connected && !takingOver && ready && (
+          {status?.connected && !disconnecting && ready && (
             <span
               role="status"
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -193,7 +195,7 @@ export function ComputerPanel({
             </span>
           )}
         </div>
-        {externalSession !== undefined && status?.connected && !takingOver && (
+        {externalSession !== undefined && status?.connected && !disconnecting && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {externalSession === null
               ? t(
@@ -222,49 +224,40 @@ export function ComputerPanel({
         )}
         <button
           type="button"
-          disabled={pending || (!status?.available && !status?.connected)}
+          disabled={
+            canDisconnect
+              ? pending && operation !== "computer/status"
+              : pending || !status?.available
+          }
           onClick={() =>
-            void run(
-              status?.connected ? "computer/disconnect" : "computer/connect",
-            )
+            // Disconnect must also stop any input already in flight.
+            void run(canDisconnect ? "computer/takeover" : "computer/connect")
           }
           className="flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium hover:bg-accent disabled:opacity-50"
         >
-          {pending ? (
+          {disconnecting || (pending && !canDisconnect) ? (
             <LoaderCircle ref={spinActivityIcon} size={14} />
-          ) : status?.connected ? (
+          ) : canDisconnect ? (
             <Unplug size={14} />
           ) : (
             <Monitor size={14} />
           )}
-          {pending
-            ? takingOver
-              ? t("Stopping computer input…")
-              : t("Checking connection…")
-            : status?.connected
+          {disconnecting
+            ? t("Waiting for input release…")
+            : canDisconnect
               ? t("Disconnect")
-              : t("Connect computer")}
+              : pending
+                ? t("Checking connection…")
+                : t("Connect computer")}
         </button>
-        {canTakeOver && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={takingOver}
-            onClick={() => void run("computer/takeover")}
-          >
-            {takingOver
-              ? t("Waiting for input release…")
-              : t("Take over computer")}
-          </Button>
-        )}
-        {canTakeOver && (
+        {canDisconnect && !disconnecting && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t(
-              "Take over stops the turn using the computer and waits for its input to be released. Reconnect to allow agent control again.",
+              "Click, type or scroll in the target window to pause that task. Disconnecting stops computer use across all conversations.",
             )}
           </p>
         )}
-        {status?.connected && !takingOver && !ready && (
+        {status?.connected && !disconnecting && !ready && (
           <div className="space-y-3 border-t pt-4">
             <p className="flex items-center gap-2 text-xs">
               {t("Connected · macOS access required")}
@@ -278,7 +271,7 @@ export function ComputerPanel({
             )}
           </div>
         )}
-        {status?.connected && !takingOver && (
+        {status?.connected && !disconnecting && (
           <ComputerLivePreview
             apiBase={apiBase}
             active={active}

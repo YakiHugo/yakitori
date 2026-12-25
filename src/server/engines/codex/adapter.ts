@@ -429,7 +429,10 @@ export function createCodexEngine(
         session.computer?.begin(
           turn.turnId,
           (event) => emit(session, event),
-          () => cancel(session, turn),
+          (reason) => {
+            if (reason) turn.interruptionReason = reason
+            return cancel(session, turn)
+          },
         )
         emit(session, {
           type: "turn.status",

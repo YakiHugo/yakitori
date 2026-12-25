@@ -189,6 +189,11 @@ extension Computer {
             // must not invalidate every display capture as they appear/disappear.
             selected = currentWindows.filter { $0.layer == 0 && $0.frame.intersects(frame) }
         }
+        if !readOnly {
+            // A display includes unrelated apps. Wait for an addressed input
+            // before attributing any of those windows to this task.
+            try watchInput(in: request.scope == .screen ? [] : selected)
+        }
         let revisions: [Int32: UInt64] = readOnly ? [:] : try Dictionary(uniqueKeysWithValues: Set(selected.map(\.pid)).map { ($0, try NativeResources.revision($0)) })
         var image: CGImage?
         if request.mode != .ax {

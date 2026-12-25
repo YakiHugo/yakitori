@@ -228,6 +228,25 @@ export class McpClient {
     return this.#running
   }
 
+  // Only the native computer binding installs this handler, for exactly the
+  // lifetime of the turn that used this helper (including gaps between calls).
+  onComputerEvents(
+    handler:
+      | {
+          windowInput(): Promise<void>
+        }
+      | undefined,
+  ): void {
+    if (!handler) {
+      delete this.#client.fallbackNotificationHandler
+      return
+    }
+    this.#client.fallbackNotificationHandler = async ({ method }) => {
+      if (method === "notifications/yakitori/window-input")
+        await handler.windowInput()
+    }
+  }
+
   hasResources(): boolean {
     return this.#client.getServerCapabilities()?.resources !== undefined
   }

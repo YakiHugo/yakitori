@@ -381,6 +381,7 @@ function isRolloutItem(value: unknown): value is RolloutItem {
         "type",
         "turnId",
         "outcome",
+        "interruptionReason",
         "lastRequestStartedAt",
         "completion",
         "usage",
@@ -391,6 +392,9 @@ function isRolloutItem(value: unknown): value is RolloutItem {
       (value.outcome === "completed" ||
         value.outcome === "failed" ||
         value.outcome === "interrupted") &&
+      (value.interruptionReason === undefined ||
+        (value.outcome === "interrupted" &&
+          typeof value.interruptionReason === "string")) &&
       (value.lastRequestStartedAt === undefined ||
         (typeof value.lastRequestStartedAt === "string" &&
           !Number.isNaN(Date.parse(value.lastRequestStartedAt)) &&

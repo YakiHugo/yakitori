@@ -230,6 +230,8 @@ export async function runComputerOperation<T>(
           "The user took over the computer. Reconnect computer use before another action.",
         computer_disconnected:
           "Computer use is disconnected. Reconnect before another action.",
+        computer_user_input:
+          "The user is operating this window. Stop and wait for the user to continue.",
         computer_cleanup_pending:
           "Computer input cleanup is unconfirmed. Wait for the owning turn to confirm cleanup.",
         computer_busy:

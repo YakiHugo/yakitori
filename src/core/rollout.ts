@@ -205,6 +205,7 @@ export type RolloutItem =
       readonly type: "turn_completed"
       readonly turnId: string
       readonly outcome: "completed" | "failed" | "interrupted"
+      readonly interruptionReason?: string
       readonly completion?: TurnCompletion
       /** Start of the last model stream invoked during this Turn, when known. */
       readonly lastRequestStartedAt?: string

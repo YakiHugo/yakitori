@@ -1110,8 +1110,11 @@ export class AcpEngine implements EngineAdapter {
       session.computer?.beginTurn({
         sessionId: binding.appSessionId,
         turnId,
-        interrupt: async () => {
-          if (session.active === turn) await this.cancel(binding, turnId)
+        interrupt: async (reason) => {
+          if (session.active !== turn) return
+          if (reason && turn.outcome?.status !== "failed")
+            turn.outcome = { status: "cancelled", message: reason }
+          await this.cancel(binding, turnId)
         },
         approve: (subject, signal, computer) =>
           this.approveHostTool(session, turn, subject, signal, computer),

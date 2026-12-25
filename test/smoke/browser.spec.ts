@@ -620,7 +620,7 @@ test("live computer preview renders decoded frames and pointer positions and sen
         ?.params,
     ).toMatchObject({ target: computerPreviewCatalog.targets[0]?.target })
     await page
-      .getByRole("button", { name: "Take over computer", exact: true })
+      .getByRole("button", { name: "Disconnect", exact: true })
       .click()
     await expect(
       page.getByRole("button", {
