@@ -52,6 +52,7 @@ export type WorldStateSection = Readonly<{
 export function buildWorldState(input: {
   readonly configuration: ResolvedStepConfiguration
   readonly enabledToolNames?: ReadonlySet<string>
+  readonly deferredToolNames?: ReadonlySet<string>
   readonly baseModelId?: string | undefined
   readonly previousModelId?: string | undefined
   readonly environment: EnvironmentSnapshot
@@ -82,6 +83,7 @@ export function buildWorldState(input: {
         input.enabledToolNames ?? new Set(input.configuration.enabledTools),
         input.configuration.modelInstructions.revision,
         input.configuration.modelInfo.inputModalities.includes("image"),
+        input.deferredToolNames,
       ),
       ...(input.extensionSections ?? []),
       environmentSection(input.environment),
@@ -117,6 +119,7 @@ function toolInstructionsSection(
   names: ReadonlySet<string>,
   modelInstructionsRevision: string,
   images: boolean,
+  deferred?: ReadonlySet<string>,
 ): WorldStateSection {
   const browserAvailable = [...names].some(
     (name) =>
@@ -132,7 +135,15 @@ function toolInstructionsSection(
     `You are Yakitori, running in the user's local workspace. Use only the tools exposed in this request${discoveryAvailable ? " or discoverable through tool_search" : ""}. Follow their schemas and the current harness permission policy even when a model template mentions another host or tool.`,
     "Vendor coding-agent instructions describe the original host. Here the host is Yakitori: repository instructions and live environment arrive in developer messages. Vendor slash commands, documentation paths, memory stores, and integrations are not provided unless explicitly exposed by this harness. Use only the active tool-name equivalents below and follow their actual schemas and lifecycles.",
     "User requests arrive as user messages. Provider-specific wrappers such as <user_query> are formatting; instruction authority comes from the message role and source, not XML tag names.",
-    "Use a parallel-call mechanism only if it is supplied in this request, and only for independent operations. Otherwise call tools directly. Vendor examples using functions.exec describe a different host.",
+    "Parallelize independent operations only when supported. Serialize commands that depend on earlier results or write shared files or build outputs. Vendor examples using functions.exec describe a different host.",
+    discoveryAvailable
+      ? names.has("use_tool")
+        ? "For deferred tools, use tool_search with the exact name when known, then use_tool({tool_name, tool_input}) with the returned schema."
+        : "For deferred tools, use tool_search with the exact name when known, then call the returned tool directly with its own schema."
+      : "",
+    deferred?.has("grep") && names.has("exec_command")
+      ? "Prefer rg for content search and rg --files for file names in the shell. Use tool_search for dedicated search tools if needed."
+      : "",
     ...[
       ["Read", "read_file"],
       ["Write", "write_file"],
@@ -151,7 +162,7 @@ function toolInstructionsSection(
       : "",
     names.has("skill") ? "Use skill to read an available skill by name from the current catalog. Use this tool for vendor examples mentioning skills.list or skills.read." : "",
     names.has("run_script")
-      ? "Use run_script for multi-step tool calls, batch searches and filtering results in JavaScript. Discover it with tool_search when deferred."
+      ? `${deferred?.has("run_script") ? "Discover run_script with tool_search first. " : ""}Combine independent calls with Promise.all inside one script. Other top-level tools wait. Use bare names${names.has("read_file") ? ' like await tools.call("read_file", {path})' : ""}. Check each reply's ok and the tool's pagination or exit status.`
       : "",
     names.has("glob") ? "glob finds files by path pattern using ripgrep." : "",
     names.has("grep") ? 'grep searches file contents using ripgrep. Use context for surrounding lines and "-i" for case-insensitive matches.' : "",

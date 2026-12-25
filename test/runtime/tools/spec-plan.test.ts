@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { createConfiguredModelsManager } from "../../../src/runtime/models/configured-models-manager.ts"
 import type { ModelTarget } from "../../../src/runtime/models/model.ts"
 import { SessionConfiguration } from "../../../src/runtime/session-configuration.ts"
+import { toOpenAITools } from "../../../src/runtime/providers/openai-provider.ts"
 import { createToolRegistry } from "../../../src/runtime/tools/registry.ts"
 import { captureStepContext } from "../../../src/runtime/tools/spec-plan.ts"
 import type { RuntimeTool } from "../../../src/runtime/tools/types.ts"
@@ -361,6 +362,44 @@ describe("Step tool planning", () => {
     })
 
     expect(JSON.stringify(second.toolRouter.modelDefinitions)).toBe(firstBytes)
+  })
+
+  it("keeps native search results out of the GPT shell prefix and preserves direct search under approval", async () => {
+    const registry = createToolRegistry(undefined, { shellHasRipgrep: true })
+    const settings = configuration(
+      target("codex", "gpt-6.3-astra", "gpt-6.3-astra"),
+      registry.trustedToolNames(),
+    )
+    const plan = () =>
+      captureStepContext({ registry, configuration: settings }).toolRouter
+    const initial = plan()
+    const tools = toOpenAITools(initial.modelDefinitions)
+    expect(initial.definitions.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining([
+        "run_script",
+        "read_file",
+        "apply_patch",
+        "exec_command",
+      ]),
+    )
+    expect(initial.search("grep")[0]?.name).toBe("grep")
+    expect(
+      initial.definitions.some(
+        ({ name }) => name === "grep" || name === "glob",
+      ),
+    ).toBe(false)
+    registry.replaceExternalSource("calendar", [externalDeferredTool()])
+    const next = plan()
+    expect(toOpenAITools(next.modelDefinitions)).toEqual(tools)
+    const limited = captureStepContext({
+      registry,
+      configuration: { ...settings, approvalPolicy: "auto_file_tools" },
+    }).toolRouter
+    expect(limited.definitions.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["grep", "glob"]),
+    )
+    await Promise.all([initial.release(), next.release(), limited.release()])
+    await registry.dispose()
   })
 
   it("keeps meta-dispatch and native deferred projections isolated", async () => {

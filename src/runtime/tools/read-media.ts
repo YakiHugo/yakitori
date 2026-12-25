@@ -20,22 +20,25 @@ const MEDIA_SNAPSHOT_SAFETY_BYTES = 50_000_000
 export function createViewImageTool(): RuntimeTool {
   return createMediaTool("image")
 }
-export function createReadDocumentTool(): RuntimeTool {
-  return createMediaTool("document")
+export function createReadDocumentTool(images = true): RuntimeTool {
+  return createMediaTool("document", images)
 }
 
-function createMediaTool(kind: "image" | "document"): RuntimeTool {
+function createMediaTool(kind: "image" | "document", images = true): RuntimeTool {
   const name = kind === "image" ? "view_image" : "read_document"
   return {
     toolName: plainToolName(name),
     ...(kind === "document" ? {
       exposure: "deferred" as const,
       search: { source: "files", searchText: "阅读文档 读取 PDF 提取页面文字" },
+      textOnlyDefinition: () => createReadDocumentTool(false),
     } : {}),
     description:
       kind === "image"
         ? "View a local image visually. Accepts workspace-relative or absolute paths. The image is snapshotted for this conversation. detail can be high or original."
-        : 'Read a local PDF. Accepts workspace-relative or absolute paths. Sends a whole PDF natively when supported; otherwise renders pages for image-capable models or extracts text. Set format to "text" or "image" to select extraction, and pages to a 1-based range such as "1-5,8" or "3-". Extraction reads up to 10 pages automatically or 20 explicitly selected pages (processing safety boundaries).',
+        : !images
+          ? 'Extract text from a local PDF. Select 1-based pages such as "1-5,8" or "3-". Reads up to 10 pages automatically or 20 explicitly selected pages.'
+          : 'Read a local PDF. Accepts workspace-relative or absolute paths. Sends a whole PDF natively when supported; otherwise renders pages for image-capable models or extracts text. Set format to "text" or "image" to select extraction, and pages to a 1-based range such as "1-5,8" or "3-". Extraction reads up to 10 pages automatically or 20 explicitly selected pages (processing safety boundaries).',
     effect: "observe",
     supportsParallelToolCalls: true,
     approvalRequirement: noToolApprovalRequired,
@@ -66,9 +69,10 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
               },
               format: {
                 type: "string",
-                enum: ["text", "image"],
-                description:
-                  "Extract page text or render page images. Omit for provider-appropriate reading.",
+                enum: images ? ["text", "image"] : ["text"],
+                description: images
+                  ? "Extract page text or render page images. Omit for provider-appropriate reading."
+                  : "Extract page text.",
               },
             }),
       },

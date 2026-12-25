@@ -64,6 +64,7 @@ const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
 
 export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
+  shellFirst?: boolean
   textOnly?: boolean
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
@@ -120,6 +121,7 @@ export type ToolRegistry = Readonly<{
 
 export function createToolRegistry(
   trustedTools: ReadonlyArray<RuntimeTool> = createDefaultTools(),
+  environment: { readonly shellHasRipgrep?: boolean } = {},
 ): ToolRegistry {
   let registered = new Map<string, RegisteredTool>()
   const trustedToolNames: string[] = []
@@ -239,14 +241,31 @@ export function createToolRegistry(
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
         if (entry === undefined || entry[1].source.kind !== "trusted") continue
+        const [name, registeredTool] = entry
         const runtime =
-          entry[0] === "skill"
+          name === "skill"
             ? options.skillTool
-            : entry[0] === "spawn_agent"
+            : name === "spawn_agent"
               ? createSpawnAgentTool(options.agentModelOverrides)
               : undefined
-        if (runtime !== undefined)
-          eligible[index] = [entry[0], { ...entry[1], runtime }]
+        let exposure = registeredTool.exposure
+        if (
+          options.shellFirst &&
+          environment.shellHasRipgrep &&
+          exposure !== "hidden"
+        ) {
+          if (name === "run_script") exposure = "direct"
+          if (name === "grep" || name === "glob") exposure = "deferred"
+        }
+        if (runtime || exposure !== registeredTool.exposure)
+          eligible[index] = [
+            name,
+            {
+              ...registeredTool,
+              runtime: runtime ?? registeredTool.runtime,
+              exposure,
+            },
+          ]
       }
       const selected = new Map([
         ...eligible.filter(([, entry]) => entry.source.kind === "trusted"),
