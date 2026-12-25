@@ -308,6 +308,28 @@
   background: white;
 }
 
+.file-editor-path {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+}
+.file-editor-path span {
+  direction: rtl;
+  text-align: left;
+  font: 11px var(--font-mono);
+  user-select: text;
+}
+.file-editor-path button {
+  padding: 2px;
+}
+.file-editor-path button svg {
+  width: 12px;
+  height: 12px;
+}
+.file-editor-icon:hover {
+  background: var(--accent);
+}
 .file-editor-save,
 .file-editor-icon {
   display: inline-flex;

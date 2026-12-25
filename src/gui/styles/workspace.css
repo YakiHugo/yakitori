@@ -177,9 +177,11 @@
   isolation: isolate;
 }
 .workspace-shell[data-main-hidden="true"] > .workspace-main,
-.workspace-shell[data-settings-open="true"] > .sidebar-frame,
-.workspace-shell[data-settings-open="true"] > .workspace-frame {
+.workspace-shell[data-settings-open="true"] > .sidebar-frame {
   display: none;
+}
+.workspace-shell[data-settings-open="true"] > .workspace-main {
+  container: settings-pane / inline-size;
 }
 .workspace-frame[data-open="true"][data-expanded="true"] {
   position: relative;

@@ -68,6 +68,30 @@ test("edits server definitions and overrides only tool policy in the selected pr
       path: info.outputPath("project.png"),
       animations: "disabled",
     })
+    const file = page.getByRole("complementary", {
+      name: "Workspace",
+      exact: true,
+    })
+    const source = file.getByRole("textbox", { name: "Edit config.toml" })
+    await button("Open config.toml").click()
+    await expect(source).toBeFocused()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(button("Open config.toml")).toBeVisible()
+    await page.keyboard.insertText("# project note\n")
+    await button("Open config.toml").click()
+    await expect(source).toContainText("# project note")
+    await expect(page.getByRole("tab", { name: /config\.toml/ })).toHaveCount(1)
+    await source.focus()
+    await page.keyboard.press("Escape")
+    await button("Keep editing").click()
+    await expect(source).toBeFocused()
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect(file.getByRole("button", { name: "Saved" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(file).toBeHidden()
+    await expect(button("Open config.toml")).toBeFocused()
+    expect(await readFile(localFile, "utf8")).toContain("# project note")
+    expect(await readFile(userFile, "utf8")).toBe(userSource)
     await button("Global").click()
     await button("Tools for witness").click()
     await button("Edit witness").click()
@@ -94,6 +118,10 @@ test("edits server definitions and overrides only tool policy in the selected pr
     await expect(
       page.getByRole("switch", { name: "Enable witness" }),
     ).toBeDisabled()
+    await button("Open config.toml").click()
+    await expect(file.getByText("Read only")).toBeVisible()
+    await expect(source).toHaveAttribute("aria-readonly", "true")
+    await page.keyboard.press("Escape")
     await button("Service marketplace").click()
     await expect(button("Connect Notion")).toBeDisabled()
     await button("Trust this project…").click()

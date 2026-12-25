@@ -21,12 +21,14 @@ const externalValue = Annotation.define<boolean>()
 export function CodeEditor({
   value,
   path,
+  readOnly = false,
   wrap,
   onChange,
   onSave,
 }: Readonly<{
   value: string
   path: string
+  readOnly?: boolean
   wrap: boolean
   onChange(value: string): void
   onSave(): void
@@ -59,6 +61,7 @@ export function CodeEditor({
         doc: source,
         extensions: [
           basicSetup,
+          EditorState.readOnly.of(readOnly),
           EditorState.lineSeparator.of(separator),
           // Clipboard and DOM input use platform line endings, which may differ
           // from the file. Convert before CodeMirror constructs its line tree.
@@ -124,7 +127,7 @@ export function CodeEditor({
       editor.current = undefined
       view.destroy()
     }
-  }, [path])
+  }, [path, readOnly])
   useLayoutEffect(() => {
     const view = editor.current
     if (!view || view.state.sliceDoc() === value) return

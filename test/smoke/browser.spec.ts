@@ -901,6 +901,77 @@ test("interface language switches immediately and survives a reload", async ({
   }
 })
 
+test("config workspace syncs clean settings and protects drafts across navigation", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.setViewportSize({ width: 1360, height: 850 })
+    await page.goto(server.url)
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true })
+    const tools = page.getByRole("switch", { name: "Developer tools" })
+    const workspace = page.getByRole("complementary", {
+      name: "Workspace",
+      exact: true,
+    })
+    const editor = workspace.getByRole("textbox", { name: "Edit config.toml" })
+    await button("Show workspace").click()
+    await button("Settings").click()
+    await expect(workspace).toBeHidden()
+    await expect(tools).not.toBeChecked()
+    await button("Open config.toml").click()
+    await expect(editor).toBeFocused()
+    await tools.click()
+    await expect(editor).toContainText("developer_tools = true")
+    await editor.focus()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.insertText(
+      "# pending\n[preferences]\ndeveloper_tools = true\n",
+    )
+    await button("Runtime").click()
+    await button("Open config.toml").click()
+    await expect(editor).toContainText("# pending")
+    await button("Back to app").click()
+    await expect(page.getByRole("tab", { name: "New tab" })).toBeVisible()
+    await expect(editor).toBeHidden()
+    await button("Settings").click()
+    await button("General").click()
+    await expect(editor).toContainText("# pending")
+    await tools.click()
+    const path = join(environment.root, "home", "config.toml")
+    await expect
+      .poll(() => readFile(path, "utf8"))
+      .toContain("developer_tools = false")
+    await expect(editor).toContainText("# pending")
+    await button("Save").click()
+    await expect(workspace.getByRole("alert")).toContainText("changed on disk")
+    await expect(editor).toContainText("# pending")
+    await button("Reload and discard edits").click()
+    await expect(editor).toContainText("developer_tools = false")
+    await expect(editor).not.toContainText("# pending")
+    await editor.focus()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.insertText("[preferences]\ndeveloper_tools = true\n")
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect(tools).toBeChecked()
+    await expect(button("Saved")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(workspace).toBeHidden()
+    await expect(tools).toBeVisible()
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
 test("shared selects keep preferences, keyboard focus and popup bounds", async ({
   page,
 }) => {

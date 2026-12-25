@@ -10,10 +10,9 @@ import {
   Plug,
   Server,
 } from "lucide-react"
-import { useEffect, useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { ConfigFileButton } from "./config-file-button.tsx"
@@ -85,6 +84,7 @@ const sectionAria: Record<SettingsSection, Message> = {
 }
 
 export function SettingsPage() {
+  const [configRevision, setConfigRevision] = useState(0)
   const { t } = useTranslation()
   const section =
     useUiOverlayStore((state) => state.settingsSection) ?? "general"
@@ -104,21 +104,6 @@ export function SettingsPage() {
     resize.observe(strip)
     return () => resize.disconnect()
   }, [section])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isUnmodifiedEscape(event)) return
-      if (
-        document.querySelector(
-          "dialog[open], [popover]:popover-open, [role=listbox]",
-        )
-      )
-        return
-      closeSettings()
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [closeSettings])
 
   return (
     <div className="settings-page">
@@ -182,7 +167,9 @@ export function SettingsPage() {
                 (section === "general" || section === "runtime" ? (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                     <h2 className="settings-title">{t(current.label)}</h2>
-                    <ConfigFileButton />
+                    <ConfigFileButton
+                      onSaved={() => setConfigRevision((n) => n + 1)}
+                    />
                   </div>
                 ) : (
                   <h2 className="settings-title">{t(current.label)}</h2>
@@ -190,7 +177,7 @@ export function SettingsPage() {
               {section === "general" ? (
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (
-                <RuntimeSettings />
+                <RuntimeSettings key={configRevision} />
               ) : section === "engines" ? (
                 <EngineSettings />
               ) : section === "notifications" ? (
