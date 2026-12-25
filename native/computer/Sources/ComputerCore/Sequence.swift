@@ -56,7 +56,7 @@ extension Computer {
                 } else {
                     // Fixed caller-supplied native steps only: no planning,
                     // branches, automatic retries, or cross-application control.
-                    _ = try await observe(target)
+                    _ = try await sampleObservation(target)
                     if baseline == nil { baseline = snapshot }
                     var input = step
                     input["snapshot_id"] = snapshot?.id

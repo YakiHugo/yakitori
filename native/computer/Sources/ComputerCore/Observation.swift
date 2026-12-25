@@ -110,6 +110,17 @@ final class ObservationCanvas {
 
 extension Computer {
     func observe(_ input: [String: Any], readOnly: Bool = false, inputBaseline: Snapshot? = nil) async throws -> [String: Any] {
+        let sample = try await sampleObservation(input, readOnly: readOnly, inputBaseline: inputBaseline)
+        if let changes = sample.changes {
+            return ["structuredContent": sample.data, "input_changes": changes]
+        }
+        return try result(sample.data, screenshotJPEG: sample.jpeg)
+    }
+
+    // Polling and selector resolution need a fresh ticket but only the final
+    // observation needs MCP text rendering and base64 encoding.
+    func sampleObservation(_ input: [String: Any], readOnly: Bool = false, inputBaseline: Snapshot? = nil) async throws
+        -> (data: [String: Any], jpeg: Data?, changes: [String: Any]?) {
         var args = input
         if readOnly {
             let allowed: Set<String> = ["action", "mode", "scope", "pid", "window_id", "display_id", "launch_time"]
@@ -348,8 +359,7 @@ extension Computer {
             // references or replacing the caller's cached observation.
             data.removeValue(forKey: "snapshot_id")
             data["input_available"] = false
-            return ["structuredContent": data,
-                    "input_changes": next.changesSinceInput(inputBaseline, diff: data["diff"] as? [String: Any])]
+            return (data, nil, next.changesSinceInput(inputBaseline, diff: data["diff"] as? [String: Any]))
         }
         if readOnly {
             data.removeValue(forKey: "snapshot_id")
@@ -363,7 +373,7 @@ extension Computer {
             snapshot = next; lastObservation = next
             data["input_available"] = true
         }
-        return try result(data, screenshotJPEG: jpeg)
+        return (data, jpeg, nil)
     }
 
     func capture(_ filter: SCContentFilter, width: Int, height: Int, sourceRect: CGRect? = nil) async throws -> CGImage {
