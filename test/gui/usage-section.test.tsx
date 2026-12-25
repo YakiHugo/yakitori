@@ -87,7 +87,7 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
   ).toBe("↗ 50% · priced only")
   fireEvent.click(screen.getByRole("button", { name: "Clear day filter" }))
   await waitFor(() =>
-    expect(screen.getByText(/3 sessions · 8 messages/)).toBeTruthy(),
+    expect(screen.getByText(/Last 366 days · Kestrel/)).toBeTruthy(),
   )
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: 366,

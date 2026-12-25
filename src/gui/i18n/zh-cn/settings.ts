@@ -510,6 +510,7 @@ export const zhCNSettings = {
   "Import…": "导入…",
   "Importing refreshes the account's sign-in. The tool the file came from may need to sign in again.":
     "导入会刷新账号的登录凭据。提供文件的工具可能需要重新登录。",
+  "Incomplete pricing": "计价不完整",
   Input: "输入",
   "Installing update": "正在安装更新",
   "Keep connection": "保留连接",
