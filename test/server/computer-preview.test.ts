@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createCanvas } from "@napi-rs/canvas"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
+import { ComputerControl } from "../../src/server/computer-control.ts"
 import { ComputerPreviewService } from "../../src/server/computer-preview.ts"
 import { createUserConfigStore } from "../../src/server/user-config.ts"
 import {
@@ -282,6 +283,65 @@ it("an old cancelled capture cannot retire a newly opened viewer with the same i
   const fresh = history.find((call) => call.action === "list")?.helper
   expect(old).not.toBe(fresh)
   expect(fresh !== undefined && alive(fresh)).toBe(true)
+})
+
+it("follows only the requested turn and drops frames from superseded or yielded windows", async () => {
+  const { service, calls } = await fixture()
+  const control = new ComputerControl()
+  const { processor } = createTestProcessor({
+    handlers: createFakeHandlers(),
+    computerPreview: service,
+    computerControl: control,
+  })
+  const connection = openTestConnection(processor)
+  await initializeConnection(connection)
+  const turn = { sessionId: "side", turnId: "one" }
+  const owner = { ...turn, released: Promise.resolve(), async interrupt() {} }
+  const follow = (ids = turn) =>
+    connection.sendRequest("computer/preview/follow", {
+      ...ids,
+      viewerId: "picture",
+    })
+  control.trackPreview(owner)
+  control.acquire(owner, "observe")
+  control.finishObservation(owner)
+  control.setPreviewTarget(owner, { target: { scope: "screen", displayId: 1 } })
+  expect(await follow()).toMatchObject({ result: { state: "waiting" } })
+  control.setPreviewTarget(owner, { target, app: "Owned" })
+  for (const ids of [
+    { ...turn, sessionId: "main" },
+    { ...turn, turnId: "two" },
+  ]) {
+    expect(await follow(ids)).toMatchObject({ result: { state: "ended" } })
+  }
+  expect(await calls()).toEqual([])
+  expect(await follow()).toMatchObject({
+    result: { state: "ready", app: "Owned", frame: { width: 1568 } },
+  })
+  const capture = service.capture.bind(service)
+  const holdFrame = () => {
+    const ready = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(service, "capture").mockImplementationOnce(async (...args) => {
+      const frame = await capture(...args)
+      ready.resolve()
+      await release.promise
+      return frame
+    })
+    return { ready: ready.promise, release: release.resolve, result: follow() }
+  }
+  const switched = holdFrame()
+  await switched.ready
+  control.setPreviewTarget(owner, { target: { ...target, windowId: 102 } })
+  control.setPreviewTarget(owner, { target })
+  switched.release()
+  expect(await switched.result).toMatchObject({ result: { state: "waiting" } })
+  const last = holdFrame()
+  await last.ready
+  await control.yieldWindow(owner)
+  last.release()
+  expect(await last.result).toMatchObject({ result: { state: "ended" } })
+  await processor.closeConnection(connection.id)
 })
 
 it("RPC validates read-only targets and drains a disconnected viewer without stopping another connection", async () => {

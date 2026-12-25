@@ -33,7 +33,10 @@ extension Computer {
         try requireUnlockedScreen(screenLocked())
         let axWindows = try applicationAXWindows(pid)
         let window: AXUIElement?
-        if ["activate", "hide", "show"].contains(action) { window = nil }
+        if ["activate", "hide", "show"].contains(action) {
+            window = nil
+            onPreviewTarget?([:])
+        }
         else {
             guard let id = args["window_id"] as? UInt32,
                   let identity = try windows(includeHidden: true).first(where: { $0.pid == pid && $0.windowID == id }),

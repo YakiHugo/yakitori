@@ -1,3 +1,9 @@
+import {
+  type ComputerPreviewTarget,
+  type ComputerPreviewTurn,
+  type ComputerPreviewWindow,
+  parseComputerPreviewTarget,
+} from "../protocol/computer-preview.ts"
 import { windowInputReason } from "../protocol/turn-recovery.ts"
 
 export type ComputerUseOwner = Readonly<{
@@ -16,6 +22,7 @@ export class ComputerControl {
   // A completed observation leaves an input ticket on that turn's native
   // helper. It does not exclude other turns, but takeover must retire it.
   readonly #observingTurns = new Set<ComputerUseOwner>()
+  readonly #previews = new Map<ComputerUseOwner, ComputerPreviewWindow | null>()
   readonly #yielded = new WeakSet<ComputerUseOwner>()
   #owner: ComputerUseOwner | undefined
   #takenOver = false
@@ -38,6 +45,7 @@ export class ComputerControl {
   }
 
   #revoke(): void {
+    this.#previews.clear()
     const previous = this.#epoch
     this.#epoch = new AbortController()
     previous.abort()
@@ -50,6 +58,55 @@ export class ComputerControl {
 
   get owner(): ComputerUseOwner | undefined {
     return this.#owner
+  }
+
+  // A user can open the picture before the first tool is approved. Tracking
+  // a turn grants neither a computer lease nor permission to capture a frame.
+  trackPreview(owner: ComputerUseOwner): void {
+    this.#previews.set(owner, null)
+  }
+
+  endPreview(owner: ComputerUseOwner): void {
+    this.#previews.delete(owner)
+  }
+
+  setPreviewTarget(owner: ComputerUseOwner, params: unknown): void {
+    if (
+      !this.#previews.has(owner) ||
+      this.admissionPaused ||
+      (this.#owner !== owner && !this.#observingTurns.has(owner))
+    )
+      return
+    const previous = this.#previews.get(owner)?.target
+    this.#previews.set(owner, null)
+    if (!params || typeof params !== "object" || !("target" in params)) return
+    let target: ComputerPreviewTarget
+    try {
+      target = parseComputerPreviewTarget(params.target)
+    } catch (cause) {
+      if (cause instanceof TypeError) return
+      throw cause
+    }
+    if (target.scope !== "window") return
+    const app =
+      "app" in params && typeof params.app === "string" ? params.app : ""
+    // Repeated observations of the same window must not invalidate its
+    // in-flight capture. A switch away and back must invalidate it.
+    const same =
+      previous?.pid === target.pid &&
+      previous.launchTime === target.launchTime &&
+      previous.windowId === target.windowId
+    this.#previews.set(owner, { target: same ? previous : target, app })
+  }
+
+  previewWindow(
+    turn: ComputerPreviewTurn,
+  ): ComputerPreviewWindow | null | undefined {
+    if (this.admissionPaused) return
+    for (const [owner, window] of this.#previews) {
+      if (owner.sessionId === turn.sessionId && owner.turnId === turn.turnId)
+        return window
+    }
   }
 
   acquire(
@@ -95,6 +152,7 @@ export class ComputerControl {
     // Seal this turn before cancellation. Other sessions and the connection
     // stay live, and the existing lease still covers native cleanup.
     this.#yielded.add(owner)
+    this.endPreview(owner)
     await owner.interrupt(windowInputReason)
   }
 
@@ -103,6 +161,7 @@ export class ComputerControl {
   }
 
   release(owner: ComputerUseOwner): void {
+    this.endPreview(owner)
     this.#observingTurns.delete(owner)
     if (this.#owner === owner) {
       this.#owner = undefined
@@ -111,6 +170,9 @@ export class ComputerControl {
   }
 
   releaseSession(sessionId: string): void {
+    for (const owner of this.#previews.keys()) {
+      if (owner.sessionId === sessionId) this.endPreview(owner)
+    }
     for (const owner of this.#observingTurns) {
       if (owner.sessionId === sessionId) this.#observingTurns.delete(owner)
     }

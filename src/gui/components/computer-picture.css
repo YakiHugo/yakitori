@@ -1,0 +1,94 @@
+.computer-picture {
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr);
+  overflow: hidden;
+  background: #18191b;
+  color: #f5f5f5;
+  font:
+    12px / 1.5 system-ui,
+    sans-serif;
+  user-select: none;
+  border-radius: 10px;
+  aspect-ratio: 1.4;
+}
+
+.computer-picture[data-floating="true"] {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+}
+
+.computer-picture header {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px 0 13px;
+  min-width: 0;
+  background: #252628;
+}
+
+.computer-picture[data-floating="true"] header {
+  -webkit-app-region: drag;
+}
+
+.computer-picture-dot {
+  flex: none;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: #999;
+  margin-right: 5px;
+}
+
+.computer-picture-dot[data-live="true"] {
+  background: #59d9a6;
+}
+
+.computer-picture strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 550;
+  margin-right: auto;
+}
+
+.computer-picture small {
+  flex: none;
+  color: #bbbcc0;
+  font-size: 11px;
+  margin-right: 7px;
+}
+
+.computer-picture button {
+  -webkit-app-region: no-drag;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: inherit;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  padding: 0;
+}
+
+.computer-picture button:hover {
+  background: #ffffff1c;
+}
+
+.computer-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-width: 0;
+}
+
+.computer-picture p {
+  align-self: center;
+  text-align: center;
+  color: #c4c5c9;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}

@@ -80,6 +80,10 @@ enum ComputerProtocol {
     var finishingShutdown = false
 
     init() {
+        computer.onPreviewTarget = { [weak self] params in
+            guard let self, !closing else { return }
+            reply(["method": "notifications/yakitori/preview-target", "params": params])
+        }
         computer.onWindowInput = { [weak self] in
             guard let self, !closing else { return }
             active?.task.cancel()

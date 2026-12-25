@@ -234,6 +234,7 @@ export class McpClient {
     handler:
       | {
           windowInput(): Promise<void>
+          previewTarget(params: unknown): void
         }
       | undefined,
   ): void {
@@ -241,9 +242,11 @@ export class McpClient {
       delete this.#client.fallbackNotificationHandler
       return
     }
-    this.#client.fallbackNotificationHandler = async ({ method }) => {
+    this.#client.fallbackNotificationHandler = async ({ method, params }) => {
       if (method === "notifications/yakitori/window-input")
         await handler.windowInput()
+      if (method === "notifications/yakitori/preview-target")
+        handler.previewTarget(params)
     }
   }
 

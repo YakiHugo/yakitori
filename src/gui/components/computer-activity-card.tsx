@@ -3,14 +3,17 @@ import {
   CircleAlert,
   Monitor,
   PanelRightOpen,
+  PictureInPicture2,
 } from "lucide-react"
 import { type ReactNode, useEffect, useId, useState } from "react"
 import { createPortal } from "react-dom"
 import {
   type ComputerAppContext,
   type ComputerCaptureImage,
+  isComputerToolEntry,
   latestComputerImage,
 } from "../computer-activity.ts"
+import type { ComputerBatch } from "../conversation-activity.ts"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
@@ -19,6 +22,11 @@ import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { presentComputerBatch } from "../tool-presentation.ts"
 import { sweepActivityLabel } from "./activity-motion.ts"
 import { useComputerActivityContext } from "./computer-activity-context.ts"
+import {
+  dockPicture,
+  floatPicture,
+  supportsComputerPicture,
+} from "./computer-picture.tsx"
 import { useConversationScope } from "./conversation-scope.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
@@ -28,14 +36,16 @@ import "./computer-activity-card.css"
 type ToolEntry = Extract<ExecutionEntry, { readonly kind: "tool" }>
 
 export function ComputerActivityCard({
-  entries,
+  entries: items,
+  current = false,
   children,
   computerContext: computerContextOverride,
   apiBase: apiBaseOverride,
   sidePanelOpen: sidePanelOpenOverride,
   onOpenSidePanel,
 }: Readonly<{
-  entries: readonly [ToolEntry, ...ToolEntry[]]
+  entries: ComputerBatch
+  current?: boolean
   children: ReactNode
   computerContext?: ComputerAppContext | undefined
   apiBase?: string | undefined
@@ -43,6 +53,10 @@ export function ComputerActivityCard({
   onOpenSidePanel?: (() => void) | undefined
 }>) {
   const { t } = useTranslation()
+  const entries: [ToolEntry, ...ToolEntry[]] = [
+    items[0],
+    ...items.slice(1).filter(isComputerToolEntry),
+  ]
   const scope = useConversationScope()
   const contextFromTree = useComputerActivityContext()
   const computerContext = computerContextOverride ?? contextFromTree
@@ -76,10 +90,17 @@ export function ComputerActivityCard({
     })
   }
 
-  const summary = presentComputerBatch(entries, t, computerContext)
+  const summary = presentComputerBatch(entries, t, computerContext, current)
   const animateHeadline = summary.active && !stepsOpen
   const latestImage = latestComputerImage(entries, apiBase, t)
   const variant = summary.active ? "preview" : "summary"
+  const follow =
+    summary.active && scope.sessionId
+      ? {
+          apiBase,
+          subject: { sessionId: scope.sessionId, turnId: entries[0].turnId },
+        }
+      : undefined
   const status = summary.failed
     ? "failed"
     : summary.interrupted
@@ -91,6 +112,10 @@ export function ComputerActivityCard({
   const openPanel = () => {
     if (onOpenSidePanel) {
       onOpenSidePanel()
+      return
+    }
+    if (follow) {
+      dockPicture(follow)
       return
     }
     useWorkspaceStore.getState().addTab("computer")
@@ -179,6 +204,17 @@ export function ComputerActivityCard({
               />
             </CollapsibleTrigger>
 
+            {follow && supportsComputerPicture() && (
+              <button
+                type="button"
+                className="computer-card-action"
+                aria-label={t("Open picture-in-picture")}
+                title={t("Open picture-in-picture")}
+                onClick={() => void floatPicture(follow)}
+              >
+                <PictureInPicture2 aria-hidden="true" className="size-4" />
+              </button>
+            )}
             {!sidePanelOpen ? (
               <button
                 type="button"
@@ -192,23 +228,13 @@ export function ComputerActivityCard({
             ) : null}
           </div>
 
-          {variant === "preview" &&
-          (sidePanelOpen || latestImage !== undefined) ? (
+          {variant === "preview" && latestImage !== undefined ? (
             <div className="computer-card-preview-shell">
-              {sidePanelOpen ? (
-                <div className="computer-card-sidepanel-placeholder">
-                  <Monitor aria-hidden="true" className="size-4 opacity-70" />
-                  <span>
-                    {t("Computer live view is open in the side panel")}
-                  </span>
-                </div>
-              ) : latestImage !== undefined ? (
-                <CrossfadePreviewFrame
-                  image={latestImage}
-                  label={t("View computer screenshot")}
-                  onOpen={() => setLightboxImage(latestImage)}
-                />
-              ) : null}
+              <CrossfadePreviewFrame
+                image={latestImage}
+                label={t("View computer screenshot")}
+                onOpen={() => setLightboxImage(latestImage)}
+              />
             </div>
           ) : null}
         </div>

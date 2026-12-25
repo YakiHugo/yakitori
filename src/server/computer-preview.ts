@@ -1,8 +1,10 @@
 import type { ObjectToolResult } from "../runtime/extensions/mcp-client.ts"
 import type {
+  ComputerFollowResult,
   ComputerPreviewCatalog,
   ComputerPreviewFrame,
   ComputerPreviewTarget,
+  ComputerPreviewWindow,
 } from "../protocol/computer-preview.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
 import {
@@ -264,6 +266,31 @@ export class ComputerPreviewService {
       }
       return { targets }
     })
+  }
+
+  async follow(
+    owner: ComputerPreviewOwner,
+    current: () => ComputerPreviewWindow | null | undefined,
+  ): Promise<ComputerFollowResult> {
+    const window = current()
+    if (!window) return { state: window === null ? "waiting" : "ended" }
+    // The turn may have yielded, ended or switched windows while
+    // ScreenCaptureKit was working. Never send the obsolete pixels.
+    try {
+      const frame = await this.capture(owner, window.target)
+      if (current()?.target === window.target)
+        return { state: "ready", app: window.app, frame }
+    } catch (cause) {
+      if (
+        !(
+          cause instanceof ComputerPreviewError ||
+          cause instanceof McpConnectionError
+        ) ||
+        current()?.target === window.target
+      )
+        throw cause
+    }
+    return { state: current() === undefined ? "ended" : "waiting" }
   }
 
   async capture(

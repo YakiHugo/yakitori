@@ -17,6 +17,7 @@ import {
 import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
+import { registerComputerPicture } from "./computer-picture.ts"
 import { registerCompletionNotifications } from "./completion-notifications.ts"
 import { registerDockAttention } from "./dock-attention.ts"
 import {
@@ -542,7 +543,7 @@ async function openMainWindow(
     if (testBackground) window.showInactive()
     else window.show()
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  registerComputerPicture(window, allowedOrigin)
   window.webContents.ipc.on("yakitori:locale", (event, value: unknown) => {
     if (event.senderFrame !== window.webContents.mainFrame) return
     if (value === "zh-CN" || value === "en") locale = value
