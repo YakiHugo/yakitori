@@ -26,6 +26,7 @@ import {
   type UserShellEnv,
 } from "../runtime/index.ts"
 import type { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
+import type { McpCatalog } from "../runtime/extensions/mcp-catalog.ts"
 import type { SkillsSource } from "../runtime/extensions/skills.ts"
 import type { ThreadCollaboration } from "../runtime/thread-collaboration.ts"
 import { rolloutAssetUrl } from "../protocol/asset-url.ts"
@@ -83,6 +84,7 @@ export function createSessionTurnFactory({
   assetBaseUrl,
   approvalPolicy,
   mcpManagers,
+  mcpCatalog,
   sessionConfigurationPublishers,
   sessionTitle,
 }: {
@@ -112,6 +114,7 @@ export function createSessionTurnFactory({
   assetBaseUrl: string | undefined
   approvalPolicy: ApprovalPolicy
   mcpManagers: Map<string, McpConnectionManager>
+  mcpCatalog: McpCatalog
   sessionConfigurationPublishers: Map<string, () => Promise<void>>
   sessionTitle: ReturnType<typeof createSessionTitleGenerator> | undefined
 }) {
@@ -218,6 +221,7 @@ export function createSessionTurnFactory({
         : createMcpExtension({
             registry: toolRegistry,
             connection: {
+              catalog: mcpCatalog,
               isNativeComputerUseConfig,
               authProvider: (name, config) =>
                 "url" in config ? mcpOAuth.provider(name, config) : undefined,

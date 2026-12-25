@@ -13,7 +13,10 @@ import type {
   McpServerConfig,
 } from "../runtime/extensions/mcp-connection-manager.ts"
 import { toolCatalog } from "../runtime/extensions/mcp-connection-manager.ts"
-import { catalogFingerprint } from "../runtime/extensions/mcp-catalog.ts"
+import {
+  catalogFingerprint,
+  type McpCatalog,
+} from "../runtime/extensions/mcp-catalog.ts"
 import { isMcpToolEnabled } from "../runtime/extensions/mcp-config.ts"
 import {
   McpClient,
@@ -52,6 +55,7 @@ function configurableTools(name: string, tools: readonly McpToolSummary[]) {
 }
 
 export function createMcpService(options: {
+  catalog?: McpCatalog
   oauth: McpOAuth
   managers: ReadonlyMap<string, McpConnectionManager>
   activateSession?(sessionId: string): Promise<void>
@@ -120,6 +124,7 @@ export function createMcpService(options: {
     )
     try {
       const descriptions = await client.start()
+      options.catalog?.remember(name, config, client, descriptions)
       const tools = toolCatalog(descriptions, client)
       const { protocolVersion } = client.diagnostics
       checks.set(key, {
@@ -129,6 +134,7 @@ export function createMcpService(options: {
       return { tools: configurableTools(name, tools) }
     } catch (cause) {
       if (cause instanceof McpConnectionError) {
+        options.catalog?.invalidate(name, config)
         checks.set(key, { at: Date.now(), error: cause.message })
         throw new McpServiceError(cause.message, { cause })
       }
@@ -193,7 +199,10 @@ export function createMcpService(options: {
               running[0] ??
               matches.find((m) => m.state === "failed") ??
               matches[0]
-            const raw = current?.catalog
+            const saved = current?.catalog
+              ? undefined
+              : await options.catalog?.lookup(name, config)
+            const raw = current?.catalog ?? (saved && toolCatalog(saved.tools))
             const catalog = raw && configurableTools(name, raw)
             const lastCheck = checks.get(checkKey(name, config))
             const diagnostics =

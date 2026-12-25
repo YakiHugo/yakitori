@@ -42,7 +42,7 @@ export function createMcpExtension(
   ) => {
     if (closing !== undefined) throw new Error("MCP extension is closed.")
     const fingerprint = JSON.stringify(configs)
-    if (fingerprint === configuration) return
+    if (fingerprint === configuration && !manager.needsCatalogRefresh()) return
     await manager.update(configs, signal)
     configuration = fingerprint
   }
@@ -64,7 +64,7 @@ export function createMcpExtension(
         return {
           name,
           ...("url" in config ? { url: config.url } : {}),
-          available: current?.state === "ready",
+          available: current?.state === "ready" || current?.state === "idle",
           ...(current?.error === undefined ? {} : { reason: current.error }),
         }
       })
