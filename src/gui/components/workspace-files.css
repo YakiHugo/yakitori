@@ -51,6 +51,22 @@
   font-size: 10px;
 }
 
+.file-preview-open-external {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.file-preview-open-external:hover {
+  background: var(--accent);
+}
+
 .file-preview-toolbar {
   display: flex;
   flex-shrink: 0;
@@ -98,7 +114,8 @@
   padding-top: 8px;
 }
 
-.workspace-file-preview[data-image-stage] .file-preview-viewport {
+.workspace-file-preview[data-image-stage] .file-preview-viewport,
+.file-preview-viewport:has(.html-preview) {
   padding-top: 0;
 }
 

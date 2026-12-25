@@ -159,7 +159,6 @@ it("shows rendered HTML in an isolated frame and retains its source view", async
     />,
   )
   const frame = await screen.findByTitle("HTML file preview")
-  expect(frame.getAttribute("sandbox")).toBe("")
   expect(frame.getAttribute("srcdoc")).toContain("<h1>Local page</h1>")
   await user.click(screen.getByRole("button", { name: "Source" }))
   expect(

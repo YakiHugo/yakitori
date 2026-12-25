@@ -282,6 +282,7 @@ export const zhCNWorkspace = {
   "Open {0}": "打开 {0}",
   "Open a conversation to view its subagents.": "打开对话后即可查看其子代理。",
   "Open an agent to follow its progress.": "打开代理以查看其进度。",
+  "Open externally": "在外部打开",
   "Open file": "打开文件",
   "Open page": "打开网页",
   "Open PDF": "打开 PDF",
@@ -301,8 +302,6 @@ export const zhCNWorkspace = {
   "Possibly cached": "可能已缓存",
   "Presentation preview is partial.": "仅预览部分演示文稿。",
   Preview: "预览",
-  "Preview is incomplete. Missing markup may affect the layout.":
-    "预览不完整，缺少的标记可能影响布局。",
   "Preview target": "预览目标",
   "Preview truncated.": "预览已截断。",
   "Previous page": "上一页",
@@ -349,8 +348,6 @@ export const zhCNWorkspace = {
   Screenshot: "屏幕截图",
   "Screenshots from computer actions will appear here.":
     "电脑操作的截图会显示在这里。",
-  "Scripts and external resources are blocked. Links may navigate inside the preview.":
-    "脚本和外部资源已被阻止。链接可以在预览中打开。",
   "Select a project or conversation to view this skill.":
     "选择一个项目或对话以查看此技能。",
   "Selected file changes": "所选文件的变更",

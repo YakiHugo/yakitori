@@ -975,6 +975,102 @@ test("Markdown images load local, inline and HTTP sources during streaming and a
   await verify()
 })
 
+test("HTML file links preview the full document even after jumping to a source line", async ({
+  page,
+  renderingApp,
+}) => {
+  const path = join(renderingApp.workspace, "sidebar-motion-demo.html")
+  await writeFile(
+    path,
+    [
+      '<!doctype html><html lang="zh-CN"><head><style>',
+      "h1 { display: none }",
+      ...Array(550).fill("/* layout */"),
+      'html[lang="zh-CN"] body.demo h1 { display: block }',
+      '</style></head><body class="demo">',
+      `${" ".repeat(2500)}<h1>Sidebar motion</h1>${" ".repeat(2500)}`,
+      "</body></html>",
+    ].join("\n"),
+  )
+  const url = pathToFileURL(path).href
+  const prompt = "Show the sidebar demo."
+  await renderingApp.send(prompt)
+  await renderingApp.append(prompt, `[Demo](${url}) · [Markup](${url}#L555)`)
+  await renderingApp.finish(prompt)
+  const response = page.getByRole("region", { name: "Response", exact: true })
+  await response.getByRole("link", { name: "Demo", exact: true }).click()
+  const heading = page
+    .frameLocator('iframe[title="HTML file preview"]')
+    .getByRole("heading", { name: "Sidebar motion" })
+  await expect(heading).toBeVisible()
+  await response.getByRole("link", { name: "Markup", exact: true }).click()
+  await expect(
+    page.locator('tr[data-line="555"][data-highlighted="true"]'),
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Preview", exact: true }).click()
+  await expect(heading).toBeVisible()
+})
+
+test("HTML demos run inline and external code without access to the conversation", async ({
+  page,
+  renderingApp,
+}) => {
+  const origin = new URL(renderingApp.imageURL).origin
+  const requests: { cookie?: string; referer?: string }[] = []
+  await page
+    .context()
+    .addCookies([{ url: origin, name: "session", value: "private" }])
+  await page.route(`${origin}/demo.*`, async (route) => {
+    const { cookie, referer } = await route.request().allHeaders()
+    requests.push({ ...(cookie && { cookie }), ...(referer && { referer }) })
+    await route.fulfill(
+      route.request().url().endsWith(".css")
+        ? { contentType: "text/css", body: "button { display: block }" }
+        : {
+            contentType: "text/javascript",
+            body: `document.querySelector("button").onclick = () => {
+              document.querySelector("output").textContent = window.playLabel
+            }`,
+          },
+    )
+  })
+  await writeFile(
+    join(renderingApp.workspace, "label.js"),
+    `window.playLabel = "Playing"`,
+  )
+  await writeFile(
+    join(renderingApp.workspace, "local.css"),
+    "output { visibility: visible }",
+  )
+  await writeFile(
+    join(renderingApp.workspace, "interactive.htm"),
+    `<!doctype html><style>button { display: none } output { visibility: hidden }</style>
+    <link rel="stylesheet" href="${origin}/demo.css">
+    <link rel="stylesheet" href="local.css">
+    <script src="./label.js"></script>
+    <button>Loading</button><output>Paused</output>
+    <script>
+      let isolated = false
+      try { parent.document.body } catch { isolated = true }
+      if (isolated && !window.yakitoriDesktop && window.origin === "null")
+        document.querySelector("button").textContent = "Play demo"
+    </script>
+    <script src="${origin}/demo.js"></script>`,
+  )
+  const prompt = "Open the interactive demo."
+  await renderingApp.send(prompt)
+  await renderingApp.append(prompt, "[Interactive demo](interactive.htm)")
+  await renderingApp.finish(prompt)
+  await page.getByRole("link", { name: "Interactive demo" }).click()
+  const frame = page.frameLocator('iframe[title="HTML file preview"]')
+  await expect(frame.locator("output")).toBeVisible()
+  await frame.getByRole("button", { name: "Play demo" }).click()
+  await expect(frame.locator("output")).toHaveText("Playing")
+  await page.getByRole("textbox", { name: "Message the Mate" }).focus()
+  await expect(frame.locator("output")).toHaveText("Playing")
+  expect(requests).toEqual([{}, {}])
+})
+
 test("Markdown file previews resolve images relative to the document directory", async ({
   page,
   renderingApp,
