@@ -60,7 +60,7 @@ export function directComputerOpener(
       begin(
         turnId: string,
         emit: (event: EngineEvent) => void,
-        interrupt: () => Promise<void>,
+        interrupt: (reason?: string) => Promise<void>,
       ) {
         computer.beginTurn({
           turnId,
