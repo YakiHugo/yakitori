@@ -85,6 +85,7 @@ export function createMcpConnectionManager(
     onBackgroundError?: (error: unknown) => void
     onElicitation?: McpElicitationHandler
     isNativeComputerUseConfig?: (config: McpServerConfig) => boolean
+    onWindowInput?: (turnId: string) => Promise<void>
     authProvider?: (
       name: string,
       config: McpServerConfig,
@@ -367,6 +368,9 @@ export function createMcpConnectionManager(
     }
     let initialized = false
     let refreshPending = false
+    const nativeComputer =
+      name === computerUseServerName &&
+      options.isNativeComputerUseConfig?.(config) === true
     let turnEndTool: McpToolDescription | undefined
     const markUsed = (context: ToolExecutionContext) => {
       if (!turnEndTool || turnCleanups.has(client)) return
@@ -376,7 +380,15 @@ export function createMcpConnectionManager(
       // Hold the exact connection until cleanup even if config changes retire
       // it between steps. A replacement connection cannot release its state.
       client.retain()
+      const turnId = context.turnId
+      if (nativeComputer && turnId)
+        client.onComputerEvents({
+          async windowInput() {
+            await options.onWindowInput?.(turnId)
+          },
+        })
       turnCleanups.set(client, async () => {
+        if (nativeComputer) client.onComputerEvents(undefined)
         try {
           const result = await call(hook.input(context))
           if (result.isError)
@@ -397,8 +409,7 @@ export function createMcpConnectionManager(
         config,
         names,
         markUsed,
-        name === computerUseServerName &&
-          options.isNativeComputerUseConfig?.(config) === true,
+        nativeComputer,
         (tool) => client.bindTool(tool),
       )
       const mapped = options.mapTools?.(name, available, config) ?? available

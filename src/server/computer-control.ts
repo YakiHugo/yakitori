@@ -1,7 +1,9 @@
+import { windowInputReason } from "../protocol/turn-recovery.ts"
+
 export type ComputerUseOwner = Readonly<{
   sessionId: string
   turnId: string
-  interrupt(): Promise<void>
+  interrupt(reason?: string): Promise<void>
   released: Promise<void>
 }>
 
@@ -14,6 +16,7 @@ export class ComputerControl {
   // A completed observation leaves an input ticket on that turn's native
   // helper. It does not exclude other turns, but takeover must retire it.
   readonly #observingTurns = new Set<ComputerUseOwner>()
+  readonly #yielded = new WeakSet<ComputerUseOwner>()
   #owner: ComputerUseOwner | undefined
   #takenOver = false
   #disconnected = false
@@ -56,10 +59,12 @@ export class ComputerControl {
     | "computer_busy"
     | "computer_taken_over"
     | "computer_disconnected"
+    | "computer_user_input"
     | "computer_cleanup_pending"
     | undefined {
     if (this.#takenOver) return "computer_taken_over"
     if (this.#disconnected) return "computer_disconnected"
+    if (this.#yielded.has(owner)) return "computer_user_input"
     if (this.#cleanupPending) return "computer_cleanup_pending"
     if (this.#owner && this.#owner !== owner) return "computer_busy"
     if (operation === "observe") {
@@ -78,6 +83,19 @@ export class ComputerControl {
       throw new Error("Computer observation has no active reader.")
     if (count === 1) this.#readers.delete(owner)
     else this.#readers.set(owner, count - 1)
+  }
+
+  async yieldWindow(owner: ComputerUseOwner): Promise<void> {
+    if (
+      this.#takenOver ||
+      this.#yielded.has(owner) ||
+      (this.#owner !== owner && !this.#observingTurns.has(owner))
+    )
+      return
+    // Seal this turn before cancellation. Other sessions and the connection
+    // stay live, and the existing lease still covers native cleanup.
+    this.#yielded.add(owner)
+    await owner.interrupt(windowInputReason)
   }
 
   markCleanupPending(owner: ComputerUseOwner): void {

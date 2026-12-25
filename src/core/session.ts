@@ -14,7 +14,7 @@ import type {
 import { createInputId, createTurnId } from "../kernel/ids.ts"
 import type { ModelOutputPresentation } from "../protocol/model-output.ts"
 import { answerTextParts } from "../protocol/model-output.ts"
-import { canResumeTurn } from "../protocol/turn-recovery.ts"
+import { canResumeTurn, windowInputReason } from "../protocol/turn-recovery.ts"
 import { ContextManager, type ContextSnapshot } from "./context-manager.ts"
 import { SessionJournal } from "./session-journal.ts"
 import type {
@@ -971,6 +971,7 @@ export class Session {
     await this.#contextMutationTail
 
     if (outcome.type === "interrupted") {
+      const windowInput = active.interruptReason === windowInputReason
       const interruption: ResponseItemEnvelope = {
         id: createInputId(),
         turnId: active.input.submissionId,
@@ -980,7 +981,9 @@ export class Session {
           content: [
             {
               type: "text",
-              text: "The previous turn was interrupted. Tools or commands may have partially executed, and background processes may still be running. Check their current state before repeating actions.",
+              text: windowInput
+                ? "The user started operating the target window. The previous turn paused and its input tickets expired. When asked to continue, obtain a fresh observation of the intended window and check which effects already happened. Skip completed actions. Never replay an input or batch from the interrupted turn."
+                : "The previous turn was interrupted. Tools or commands may have partially executed, and background processes may still be running. Check their current state before repeating actions.",
             },
           ],
         },
@@ -992,6 +995,7 @@ export class Session {
             type: "turn_completed",
             turnId: active.input.submissionId,
             outcome: "interrupted",
+            ...(windowInput && { interruptionReason: windowInputReason }),
             ...(active.usage === undefined ? {} : { usage: active.usage }),
             ...(active.metrics === undefined
               ? {}

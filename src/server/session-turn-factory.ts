@@ -235,6 +235,11 @@ export function createSessionTurnFactory({
             connection: {
               catalog: mcpCatalog,
               isNativeComputerUseConfig,
+              async onWindowInput(turnId) {
+                const owner = activeComputerTurn
+                if (owner?.turnId === turnId)
+                  await computerControl.yieldWindow(owner)
+              },
               authProvider: (name, config) =>
                 "url" in config ? mcpOAuth.provider(name, config) : undefined,
               onElicitation: (request, signal) => {
@@ -483,7 +488,8 @@ export function createSessionTurnFactory({
             const owner: ComputerUseOwner = {
               ...identity,
               released: released.promise,
-              interrupt: () => interrupt("User took over the computer."),
+              interrupt: (reason) =>
+                interrupt(reason ?? "User took over the computer."),
             }
             desktopBrowser?.track(identity, () =>
               interrupt("User took over the browser tab."),
