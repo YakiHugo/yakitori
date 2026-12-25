@@ -86,6 +86,7 @@ export function createMcpConnectionManager(
     onElicitation?: McpElicitationHandler
     isNativeComputerUseConfig?: (config: McpServerConfig) => boolean
     onWindowInput?: (turnId: string) => Promise<void>
+    onPreviewTarget?: (turnId: string, params: unknown) => void
     authProvider?: (
       name: string,
       config: McpServerConfig,
@@ -386,6 +387,7 @@ export function createMcpConnectionManager(
           async windowInput() {
             await options.onWindowInput?.(turnId)
           },
+          previewTarget: (params) => options.onPreviewTarget?.(turnId, params),
         })
       turnCleanups.set(client, async () => {
         if (nativeComputer) client.onComputerEvents(undefined)

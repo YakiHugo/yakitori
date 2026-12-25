@@ -244,6 +244,11 @@ export function createSessionTurnFactory({
                 if (owner?.turnId === turnId)
                   await computerControl.yieldWindow(owner)
               },
+              onPreviewTarget(turnId, params) {
+                const owner = activeComputerTurn
+                if (owner?.turnId === turnId)
+                  computerControl.setPreviewTarget(owner, params)
+              },
               authProvider: (name, config) =>
                 "url" in config ? mcpOAuth.provider(name, config) : undefined,
               onElicitation: (request, signal) => {
@@ -499,7 +504,9 @@ export function createSessionTurnFactory({
               interrupt("User took over the browser tab."),
             )
             activeComputerTurn = owner
+            computerControl.trackPreview(owner)
             const releaseComputer = async () => {
+              computerControl.endPreview(owner)
               try {
                 // Read-only native sessions retain observation tickets as well.
                 // The MCP manager only cleans up connections actually used.

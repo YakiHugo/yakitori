@@ -116,6 +116,7 @@ export function createAcpComputer(
     const released = Promise.withResolvers<void>()
     void released.promise.catch(() => {})
     const owner: ComputerUseOwner = { ...turn, released: released.promise }
+    control.trackPreview(owner)
     const pending = new Set<Promise<CallToolResult>>()
     const epoch = control.epoch
     let used: McpClient | undefined
@@ -183,6 +184,8 @@ export function createAcpComputer(
                 used = helper
                 helper.onComputerEvents({
                   windowInput: () => control.yieldWindow(owner),
+                  previewTarget: (params) =>
+                    control.setPreviewTarget(owner, params),
                 })
               }
               return helper.bindObjectTool(tool)(input, signal)
@@ -206,6 +209,7 @@ export function createAcpComputer(
     }
     async function release() {
       stopped.abort()
+      control.endPreview(owner)
       used?.onComputerEvents(undefined)
       await Promise.allSettled(pending)
       try {
