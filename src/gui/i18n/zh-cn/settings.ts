@@ -502,6 +502,7 @@ export const zhCNSettings = {
   "Got it": "知道了",
   Images: "图片",
   Import: "导入",
+  "History not fetched yet": "尚未获取历史会话",
   "Import {0} account": "导入 {0} 账号",
   "Import account": "导入账号",
   "Import existing account…": "导入已有账号…",
@@ -592,6 +593,7 @@ export const zhCNSettings = {
   "Paste a Yakitori provider connection as JSON: configuration plus an optional apiKey. Empty models fetch the service's catalog.":
     "粘贴 Yakitori 连接配置的 JSON，其中包含 configuration 和可选的 apiKey。留空 models 将自动获取服务商的模型列表。",
   "Paste your API key": "粘贴你的 API 密钥",
+  "Plan usage off": "未授权套餐",
   "Permission was not granted. Allow notifications in your browser’s site settings.":
     "尚未获得通知权限。请在浏览器的网站设置中允许通知。",
   "Personal or Work": "个人或工作",
@@ -626,6 +628,7 @@ export const zhCNSettings = {
   "Reconnect this account to manage its models.":
     "重新连接此账号即可管理其模型。",
   "Recorded in Yakitori ·": "Yakitori 记录 ·",
+  Refresh: "刷新",
   Relays: "代理服务",
   Remove: "移除",
   "Remove provider": "移除服务商",
@@ -669,6 +672,7 @@ export const zhCNSettings = {
   "Signed in · plan usage not enabled": "已登录 · 尚未授权使用套餐",
   "Signed in. ChatGPT plan usage wasn’t enabled.":
     "已登录。尚未授权使用 ChatGPT 套餐。",
+  "Signed out": "已退出",
   "Signed out on this device": "已在此设备上退出",
   "Source / model": "来源 / 模型",
   "Starting ChatGPT sign-in…": "正在启动 ChatGPT 登录…",

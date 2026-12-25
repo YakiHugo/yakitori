@@ -39,10 +39,7 @@ export function GeneralSettingsSection() {
   return (
     <>
       <div className="settings-group">
-        <SettingRow
-          title={t("Language")}
-          description={t("Choose the language used in the app.")}
-        >
+        <SettingRow title={t("Language")}>
           <Select
             aria-label={t("Language")}
             value={preferences.language}
@@ -55,10 +52,7 @@ export function GeneralSettingsSection() {
           />
         </SettingRow>
         {window.yakitoriDesktop?.voice && (
-          <SettingRow
-            title={t("Dictation language")}
-            description={t("Language spoken when dictating a message.")}
-          >
+          <SettingRow title={t("Dictation language")}>
             <Select
               aria-label={t("Dictation language")}
               value={preferences.dictationLanguage}
@@ -73,10 +67,7 @@ export function GeneralSettingsSection() {
             />
           </SettingRow>
         )}
-        <SettingRow
-          title={t("Appearance")}
-          description={t("Choose a theme, or follow your system.")}
-        >
+        <SettingRow title={t("Appearance")}>
           <Select
             aria-label={t("Appearance")}
             value={preferences.appearance}
@@ -285,10 +276,7 @@ export function NotificationSettingsSection() {
   return (
     <>
       <div className="settings-group">
-        <SettingRow
-          title={t("When work finishes")}
-          description={t("Notify when a conversation finishes successfully.")}
-        >
+        <SettingRow title={t("When work finishes")}>
           <Select
             aria-label={t("When work finishes")}
             value={preferences.notificationMode}
@@ -300,10 +288,7 @@ export function NotificationSettingsSection() {
             ]}
           />
         </SettingRow>
-        <SettingRow
-          title={t("Notification sound")}
-          description={t("Play a sound with system notifications.")}
-        >
+        <SettingRow title={t("Notification sound")}>
           <input
             type="checkbox"
             role="switch"
@@ -444,12 +429,16 @@ function SettingRow({
   title,
   description,
   children,
-}: Readonly<{ title: string; description: string; children: ReactNode }>) {
+}: Readonly<{
+  title: string
+  description?: string | undefined
+  children: ReactNode
+}>) {
   return (
     <div className="settings-row">
       <div>
         <h4>{title}</h4>
-        <p>{description}</p>
+        {description ? <p>{description}</p> : null}
       </div>
       {children}
     </div>

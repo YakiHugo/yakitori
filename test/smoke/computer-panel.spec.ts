@@ -59,7 +59,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     client = createAppRpcClient({ apiBase: new URL(page.url()).origin })
     const status = await client.request("computer/connect", {})
     expect(status.tools).toEqual(["observe", "input", "app"])
-    await expect(page.getByText("Ready for your next message")).toBeVisible()
+    await expect(page.getByText("Ready", { exact: true })).toBeVisible()
     await client.request("computer/disconnect", {})
     await expect(
       page.getByRole("button", { name: "Connect computer" }),

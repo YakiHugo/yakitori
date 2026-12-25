@@ -43,7 +43,7 @@ function WelcomeEngineSettings({
   const full = favorites.length === maxWelcomeEngines
   return (
     <section className="mb-6" aria-label={t("Favorite engines")}>
-      <div className="mb-2 flex items-center gap-2">
+      <div className="mb-3 flex items-center gap-2">
         <h3 className="text-sm font-medium">{t("Favorite engines")}</h3>
         <span className="text-xs tabular-nums text-muted-foreground">
           {favorites.length} / {maxWelcomeEngines}
@@ -58,16 +58,6 @@ function WelcomeEngineSettings({
           </button>
         )}
       </div>
-      <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-        {full && available.length > maxWelcomeEngines
-          ? t(
-              "Deselect a favorite to replace it. All engines are in the new session dropdown.",
-            )
-          : t(
-              "Show up to {0} favorites on the new session page. Choose any other engine from the dropdown.",
-              maxWelcomeEngines,
-            )}
-      </p>
       <div className="flex flex-wrap gap-2">
         {available.map((engine) => {
           const active = favorites.includes(engine)
@@ -124,27 +114,77 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
     configVersion: string
     agentVersion: string | undefined
   }>()
-  const withVersion = (status: string, version: string | undefined) =>
-    version ? `${status} · ${t("Reported version: {0}", version)}` : status
-  const status = (engine: EngineDescriptor | undefined) => {
+  const statusInfo = (
+    engine: EngineDescriptor | undefined,
+  ):
+    | {
+        tone: "ready" | "attention" | "muted"
+        label: string
+        version?: string | undefined
+      }
+    | undefined => {
     if (!engine) return
-    if (!engine.available) return t("Disabled")
-    if (refreshing.has(engine.id)) return t("Checking models…")
-    if (engine.requiresSignIn) return t("Sign-in required")
+    if (!engine.available) return { tone: "muted", label: t("Disabled") }
+    if (refreshing.has(engine.id))
+      return { tone: "muted", label: t("Checking models…") }
+    if (engine.requiresSignIn)
+      return { tone: "attention", label: t("Sign-in required") }
     if (engine.catalog?.status === "ready")
-      return withVersion(t("Models ready"), engine.catalog.agentVersion)
-    if (engine.catalog?.status === "stale") return t("Models out of date")
+      return {
+        tone: "ready",
+        label: t("Models ready"),
+        version: engine.catalog.agentVersion,
+      }
+    if (engine.catalog?.status === "stale")
+      return { tone: "attention", label: t("Models out of date") }
     if (
       verified?.id === engine.id &&
       snapshot &&
       verified.configVersion === userLayer(snapshot)?.version
     )
-      return withVersion(
-        t("ACP verified · Sign-in not checked"),
-        verified.agentVersion,
-      )
-    if (engine.googleSignIn) return t("Sign-in not checked")
-    return t("Configured")
+      return {
+        tone: "attention",
+        label: t("ACP verified · Sign-in not checked"),
+        version: verified.agentVersion,
+      }
+    if (engine.googleSignIn)
+      return { tone: "attention", label: t("Sign-in not checked") }
+    return { tone: "muted", label: t("Configured") }
+  }
+  const renderStatus = (engine: EngineDescriptor | undefined) => {
+    const info = statusInfo(engine)
+    if (!info) return null
+    const dotClass =
+      info.tone === "ready"
+        ? "bg-emerald-500"
+        : info.tone === "attention"
+          ? "bg-amber-500"
+          : "bg-muted-foreground/40"
+    return (
+      <p className="flex flex-wrap items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          className={`size-1.5 shrink-0 rounded-full ${dotClass}`}
+        />
+        <span
+          className={
+            info.tone === "attention"
+              ? "text-amber-700 dark:text-amber-400"
+              : undefined
+          }
+        >
+          {info.label}
+        </span>
+        {info.version ? (
+          <code
+            className="font-mono text-[11px] tabular-nums text-muted-foreground"
+            title={t("Reported version: {0}", info.version)}
+          >
+            v{info.version}
+          </code>
+        ) : null}
+      </p>
+    )
   }
   const refreshButton = (id: string) => (
     <Button
@@ -291,7 +331,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
                   />
                   <div className="min-w-0">
                     <h4>{configuration.label}</h4>
-                    <p>{status(catalog.find((engine) => engine.id === id))}</p>
+                    {renderStatus(catalog.find((engine) => engine.id === id))}
                     <p
                       className="truncate"
                       title={`${id} · ${configuration.command}`}
@@ -354,7 +394,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
                   />
                   <div>
                     <h4>{engine.label}</h4>
-                    <p>{status(engine)}</p>
+                    {renderStatus(engine)}
                     <p>
                       {engine.id} · {t("Managed by environment")}
                     </p>

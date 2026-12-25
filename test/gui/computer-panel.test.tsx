@@ -160,8 +160,7 @@ it("requires OS access before presenting a connected computer as ready, and refr
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
   await screen.findByText("Connected · macOS access required")
-  expect(screen.queryByText("Ready for your next message")).toBeNull()
-  expect(screen.queryByText(/Describe the app and task/)).toBeNull()
+  expect(screen.queryByText("Ready")).toBeNull()
   current = {
     ...status,
     permissions: { accessibility: true, screenRecording: true },
@@ -169,8 +168,7 @@ it("requires OS access before presenting a connected computer as ready, and refr
   fireEvent.click(
     screen.getByRole("button", { name: "Refresh computer connection" }),
   )
-  await screen.findByText("Ready for your next message")
+  await screen.findByText("Ready")
   expect(screen.queryByText("Connected · macOS access required")).toBeNull()
   expect(screen.queryByText(/If macOS requests access/)).toBeNull()
-  expect(screen.getByText(/Describe the app and task/)).toBeDefined()
 })

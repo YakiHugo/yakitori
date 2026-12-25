@@ -290,13 +290,29 @@
 }
 
 .settings-section-heading [data-power] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 400;
   color: var(--muted-foreground);
 }
 
+.settings-section-heading [data-power]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.75;
+}
+
 .settings-section-heading [data-power="awake"] {
   color: light-dark(#106945, #78dbb3);
+}
+
+.settings-section-heading [data-power="awake"]::before {
+  opacity: 1;
 }
 
 .settings-section-heading [data-power="unavailable"] {

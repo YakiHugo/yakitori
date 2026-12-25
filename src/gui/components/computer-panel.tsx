@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Monitor, RefreshCw, Unplug } from "lucide-react"
+import { LoaderCircle, Monitor, RefreshCw, Unplug } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   type ComputerUseStatus,
@@ -173,16 +173,25 @@ export function ComputerPanel({
         </button>
       </div>
       <div className="flex flex-col gap-5 p-5">
-        <div className="flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-xl border bg-muted/40">
-            <Monitor size={21} strokeWidth={1.5} />
-          </div>
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="grid size-10 place-items-center rounded-xl border bg-muted/40">
+              <Monitor size={21} strokeWidth={1.5} />
+            </div>
             <h3 className="text-sm font-medium">{t("Computer use")}</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("Work with apps on your Mac")}
-            </p>
           </div>
+          {status?.connected && !takingOver && ready && (
+            <span
+              role="status"
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-emerald-500"
+              />
+              {t("Ready")}
+            </span>
+          )}
         </div>
         {externalSession !== undefined && status?.connected && !takingOver && (
           <p className="text-xs leading-relaxed text-muted-foreground">
@@ -199,13 +208,6 @@ export function ComputerPanel({
                   : t(
                       "Computer tools unavailable in this session. Check the engine settings and start a new session after connecting.",
                     )}
-          </p>
-        )}
-        {externalSession === undefined && ready && !takingOver && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t(
-              "Let Yakitori inspect apps, click, type, and verify what happens on screen. Describe the app and task in your conversation to get started.",
-            )}
           </p>
         )}
         {status?.message && (
@@ -262,25 +264,20 @@ export function ComputerPanel({
             )}
           </p>
         )}
-        {status?.connected &&
-          !takingOver &&
-          (externalSession === undefined || !ready) && (
-            <div className="space-y-3 border-t pt-4">
-              <p className="flex items-center gap-2 text-xs">
-                {ready && <Check size={14} />}
-                {ready
-                  ? t("Ready for your next message")
-                  : t("Connected · macOS access required")}
+        {status?.connected && !takingOver && !ready && (
+          <div className="space-y-3 border-t pt-4">
+            <p className="flex items-center gap-2 text-xs">
+              {t("Connected · macOS access required")}
+            </p>
+            {!status.message && (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t(
+                  "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
+                )}
               </p>
-              {!ready && !status.message && (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t(
-                    "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
-                  )}
-                </p>
-              )}
-            </div>
-          )}
+            )}
+          </div>
+        )}
         {status?.connected && !takingOver && (
           <ComputerLivePreview
             apiBase={apiBase}
