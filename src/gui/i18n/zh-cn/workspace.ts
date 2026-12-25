@@ -104,6 +104,7 @@ export const zhCNWorkspace = {
   "Choose another change scope to continue reviewing.":
     "选择另一个变更范围以继续查看。",
   "Clear file filter": "清除文件筛选",
+  "Clear filter": "清除筛选",
   "Clear goal": "清除目标",
   Close: "关闭",
   "Collapse excerpt": "收起摘录",
@@ -303,6 +304,7 @@ export const zhCNWorkspace = {
     "CSV 内容不完整，下方仅显示完整记录。",
   "Partial JSON content. The complete structure cannot be shown.":
     "JSON 内容不完整，无法显示完整结构。",
+  "Partial listing · Find files": "仅显示部分文件 · 查找更多",
   "Pause goal": "暂停目标",
   Paused: "已暂停",
   "PDF attachment {0}": "PDF 附件 {0}",
@@ -370,6 +372,7 @@ export const zhCNWorkspace = {
   "Session metrics": "会话指标",
   "Session status": "会话状态",
   "Session telemetry": "会话性能指标",
+  "Show all changes": "查看全部变更",
   "Show changed files": "显示变更文件",
   "Side chat": "侧聊",
   "Side chat messages": "侧聊消息",

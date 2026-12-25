@@ -6,7 +6,7 @@ import {
   Search,
   X,
 } from "lucide-react"
-import { memo, useEffect, useState } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import type {
   WorkspaceFindFilesResponse,
   WorkspaceListResponse,
@@ -29,6 +29,7 @@ export function WorkspaceFileTree(props: TreeProps) {
 
 function FileTree(props: TreeProps) {
   const { t } = useTranslation()
+  const filterInputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
   const [refresh, setRefresh] = useState(0)
   const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
@@ -87,9 +88,13 @@ function FileTree(props: TreeProps) {
   return (
     <section className="workspace-file-tree" aria-label={t("Project files")}>
       <div className="file-tree-toolbar">
-        <label className="file-tree-filter">
+        <label
+          className="file-tree-filter"
+          title={t("Ignored files are excluded.")}
+        >
           <Search size={13} aria-hidden="true" />
           <input
+            ref={filterInputRef}
             aria-label={t("Find files")}
             placeholder={t("Find files…")}
             value={query}
@@ -119,7 +124,13 @@ function FileTree(props: TreeProps) {
       </div>
       <div className="file-tree-scroll">
         <ul className="file-tree-root" hidden={term !== ""}>
-          <Directory {...props} path="." name={rootName} revision={revision} />
+          <Directory
+            {...props}
+            path="."
+            name={rootName}
+            revision={revision}
+            onFocusSearch={() => filterInputRef.current?.focus()}
+          />
         </ul>
         {term !== "" ? (
           <>
@@ -151,13 +162,11 @@ function FileTree(props: TreeProps) {
                 </li>
               ))}
             </ul>
-            {result ? (
+            {result && (result.paths.length === 0 || result.truncated) ? (
               <p className="file-tree-hint">
-                {result.paths.length === 0 ? `${t("No files found.")} ` : ""}
-                {result.truncated
-                  ? `${t("More files may match. Narrow the filter.")} `
-                  : ""}
-                {t("Ignored files are excluded.")}
+                {result.paths.length === 0
+                  ? t("No files found.")
+                  : t("More files may match. Narrow the filter.")}
               </p>
             ) : null}
           </>
@@ -171,8 +180,15 @@ const Directory = memo(function Directory({
   path,
   name,
   revision,
+  onFocusSearch,
   ...props
-}: TreeProps & Readonly<{ path: string; name: string; revision: string }>) {
+}: TreeProps &
+  Readonly<{
+    path: string
+    name: string
+    revision: string
+    onFocusSearch(): void
+  }>) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(path === ".")
   const [listing, setListing] = useState<WorkspaceListResponse>()
@@ -236,6 +252,7 @@ const Directory = memo(function Directory({
                 path={entry.path}
                 name={entry.name}
                 revision={revision}
+                onFocusSearch={onFocusSearch}
               />
             ) : (
               <li key={entry.path}>
@@ -270,9 +287,14 @@ const Directory = memo(function Directory({
           ) : null}
           {listing?.truncated ? (
             <li className="file-tree-hint">
-              {t(
-                "Directory listing truncated. Use Find files to locate a file.",
-              )}
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-left underline-offset-2 hover:text-foreground hover:underline"
+                onClick={onFocusSearch}
+              >
+                <Search size={11} aria-hidden="true" />
+                {t("Partial listing · Find files")}
+              </button>
             </li>
           ) : null}
         </ul>

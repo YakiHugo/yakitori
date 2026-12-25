@@ -1,9 +1,11 @@
+import { ImageOff, LoaderCircle } from "lucide-react"
 import { createContext, useContext, useEffect, useRef, useState } from "react"
 import type { AssetResource } from "../../protocol/asset-access.ts"
 import {
   type ResolvedAssetUrl,
   resolveAssetAccess,
 } from "../lib/asset-access.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { TranscriptImage } from "./transcript-image.tsx"
 
 export const MarkdownImageInLink = createContext(false)
@@ -343,9 +345,10 @@ function ResolvedMarkdownImage({
       <span
         data-find-ignore
         title={error}
-        className="inline-flex rounded border px-2 py-1 text-sm text-muted-foreground"
+        className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs text-muted-foreground"
       >
-        {alt ? `Image unavailable · ${alt}` : "Image unavailable"}
+        <ImageOff className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>{alt ? `Image unavailable · ${alt}` : "Image unavailable"}</span>
       </span>
     )
 
@@ -361,9 +364,14 @@ function ResolvedMarkdownImage({
         ref={slotRef}
         data-find-ignore
         role="status"
-        className="text-sm text-muted-foreground"
+        className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
       >
-        Loading image{alt ? ` · ${alt}` : ""}…
+        <LoaderCircle
+          ref={spinActivityIcon}
+          className="size-3.5 shrink-0"
+          aria-hidden="true"
+        />
+        <span>Loading image{alt ? ` · ${alt}` : ""}…</span>
       </span>
     )
 

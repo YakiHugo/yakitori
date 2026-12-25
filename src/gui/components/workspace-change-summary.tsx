@@ -58,21 +58,35 @@ export function ChangeFileLabel({
         T: t("Type changed"),
       } as Record<string, string>
     )[code] ?? t("Changed")
+  const glyph = code === "?" ? "U" : code || "M"
+  const tone =
+    code === "?" || code === "A"
+      ? "added"
+      : code === "D"
+        ? "deleted"
+        : code === "R" || code === "C"
+          ? "renamed"
+          : "modified"
   return (
     <span className="workspace-change-file-label">
       <span className="workspace-change-filename">{filename}</span>
       {directory ? (
         <span className="workspace-change-directory">{directory}</span>
       ) : null}
-      <span className="workspace-change-status">
-        {label}
-        {entry.originalPath ? (
-          <>
-            {" "}
-            · {entry.originalPath} → {entry.path}
-          </>
-        ) : null}
+      <span
+        className="workspace-change-glyph"
+        data-tone={tone}
+        role="img"
+        title={label}
+        aria-label={label}
+      >
+        {glyph}
       </span>
+      {entry.originalPath ? (
+        <span className="workspace-change-status">
+          {entry.originalPath} → {entry.path}
+        </span>
+      ) : null}
     </span>
   )
 }

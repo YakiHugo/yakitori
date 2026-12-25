@@ -1,9 +1,10 @@
-import { ChevronRight, Files, GitBranch } from "lucide-react"
+import { ChevronRight, Files, GitBranch, LoaderCircle } from "lucide-react"
 import { useMemo } from "react"
 import type { WorkspaceGitStats } from "../../protocol/workspace.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { ChangeStats } from "./workspace-change-summary.tsx"
 
 export function WorkspaceGitSummary({
@@ -63,8 +64,12 @@ export function WorkspaceGitSummary({
         {isNonGit ? (
           <ChevronRight size={13} className="session-summary-row-icon" aria-hidden="true" />
         ) : loading && !status ? (
-          <span role="status" className="session-summary-row-trail" aria-label={t("Loading changes…")}>
-            …
+          <span
+            role="status"
+            className="session-summary-row-trail"
+            aria-label={t("Loading changes…")}
+          >
+            <LoaderCircle ref={spinActivityIcon} size={12} aria-hidden="true" />
           </span>
         ) : totals ? (
           <ChangeStats stats={totals} />
