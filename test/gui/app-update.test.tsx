@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, expect, it, vi } from "vitest"
 import { AppUpdate } from "../../src/gui/components/app-update.tsx"
+import { AppUpdateSettings } from "../../src/gui/components/app-update-settings.tsx"
 import type {
   DesktopBuildInfo,
   DesktopUpdateBridge,
@@ -212,4 +213,60 @@ it("focuses the popover, restores focus on Escape, and dismisses outside", async
   await user.click(trigger)
   await user.click(screen.getByRole("button", { name: "Outside" }))
   expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("shows version details in settings and runs manual check, build, and install", async () => {
+  const user = userEvent.setup()
+  const { bridge, emit } = desktop({ phase: "idle", current })
+  bridge.check.mockImplementationOnce(async () => {
+    emit({ phase: "checking", current })
+    emit({
+      phase: "idle",
+      current,
+      checkedAt: "2026-11-14T12:30:00Z",
+    })
+  })
+  render(<AppUpdateSettings />)
+  expect(await screen.findByText("v0.0.0 · abcdef0")).toBeTruthy()
+  await user.click(screen.getByRole("button", { name: "Check for updates" }))
+  expect(bridge.check).toHaveBeenCalledOnce()
+  expect(screen.getByRole("status").textContent).toContain("You’re up to date")
+
+  emit({ phase: "available", current: { ...current, dirty: true }, release })
+  expect(screen.getByText("1234567")).toBeTruthy()
+  expect(screen.getByText(/Updating replaces this local build/)).toBeTruthy()
+  await user.click(screen.getByRole("button", { name: "Build update" }))
+  expect(bridge.build).toHaveBeenCalledOnce()
+
+  emit({ phase: "ready", current, release })
+  await user.click(screen.getByRole("button", { name: "Restart and update" }))
+  expect(bridge.install).toHaveBeenCalledOnce()
+})
+
+it("shows unavailable state in settings without an update action button", async () => {
+  desktop({
+    phase: "unavailable",
+    reason: "Updates are available in the installed macOS app.",
+  })
+  render(<AppUpdateSettings />)
+  expect(
+    await screen.findByText(
+      "Updates are available in the installed macOS app.",
+    ),
+  ).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull()
+})
+
+it("retries failed update checks from settings", async () => {
+  const user = userEvent.setup()
+  const { bridge } = desktop({
+    phase: "error",
+    current,
+    message: "Network offline",
+    retry: "check",
+  })
+  render(<AppUpdateSettings />)
+  expect((await screen.findByRole("alert")).textContent).toBe("Network offline")
+  await user.click(screen.getByRole("button", { name: "Retry" }))
+  expect(bridge.check).toHaveBeenCalledOnce()
 })

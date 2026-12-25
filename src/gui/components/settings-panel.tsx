@@ -14,6 +14,7 @@ import {
   type Preferences,
   usePreferencesStore,
 } from "../store/preferences-store.ts"
+import { AppUpdateSettings } from "./app-update-settings.tsx"
 import { Select } from "./ui/select.tsx"
 import "../styles/settings.css"
 
@@ -137,6 +138,7 @@ export function GeneralSettingsSection() {
           onChange={(confirmArchive) => update({ confirmArchive })}
         />
       </div>
+      <AppUpdateSettings />
       {saveFailed && (
         <p role="alert" className="text-sm text-destructive">
           {t("Your preferences could not be saved. Check available storage.")}
