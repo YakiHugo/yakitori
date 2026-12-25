@@ -1,5 +1,7 @@
 import {
   Files,
+  Folder,
+  FolderPlus,
   Maximize2,
   Minimize2,
   PanelRight,
@@ -42,7 +44,11 @@ import {
   setClientState,
   subscribeClientState,
 } from "../store/client-state-store.ts"
-import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
+import {
+  selectEngineSession,
+  startNewEngineSession,
+  useEngineStore,
+} from "../store/engine-store.ts"
 import {
   useProvidersStore,
   useSessionStore,
@@ -57,6 +63,7 @@ import {
 } from "../store/workspace-store.ts"
 import { BrowserPanel } from "./browser-panel.tsx"
 import { ComputerPanel } from "./computer-panel.tsx"
+import { CreateProjectDialog } from "./sidebar-add-project.tsx"
 import {
   type ContextSourceNavigation,
   type ExcerptHighlight,
@@ -505,6 +512,7 @@ export function WorkspaceFrame({
   )
   const [resizing, setResizing] = useState(false)
   const [sidebarResizing, setSidebarResizing] = useState(false)
+  const [creatingProject, setCreatingProject] = useState(false)
   const nativeCwd =
     nativeSessionId === undefined
       ? projects.find((project) => project.id === currentProject)?.roots[0]
@@ -1167,15 +1175,41 @@ export function WorkspaceFrame({
                   </Suspense>
                 ) : (
                   <div className="workspace-empty">
-                    <Files size={28} strokeWidth={1.25} />
-                    <strong>
-                      {t("Your workspace, alongside your conversation")}
-                    </strong>
-                    <p>
-                      {t(
-                        "Select a project or open a conversation to browse files and review changes.",
-                      )}
-                    </p>
+                    <Files size={24} strokeWidth={1.25} aria-hidden="true" />
+                    <strong>{t("No project selected")}</strong>
+                    {sourceSessionId === undefined ? (
+                      <div className="workspace-empty-actions">
+                        {projects.slice(0, 4).map((project) => (
+                          <button
+                            key={project.id}
+                            type="button"
+                            className="workspace-empty-action"
+                            onClick={() => {
+                              useSidebarStore.setState({
+                                currentProject: project.id,
+                              })
+                              if (external)
+                                startNewEngineSession({ projectId: project.id })
+                            }}
+                          >
+                            <Folder size={13} aria-hidden="true" />
+                            <span>{project.name}</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="workspace-empty-action"
+                          onClick={() => setCreatingProject(true)}
+                        >
+                          <FolderPlus size={13} aria-hidden="true" />
+                          <span>{t("Add project")}</span>
+                        </button>
+                      </div>
+                    ) : null}
+                    <CreateProjectDialog
+                      open={creatingProject}
+                      onClose={() => setCreatingProject(false)}
+                    />
                   </div>
                 )}
               </div>

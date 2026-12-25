@@ -222,7 +222,7 @@ export function QuotaBucketList({
   )
 }
 
-function SubscriptionSkeleton() {
+export function SubscriptionSkeleton() {
   const { t } = useTranslation()
   return (
     <div className="subscription-skeleton" role="status">

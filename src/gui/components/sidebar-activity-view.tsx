@@ -39,6 +39,7 @@ import {
   sessionListKey,
   sidebarSessionPageSize,
 } from "../store/sidebar-store.ts"
+import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
 import { attentionReadEntries } from "./session-status.tsx"
 import { ActivityArchiveDialog } from "./sidebar-activity-archive.tsx"
@@ -612,9 +613,18 @@ function ActivityPageControls({
   const { t } = useTranslation()
   if (list?.loading) {
     return (
-      <p role="status" className="sidebar-activity-empty">
-        {t("Loading sessions…")}
-      </p>
+      <div role="status" className="sidebar-session-skeleton">
+        <span className="sr-only">{t("Loading sessions…")}</span>
+        <span className="sidebar-session-skeleton-row w-4/5">
+          <span ref={sweepActivityBar} className="activity-bar" />
+        </span>
+        <span className="sidebar-session-skeleton-row w-3/5">
+          <span ref={sweepActivityBar} className="activity-bar" />
+        </span>
+        <span className="sidebar-session-skeleton-row w-11/12">
+          <span ref={sweepActivityBar} className="activity-bar" />
+        </span>
+      </div>
     )
   }
   if (list?.error) {
