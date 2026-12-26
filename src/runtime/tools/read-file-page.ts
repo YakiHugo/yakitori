@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { type FileHandle, open } from "node:fs/promises"
 import { detectImageMediaType } from "../../kernel/image-metadata.ts"
+import { previewSlice } from "./result-output.ts"
 import { regularFileReadFlags } from "./text-file-snapshot.ts"
 
 const BINARY_SAMPLE_BYTES = 4 * 1024
@@ -89,53 +90,55 @@ export async function captureTextFilePage(input: {
     let lf = 0
     let crlf = 0
     let cr = 0
-    let line = createLineBuilder(input.maxLineCharacters)
+    let line: CapturedLine | undefined
     let currentLineHasContent = false
 
     const finishLine = (ending?: "CR" | "CRLF" | "LF") => {
       lineCount += 1
       if (lineCount >= startLine && lineCount - startLine < input.limit) {
-        selected.set(lineCount, finishLineBuilder(line))
+        selected.set(lineCount, line ?? { length: 0, full: "" })
         if (selected.size === input.limit) pageFilled = true
       }
       if (ending === "CRLF") crlf += 1
       else if (ending === "CR") cr += 1
       else if (ending === "LF") lf += 1
       finalNewline = ending !== undefined
-      line = createLineBuilder(input.maxLineCharacters)
+      line = undefined
       currentLineHasContent = false
     }
-    const consume = (text: string): boolean => {
-      for (const character of text) {
-        if (pageFilled) {
-          hasMore = true
-          return false
-        }
-        if (pendingCarriageReturn) {
-          pendingCarriageReturn = false
-          if (character === "\n") {
-            finishLine("CRLF")
-            continue
-          }
-          finishLine("CR")
-          if (pageFilled) {
-            hasMore = true
-            return false
-          }
-        }
-        if (character === "\r") {
-          pendingCarriageReturn = true
-        } else if (character === "\n") {
-          finishLine("LF")
-        } else {
-          currentLineHasContent = true
-          if (lineCount + 1 >= startLine) {
-            appendCharacter(line, character)
-          }
-          finalNewline = false
-        }
+    const append = (text: string, start: number, end: number) => {
+      if (start === end) return
+      currentLineHasContent = true
+      if (lineCount + 1 >= startLine) {
+        line = captureLine(
+          text.slice(start, end),
+          input.maxLineCharacters,
+          line,
+        )
       }
-      return true
+    }
+    // The byte scan already stops at the page boundary. Skip whole spans
+    // between newlines, including those before a deep requested offset.
+    const newline = /\r\n?|\n/g
+    const consume = (text: string) => {
+      if (text.length === 0) return
+      let start = 0
+      if (pendingCarriageReturn) {
+        pendingCarriageReturn = false
+        if (text.startsWith("\n")) start++
+        finishLine(start === 1 ? "CRLF" : "CR")
+      }
+      newline.lastIndex = start
+      for (let match = newline.exec(text); match; match = newline.exec(text)) {
+        append(text, start, match.index)
+        start = newline.lastIndex
+        if (match[0] === "\r" && start === text.length) {
+          pendingCarriageReturn = true
+          return
+        }
+        finishLine(match[0] === "\n" ? "LF" : match[0] === "\r" ? "CR" : "CRLF")
+      }
+      append(text, start, text.length)
     }
 
     let reachedEof = true
@@ -283,7 +286,8 @@ async function scanFilePrefix(
     hash.update(bytes)
     byteCount += bytes.length
     if (!countLines) continue
-    for (const byte of bytes) {
+    for (let index = 0; index < bytes.length; index++) {
+      const byte = bytes[index]
       if (byte === 0x0d || (byte === 0x0a && previous !== 0x0d)) lineCount++
       previous = byte
     }
@@ -369,61 +373,33 @@ function findPageByteBoundary(input: {
   return undefined
 }
 
-type LineBuilder = {
-  readonly maxCharacters: number
-  readonly leadingCharacters: number
-  readonly trailingCharacters: number
-  length: number
-  full: string[]
-  head?: string
-  tail?: string[]
-  tailIndex: number
-}
-
-function createLineBuilder(maxCharacters: number): LineBuilder {
+function captureLine(
+  piece: string,
+  maxCharacters: number,
+  previous: CapturedLine | undefined,
+): CapturedLine {
+  // TextDecoder never splits a code point. Only expand surrogate pairs when
+  // code-unit offsets would disagree with the displayed character limit.
+  const text = (previous?.full ?? previous?.tail ?? "") + piece
+  const characters = /[\uD800-\uDBFF]/.test(text) ? Array.from(text) : text
+  const trailing = Math.floor(maxCharacters / 2)
+  const length =
+    previous?.tail === undefined
+      ? characters.length
+      : previous.length - trailing + characters.length
+  if (length <= maxCharacters) return { length, full: text }
+  const leading = maxCharacters - trailing
   return {
-    maxCharacters,
-    leadingCharacters: Math.ceil(maxCharacters / 2),
-    trailingCharacters: Math.floor(maxCharacters / 2),
-    length: 0,
-    full: [],
-    tailIndex: 0,
-  }
-}
-
-function appendCharacter(line: LineBuilder, character: string): void {
-  line.length += 1
-  if (line.tail === undefined) {
-    line.full.push(character)
-    if (line.length <= line.maxCharacters) return
-    line.head = line.full.slice(0, line.leadingCharacters).join("")
-    const trailing = line.full.slice(-line.trailingCharacters)
-    line.full = []
-    line.tail = trailing
-    line.tailIndex = 0
-    return
-  }
-  if (line.trailingCharacters === 0) return
-  if (line.tail.length < line.trailingCharacters) {
-    line.tail.push(character)
-    return
-  }
-  line.tail[line.tailIndex] = character
-  line.tailIndex = (line.tailIndex + 1) % line.trailingCharacters
-}
-
-function finishLineBuilder(line: LineBuilder): CapturedLine {
-  if (line.tail === undefined) {
-    return { length: line.length, full: line.full.join("") }
-  }
-  const orderedTail = [
-    ...line.tail.slice(line.tailIndex),
-    ...line.tail.slice(0, line.tailIndex),
-  ].join("")
-  return {
-    length: line.length,
-    head: line.head ?? "",
-    tail: orderedTail,
+    length,
+    head:
+      previous?.head ??
+      (typeof characters === "string"
+        ? previewSlice(characters, 0, leading)
+        : characters.slice(0, leading).join("")),
+    tail:
+      typeof characters === "string"
+        ? previewSlice(characters, characters.length - trailing)
+        : characters.slice(characters.length - trailing).join(""),
   }
 }
 
