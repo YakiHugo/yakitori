@@ -44,6 +44,7 @@ export type PreparedAttachments = {
 export type RolloutAssetMutationLease = <T>(
   rolloutId: string,
   mutate: () => Promise<T>,
+  toolDirectory?: string,
 ) => Promise<T>
 
 export type RolloutAssetStore = {
@@ -410,12 +411,16 @@ export function createRolloutAssets(
     async saveToolFile(rolloutId, toolCallId, name, bytes) {
       requireRolloutId(rolloutId)
       requirePathSegment(toolCallId, "tool call id")
-      return options.withMutationLease(rolloutId, async () => {
-        const reference = toolFileReference(rolloutId, toolCallId, name)
-        const path = resolveReference(reference)
-        await writeOnce(join(root, rolloutId), path, Buffer.from(bytes))
-        return { reference, path }
-      })
+      const reference = toolFileReference(rolloutId, toolCallId, name)
+      const path = resolveReference(reference)
+      return options.withMutationLease(
+        rolloutId,
+        async () => {
+          await writeOnce(join(root, rolloutId), path, Buffer.from(bytes))
+          return { reference, path }
+        },
+        posix.dirname(reference.path),
+      )
     },
 
     async read(reference) {
@@ -792,9 +797,14 @@ async function writeOnce(
 export async function ensureRolloutAssetDirectory(
   storageRoot: string,
   rolloutId: string,
+  tools = false,
 ) {
   requireRolloutId(rolloutId)
-  await ensureDirectoryChain(storageRoot, join(storageRoot, "files", rolloutId))
+  const directory = join(storageRoot, "files", rolloutId)
+  await ensureDirectoryChain(
+    storageRoot,
+    tools ? join(directory, "tools") : directory,
+  )
 }
 
 async function ensureDirectoryChain(root: string, target: string) {
