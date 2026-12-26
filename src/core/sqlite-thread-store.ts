@@ -47,6 +47,10 @@ import type {
 // Bound synchronous maintenance to 1 MiB at the default 4 KiB page size.
 const vacuumPageBudget = 256
 
+// Match libuv's default filesystem worker pool. Each write can hold an open
+// descriptor and a copy of a potentially large tool result while syncing it.
+const maxConcurrentToolWrites = 4
+
 export class SqliteThreadStore
   extends SqliteThreadReads
   implements ThreadStore
@@ -64,6 +68,7 @@ export class SqliteThreadStore
   >()
   readonly #ephemeral = new Map<string, () => void>()
   readonly #assetWrites = new Map<string, number>()
+  readonly #toolWrites = new Map<string, Promise<void>>()
   #fileWork: Promise<void> = Promise.resolve()
   readonly #discarding = new Map<string, Promise<void>>()
   #initialized: Promise<void> | undefined
@@ -200,6 +205,7 @@ export class SqliteThreadStore
 
   async #close() {
     await this.#fileWork
+    await Promise.all(this.#toolWrites.values())
     this.staged.clear()
     this.#writers.clear()
     this.#reservations.clear()
@@ -557,6 +563,7 @@ export class SqliteThreadStore
   async withRolloutAssetMutation<T>(
     id: string,
     mutate: () => Promise<T>,
+    toolDirectory?: string,
   ): Promise<T> {
     this.assertOpen()
     requireThreadId(id)
@@ -573,20 +580,45 @@ export class SqliteThreadStore
     // Pin the physical identity at admission, including while mkdir or an
     // earlier mutation is pending. A new thread cannot reuse it during deletion.
     this.#assetWrites.set(id, (this.#assetWrites.get(id) ?? 0) + 1)
-    return this.#queueFiles(async () => {
-      try {
-        await ensureRolloutAssetDirectory(dirname(this.#files), id)
-        return await mutate()
-      } finally {
-        const remaining = Number(this.#assetWrites.get(id)) - 1
-        if (remaining > 0) this.#assetWrites.set(id, remaining)
-        else this.#assetWrites.delete(id)
+    try {
+      if (toolDirectory === undefined) {
+        return await this.#queueFiles(async () => {
+          await ensureRolloutAssetDirectory(dirname(this.#files), id)
+          return mutate()
+        })
       }
+      // Serialize creation and sync of shared parents, then allow distinct
+      // call directories to publish independently, even on case-folding disks.
+      const key = join(id, toolDirectory).toLowerCase()
+      const { writing } = await this.#scheduleFiles(async () => {
+        await this.#toolWrites.get(key)
+        if (this.#toolWrites.size >= maxConcurrentToolWrites)
+          await Promise.race(this.#toolWrites.values())
+        await ensureRolloutAssetDirectory(dirname(this.#files), id, true)
+        const writing = mutate()
+        const release = () => {
+          this.#toolWrites.delete(key)
+        }
+        this.#toolWrites.set(key, writing.then(release, release))
+        return { writing }
+      })
+      return await writing
+    } finally {
+      const remaining = Number(this.#assetWrites.get(id)) - 1
+      if (remaining > 0) this.#assetWrites.set(id, remaining)
+      else this.#assetWrites.delete(id)
+    }
+  }
+
+  // Collection, deletion and attachment mutations still require exclusive access.
+  #queueFiles<T>(work: () => Promise<T>) {
+    return this.#scheduleFiles(async () => {
+      await Promise.all(this.#toolWrites.values())
+      return work()
     })
   }
 
-  // Asset callbacks span awaits. Collection and lock release must drain them.
-  #queueFiles<T>(work: () => Promise<T>) {
+  #scheduleFiles<T>(work: () => Promise<T>) {
     const result = this.#fileWork.then(work)
     this.#fileWork = result.then(
       () => {},
