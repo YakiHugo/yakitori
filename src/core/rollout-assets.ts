@@ -750,26 +750,44 @@ async function writeOnce(
 ): Promise<boolean> {
   const directory = dirname(path)
   await ensureDirectoryChain(root, directory)
-  const temporaryPath = `${path}.${randomUUID()}.tmp`
-  let handle: FileHandle | undefined
+  // An empty command log is already complete at exclusive creation. Only
+  // nonempty assets need a staging file to hide partial writes.
+  const temporaryPath = bytes.length ? `${path}.${randomUUID()}.tmp` : undefined
   try {
-    handle = await open(temporaryPath, "wx", 0o600)
-    try {
-      await handle.writeFile(bytes)
-      await handle.sync()
-    } finally {
-      await handle.close()
-      handle = undefined
+    if (temporaryPath) {
+      const handle = await open(temporaryPath, "wx", 0o600)
+      try {
+        await handle.writeFile(bytes)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
     }
 
-    let linked = false
+    let created = false
     try {
-      await link(temporaryPath, path)
-      linked = true
-      await syncDirectory(directory)
+      if (temporaryPath) {
+        await link(temporaryPath, path)
+        created = true
+        await syncDirectory(directory)
+      } else {
+        const log = await open(path, "wx", 0o600)
+        created = true
+        try {
+          // Drain both syncs before releasing the lease, even on failure.
+          const syncs = await Promise.allSettled([
+            log.sync(),
+            syncDirectory(directory),
+          ])
+          for (const sync of syncs)
+            if (sync.status === "rejected") throw sync.reason
+        } finally {
+          await log.close()
+        }
+      }
       return true
     } catch (error) {
-      if (linked) {
+      if (created) {
         await rm(path, { force: true })
         throw error
       }
@@ -784,8 +802,7 @@ async function writeOnce(
       return false
     }
   } finally {
-    await handle?.close()
-    await rm(temporaryPath, { force: true })
+    if (temporaryPath) await rm(temporaryPath, { force: true })
   }
 }
 
