@@ -146,7 +146,6 @@ function MessageText({ text }: Readonly<{ text: string }>) {
             type="button"
             // biome-ignore lint/suspicious/noArrayIndexKey: ProseMirror supplies document offsets, not array indices; admitted messages are immutable.
             key={offset}
-            title={`${node.attrs.title} (${node.attrs.sessionId})`}
             aria-label={
               node.attrs.kind === "side_chat"
                 ? t("Open side chat {0}", node.attrs.title)

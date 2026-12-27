@@ -57,7 +57,6 @@ export const zhCNTranscript = {
   "Expanded table": "表格预览",
   table: "表格",
   "File diff": "文件差异",
-  "From session {0}": "来自会话 {0}",
   Hosted: "托管工具",
   "Hosted web results": "托管工具的网页结果",
   "Incomplete patch": "补丁不完整",
