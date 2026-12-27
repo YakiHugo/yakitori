@@ -242,7 +242,7 @@ export function ComposerSuggestions({
             : item.kind === "file"
               ? item.file.path
               : item.kind === "side_chat" || item.kind === "session"
-                ? `${item.name} (${item.sessionId})`
+                ? undefined
                 : item.kind === "browser_tab"
                   ? (item.url ?? item.name)
                   : item.description

@@ -137,7 +137,6 @@ const promptSchema = new Schema({
           "data-mention-kind": node.attrs.kind,
           "data-session-id": node.attrs.sessionId,
           contenteditable: "false",
-          title: `${node.attrs.title} (${node.attrs.sessionId})`,
         },
         ["span", { "aria-hidden": "true", class: "prompt-skill-icon" }, "@"],
         node.attrs.title,
