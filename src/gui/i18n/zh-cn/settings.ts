@@ -875,4 +875,60 @@ export const zhCNSettings = {
   "Restarting…": "重启中…",
   "You’re up to date.": "已是最新版本。",
   "{0} turns have no reported usage or cost.": "有 {0} 轮未报告用量或费用。",
+  WeChat: "微信",
+  "WeChat channel settings": "微信渠道设置",
+  "WeChat ClawBot": "微信 ClawBot",
+  "Connection error": "连接异常",
+  Disconnected: "未连接",
+  "Connect your personal WeChat via Tencent's official ClawBot plugin (Me → Settings → Plugins → WeChat ClawBot). Only messages from your own scanned WeChat account are accepted, and local tools stay restricted.":
+    "通过腾讯官方微信 ClawBot 插件（微信「我 → 设置 → 插件 → 微信 ClawBot」）接入个人微信。仅接受你本人扫码账号发送的消息，并默认限制本地工具权限。",
+  "Yakitori stays online in WeChat while this server is running.":
+    "当前 Yakitori 服务运行期间，微信通道保持在线。",
+  "Scan a QR code with WeChat to chat with Yakitori from your phone.":
+    "使用微信扫码绑定，即可在手机上与 Yakitori 对话。",
+  "Connect WeChat": "连接微信",
+  "WeChat login QR code": "微信登录二维码",
+  "Generating WeChat QR code…": "正在生成微信二维码…",
+  "QR code scanned — confirm on your phone": "已扫码，请在手机微信上确认连接",
+  "Enter the PIN shown in WeChat on your phone": "请输入手机微信上显示的 PIN 码",
+  "Verifying PIN…": "正在验证 PIN 码…",
+  "Scan with WeChat to connect": "请使用微信扫一扫完成连接",
+  "WeChat verification PIN": "微信验证 PIN 码",
+  "Phone PIN": "手机 PIN 码",
+  Verify: "验证",
+  "PIN did not match. Please try again.": "PIN 码不匹配，请重新输入。",
+  "If the QR code cannot be scanned, copy the authorization link:":
+    "如果二维码无法扫描，可复制以下授权链接：",
+  "Copy link": "复制链接",
+  "This WeChat ClawBot is already connected.": "该微信 ClawBot 已连接过此实例。",
+  "QR code expired. Click Connect WeChat to try again.":
+    "二维码已过期，请点击「连接微信」重试。",
+  "WeChat login failed.": "微信登录失败。",
+  "Receive WeChat messages": "接收微信消息",
+  "Pause polling without removing your saved WeChat connection.":
+    "暂停消息轮询，但保留已保存的微信连接凭证。",
+  "Tool access for WeChat": "微信会话工具权限",
+  "Allows read-only workspace inspection (read_file, grep, glob). Shell, file edits, browser, computer use, and MCP stay disabled.":
+    "仅开放工作区只读工具（read_file、grep、glob）。Shell、文件修改、浏览器、桌面控制和 MCP 均保持禁用。",
+  "Chat only. All local tools, shell commands, browser automation, and MCP servers are disabled for WeChat sessions.":
+    "纯对话模式。微信会话禁用所有本地工具、Shell 命令、浏览器自动化和 MCP 服务。",
+  "Chat only": "仅对话",
+  "Read-only workspace": "工作区只读",
+  "WeChat conversation": "微信专属会话",
+  "Inspect replies and full history in Yakitori's dedicated WeChat session.":
+    "在 Yakitori 专属微信会话中查看回复与完整记录。",
+  "Open session": "打开会话",
+  "Owner account": "绑定主人账号",
+  "Only messages from this WeChat user are accepted.":
+    "仅放行该微信账号发来的消息。",
+  "Last message": "最近消息",
+  "Inbound: {0} · Outbound: {1}": "最近收到：{0} · 最近回复：{1}",
+  "Request phone PIN verification": "请求手机 PIN 码校验",
+  "Ask WeChat security to require a phone PIN during QR binding (optional; WeChat may still require it automatically).":
+    "绑定时主动请求微信安全侧弹出手机 PIN 码校验（可选；微信安全侧也可能自动要求校验）。",
+  "WeChat commands": "微信可用指令",
+  "Check current session, mode, and running task": "查看当前会话、权限模式与运行状态",
+  "Stop the active WeChat task": "中止当前正在运行的微信任务",
+  "Start a fresh WeChat conversation": "开启一个新的微信对话会话",
+  "Show available commands in WeChat": "在微信中查看可用指令说明",
 } as const

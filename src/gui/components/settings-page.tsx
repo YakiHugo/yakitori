@@ -6,6 +6,7 @@ import {
   CircleUserRound,
   Cpu,
   Layers,
+  MessageCircle,
   Monitor,
   Plug,
   Server,
@@ -27,6 +28,7 @@ import {
 } from "./settings-panel.tsx"
 import { SubscriptionsSection } from "./subscription-panel.tsx"
 import { UsageSection } from "./usage-section.tsx"
+import { WeixinSettings } from "./weixin-settings.tsx"
 
 type SectionItem = Readonly<{
   id: SettingsSection
@@ -53,6 +55,7 @@ const sectionGroups: readonly SectionGroup[] = [
       { id: "runtime", label: "Runtime", icon: Cpu },
       { id: "engines", label: "Engines", icon: Layers },
       { id: "mcp", label: "MCP servers", icon: Plug },
+      { id: "weixin", label: "WeChat", icon: MessageCircle },
     ],
   },
   {
@@ -79,6 +82,7 @@ const sectionAria: Record<SettingsSection, Message> = {
   providers: "Provider settings",
   subscriptions: "Subscription settings",
   mcp: "MCP server settings",
+  weixin: "WeChat channel settings",
   usage: "Usage dashboard",
   traffic: "RPC traffic dashboard",
 }
@@ -186,6 +190,8 @@ export function SettingsPage() {
                 <SubscriptionsSection />
               ) : section === "mcp" ? (
                 <McpSettings />
+              ) : section === "weixin" ? (
+                <WeixinSettings />
               ) : section === "traffic" ? (
                 <RpcTrafficSection />
               ) : (
