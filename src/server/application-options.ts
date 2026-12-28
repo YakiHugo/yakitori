@@ -21,6 +21,14 @@ export type YakitoriApplicationOptions = Readonly<{
     fetchFn?: typeof fetch
     openAuthorization?: (url: string, signal?: AbortSignal) => Promise<void>
   }>
+  weixin?: Readonly<{
+    fetchFn?: typeof fetch
+    baseUrl?: string
+    allowLoopbackBaseUrl?: boolean
+    autoStart?: boolean
+    pollRetryDelayMs?: number
+    pollBackoffDelayMs?: number
+  }>
   // Explicitly reachable by the model backend; the local GUI origin is not public.
   assetBaseUrl?: string
   activeMateId?: string

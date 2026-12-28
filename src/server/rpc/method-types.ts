@@ -21,6 +21,7 @@ import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
 import type { UserConfigStore } from "../user-config.ts"
 import type { SessionInteractions } from "../user-interactions.ts"
+import type { WeixinService } from "../weixin/weixin-service.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
 import type { RequestSerializationScope } from "./serialization.ts"
 import type { SessionSubscriptions } from "./subscriptions.ts"
@@ -43,6 +44,7 @@ export type RpcMethodContext = Readonly<{
   mcp?: McpService
   providerConfiguration?: ProviderService
   chatgpt?: ChatGPTConnections
+  weixin?: WeixinService
   interactions?: SessionInteractions
   engines?: EngineRegistry
   goals?: SessionGoalService
