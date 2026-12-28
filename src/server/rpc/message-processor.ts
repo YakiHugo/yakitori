@@ -39,6 +39,7 @@ import {
   type UserConfigStore,
 } from "../user-config.ts"
 import type { SessionInteractions } from "../user-interactions.ts"
+import type { WeixinService } from "../weixin/weixin-service.ts"
 import { RpcConnectionState } from "./connection.ts"
 import { ConnectionRpcGate } from "./connection-gate.ts"
 import { parseInitializeParams } from "./initialize.ts"
@@ -85,6 +86,7 @@ export type MessageProcessorOptions = Readonly<{
   browserControl?: BrowserControl
   computerPreview?: ComputerPreviewService
   chatgpt?: ChatGPTConnections
+  weixin?: WeixinService
   providerConfiguration?: ProviderService
   mcp?: McpService
   interactions?: SessionInteractions
@@ -144,6 +146,7 @@ export class MessageProcessor {
   private readonly engines: EngineRegistry | undefined
   private readonly interactions: SessionInteractions | undefined
   private readonly chatgpt: ChatGPTConnections | undefined
+  private readonly weixin: WeixinService | undefined
   private readonly providerConfiguration: ProviderService | undefined
   private readonly mcp: McpService | undefined
   private readonly projectStore: ProjectStore | undefined
@@ -189,6 +192,7 @@ export class MessageProcessor {
     this.interactions = options.interactions
     this.providerConfiguration = options.providerConfiguration
     this.chatgpt = options.chatgpt
+    this.weixin = options.weixin
     this.mcp = options.mcp
     this.projectStore = options.projectStore
     this.previewModel = options.previewModel
@@ -408,6 +412,7 @@ export class MessageProcessor {
         : { interactions: this.interactions }),
       ...(this.mcp === undefined ? {} : { mcp: this.mcp }),
       ...(this.chatgpt === undefined ? {} : { chatgpt: this.chatgpt }),
+      ...(this.weixin === undefined ? {} : { weixin: this.weixin }),
       ...(this.providerConfiguration === undefined
         ? {}
         : { providerConfiguration: this.providerConfiguration }),
