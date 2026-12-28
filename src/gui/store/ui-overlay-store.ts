@@ -8,6 +8,7 @@ export type SettingsSection =
   | "providers"
   | "subscriptions"
   | "mcp"
+  | "weixin"
   | "usage"
   | "traffic"
 
