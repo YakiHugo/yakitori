@@ -275,37 +275,132 @@
   height: 14px;
 }
 
-.file-preview-pdf {
+.file-preview-viewport:has(> .file-preview-pdf) {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 24px 32px;
+  padding: 0;
+}
+
+.file-preview-pdf {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .file-preview-pdf-controls {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
-  gap: 16px;
-  font-size: 11px;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.file-preview-pdf-controls > div {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.file-preview-pdf-controls input {
+  height: 22px;
+  margin-right: 3px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--muted) 55%, var(--background));
+  text-align: center;
+}
+
+.file-preview-pdf-controls input:focus-visible,
+.file-preview-pdf-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .file-preview-pdf-controls button {
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.file-preview-pdf-controls button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.file-preview-pdf-controls .file-preview-pdf-zoom {
+  width: 48px;
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.file-preview-pdf-controls button:hover:not(:disabled),
+.file-preview-pdf-controls button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 .file-preview-pdf-controls button:disabled {
   opacity: 0.35;
 }
 
-.file-preview-pdf canvas {
-  max-width: 100%;
-  height: auto;
-  box-shadow: 0 8px 30px #0002;
-  background: white;
+@container (width < 360px) {
+  .file-preview-pdf-controls {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+
+  .file-preview-pdf-controls button {
+    width: 24px;
+  }
+}
+
+.file-preview-pdf-stage {
+  position: relative;
+  flex: 1;
+  background: color-mix(in srgb, var(--muted) 60%, var(--background));
+}
+
+.file-preview-pdf-scroll {
+  position: absolute;
+  inset: 0 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+
+.file-preview-pdf-scroll .pdfViewer {
+  padding-top: 8px;
+}
+
+.file-preview-pdf-scroll .pdfViewer .page {
+  box-shadow:
+    0 1px 4px #0002,
+    0 0 0 1px var(--border);
+}
+
+.file-preview-pdf-scroll .pdfViewer .annotationLayer {
+  display: none;
+}
+
+.file-preview-pdf-scroll .pdfViewer .page[data-render-error]::after {
+  content: attr(data-render-error);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--background);
+  color: var(--destructive);
 }
 
 .file-editor-path {
