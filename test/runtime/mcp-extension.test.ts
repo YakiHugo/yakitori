@@ -17,6 +17,10 @@ writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 import {createInterface} from 'node:readline';
 createInterface({input:process.stdin}).on('line', line => {
   const m=JSON.parse(line); if(m.id === undefined) return;
+  if(m.method === 'server/discover') {
+    console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Unsupported method'}}));
+    return;
+  }
   const result = m.method === 'initialize' ? {protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
     : m.method === 'tools/list' ? {tools:[
       {name:'internal',inputSchema:{type:'object'}},
