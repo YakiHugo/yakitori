@@ -368,7 +368,9 @@ describe("composer", () => {
     })
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
+    await user.click(
+      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
+    )
     await screen.findByRole("button", { name: "Preview screenshot.png" })
     expect(screen.queryByRole("button", { name: /detail/i })).toBeNull()
     await user.click(screen.getByRole("button", { name: "Send" }))
@@ -402,7 +404,7 @@ describe("composer", () => {
     expect(bridge.pickAttachments).not.toHaveBeenCalled()
     const menu = screen.getByRole("listbox", { name: "Add context" })
     expect(menu.textContent).toContain("Files and folders")
-    expect(menu.textContent).toContain("Images or PDFs")
+    expect(menu.textContent).toContain("Images, videos or PDFs")
     expect(menu.textContent).toContain("Goal")
     expect(menu.textContent).toContain("New side chat")
     expect(menu.textContent).toContain("Review")
@@ -416,7 +418,9 @@ describe("composer", () => {
     )
 
     await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
+    await user.click(
+      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
+    )
     await waitFor(() => {
       expect(bridge.pickAttachments).toHaveBeenCalledOnce()
     })
@@ -564,7 +568,9 @@ describe("composer", () => {
     render(<Composer />)
 
     await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
+    await user.click(
+      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
+    )
 
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(
@@ -591,7 +597,9 @@ describe("composer", () => {
     useSessionStore.getState().startNewSession()
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
+    await user.click(
+      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
+    )
     await waitFor(() =>
       expect(bridge.importPickedAttachments).toHaveBeenCalledOnce(),
     )

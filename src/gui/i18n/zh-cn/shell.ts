@@ -70,7 +70,7 @@ export const zhCNShell = {
   "Type to search files or conversations": "输入内容以搜索工作区文件或会话",
   "Add folder": "添加文件夹",
   "Add folder (absolute path)": "添加文件夹（绝对路径）",
-  "Add images or PDFs": "添加图片或 PDF",
+  "Add images, videos or PDFs": "添加图片、视频或 PDF",
   "Only PDF, PNG, JPEG, GIF, WebP, MP4, MOV, and WebM files can be attached.":
     "支持 PDF、PNG、JPEG、GIF、WebP、MP4、MOV 和 WebM 文件。",
   "Attachment must contain data and be no larger than 50 MB.":
@@ -207,7 +207,7 @@ export const zhCNShell = {
   "Hide workspace": "隐藏工作区",
   "Hide workspace (⌘⇧B)": "隐藏工作区 (⌘⇧B)",
   "History and sidebar": "历史记录与侧边栏",
-  "Images or PDFs": "图片或 PDF",
+  "Images, videos or PDFs": "图片、视频或 PDF",
   Interrupt: "中断",
   "Interrupt (Esc)": "中断 (Esc)",
   "Jump to latest output": "跳至最新输出",
