@@ -48,7 +48,6 @@ const OfficePreview = lazy(() =>
   })),
 )
 const imageExtensions = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"])
-const pdfExtensions = new Set(["pdf"])
 const officeExtensions = new Set(["docx", "xlsx", "pptx"])
 
 const iconButton =
@@ -140,15 +139,17 @@ export function WorkspaceFilePreview(
         />
       </Suspense>
     )
-  // Returning focus from an iframe to the composer fires window.focus.
-  // Re-read HTML on refresh, but don't restart an unchanged running page.
+  // Re-read on focus and turn changes without restarting an unchanged
+  // running page or losing the reader's PDF position and zoom.
   const html = !props.skill && languageForPath(props.path) === "html"
+  const pdf = !props.skill && /\.pdf$/i.test(props.path)
   const refreshKey = `${activeTurnId ?? ""}:${revision}`
   return (
     <FilePreview
-      key={`${props.apiBase}:${props.cwd}:${props.path}:${html ? "" : refreshKey}`}
+      key={`${props.apiBase}:${props.cwd}:${props.path}:${html || pdf ? "" : refreshKey}`}
       {...props}
       htmlRevision={html ? refreshKey : undefined}
+      pdfRevision={pdf ? refreshKey : undefined}
       onEdit={plugins ? () => setEditing(true) : undefined}
     />
   )
@@ -160,6 +161,7 @@ function FilePreview({
   path,
   active = true,
   htmlRevision,
+  pdfRevision,
   lineTarget,
   onEdit,
   skill,
@@ -171,6 +173,7 @@ function FilePreview({
   path: string
   active?: boolean
   htmlRevision: string | undefined
+  pdfRevision: string | undefined
   lineTarget?: FileLineTarget
   skill?: boolean
   skillSessionId?: string
@@ -204,7 +207,7 @@ function FilePreview({
   const extension = path.split(/[\\/]/).at(-1)?.split(".").at(-1)?.toLowerCase()
   const isSvg = extension === "svg"
   const isImage = extension !== undefined && imageExtensions.has(extension)
-  const isPdf = extension !== undefined && pdfExtensions.has(extension)
+  const isPdf = pdfRevision !== undefined
   const isOffice = extension !== undefined && officeExtensions.has(extension)
   const language = languageForPath(path)
   const markdown = language === "markdown"
@@ -280,7 +283,7 @@ function FilePreview({
             ? "session/skill/read"
             : isOffice
               ? "workspace/readOffice"
-              : isPdf
+              : pdfRevision !== undefined
                 ? "workspace/readMedia"
                 : "workspace/read",
           skill
@@ -299,6 +302,7 @@ function FilePreview({
           setOffice(result as WorkspaceReadOfficeResponse)
         } else if (isPdf) {
           setMedia(result as WorkspaceReadMediaResponse)
+          setError(undefined)
         } else {
           let textResult = result as WorkspaceReadResponse
           // If a target line points past EOF, fall back to the start of the
@@ -321,6 +325,7 @@ function FilePreview({
         setLoading(false)
       } catch (cause) {
         if (request.current === id) {
+          if (isPdf) setMedia(undefined)
           setError(
             cause instanceof Error
               ? cause.message
@@ -341,6 +346,7 @@ function FilePreview({
     isImage,
     isSvg,
     isPdf,
+    pdfRevision,
     isOffice,
     html,
     skill,
@@ -587,6 +593,22 @@ function FilePreview({
   const image = imageAsset !== undefined
   const mediaUrl = imageAsset?.url
   const imageStage = !skill && isImage && (!isSvg || rendered)
+  const pdfStage = media?.mimeType === "application/pdf"
+  const mediaActions = (
+    <>
+      <CopyIconButton text={absolutePath} label="path" />
+      {window.yakitoriDesktop !== undefined ? (
+        <button
+          type="button"
+          title={openLabel}
+          aria-label={openLabel}
+          onClick={() => void open()}
+        >
+          <SquareArrowOutUpRight size={14} />
+        </button>
+      ) : null}
+    </>
+  )
   const imageDimensions =
     measuredSize ??
     (imageAsset?.width && imageAsset?.height
@@ -633,7 +655,7 @@ function FilePreview({
       className="workspace-file-preview flex min-h-0 flex-1 flex-col"
       data-image-stage={imageStage || undefined}
     >
-      {imageStage ? null : (
+      {imageStage || pdfStage || (isPdf && loading) ? null : (
         <div className="file-preview-heading">
           <div className="file-preview-emblem" aria-hidden="true">
             {image ? (
@@ -737,6 +759,7 @@ function FilePreview({
       <div
         ref={viewportRef}
         className="file-preview-viewport min-h-0 flex-1 overflow-auto"
+        {...(pdfStage ? source : {})}
       >
         {error || previewError ? (
           <p role="alert" className="px-4 py-3 text-destructive">
@@ -791,7 +814,7 @@ function FilePreview({
               />
             </button>
           </div>
-        ) : media?.mimeType === "application/pdf" ? (
+        ) : pdfStage ? (
           <Suspense
             fallback={
               <p role="status" className="px-4 py-3 text-muted-foreground">
@@ -799,7 +822,9 @@ function FilePreview({
               </p>
             }
           >
-            <PdfPreview base64={media.base64} />
+            <PdfPreview base64={media.base64} path={absolutePath}>
+              {mediaActions}
+            </PdfPreview>
           </Suspense>
         ) : null}
         {active && htmlView && document ? (
@@ -925,17 +950,7 @@ function FilePreview({
                 />
               </>
             ) : null}
-            <CopyIconButton text={absolutePath} label="path" />
-            {window.yakitoriDesktop !== undefined ? (
-              <button
-                type="button"
-                title={openLabel}
-                aria-label={openLabel}
-                onClick={() => void open()}
-              >
-                <SquareArrowOutUpRight size={14} />
-              </button>
-            ) : null}
+            {mediaActions}
           </div>
         </div>
       ) : null}

@@ -15,6 +15,7 @@ import type {
   VisualizationEvent,
   VisualizationRestore,
 } from "../../src/protocol/visualization.ts"
+import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
 import { createSmokeEnvironment, enableDeveloperTools } from "./fixtures.ts"
 
 type RenderingApp = {
@@ -990,6 +991,39 @@ test("Markdown images load local, inline and HTTP sources during streaming and a
   await verify()
   await page.reload()
   await verify()
+})
+
+test("a PDF keeps its reading position across turns but refreshes when the file changes", async ({
+  page,
+  renderingApp,
+}) => {
+  const path = join(renderingApp.workspace, "notes.pdf")
+  await writeFile(
+    path,
+    pdfFixture(["One", "Two", "Three", "Four", "Five", "Six"]),
+  )
+  const prompt = "Show the notes."
+  await renderingApp.send(prompt)
+  await renderingApp.append(prompt, "[Notes](notes.pdf)")
+  await renderingApp.finish(prompt)
+  await page.getByRole("link", { name: "Notes", exact: true }).click()
+
+  const pdf = page.locator(".file-preview-pdf")
+  const number = pdf.getByRole("textbox", { name: "Page" })
+  await number.fill("5")
+  await number.press("Enter")
+  const fifth = pdf.getByText("Five", { exact: true })
+  await expect(fifth).toBeInViewport()
+  const followUp = "Keep reading."
+  await renderingApp.send(followUp)
+  await renderingApp.append(followUp, "Continuing.")
+  await renderingApp.finish(followUp)
+  await expect(fifth).toBeInViewport()
+
+  await writeFile(path, pdfFixture(["Revised notes"]))
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(pdf.getByText("Revised notes")).toBeInViewport()
+  await expect(number).toHaveValue("1")
 })
 
 test("HTML file links preview the full document even after jumping to a source line", async ({
