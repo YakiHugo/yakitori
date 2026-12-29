@@ -1,7 +1,11 @@
+import { ArrowDown, ArrowUp } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import {
   type ConfigurationSnapshot,
   defaultXSearchModel,
+  type WebSearchConfiguration,
+  type WebSearchProviderId,
+  webSearchProviders,
   type XSearchConfiguration,
   xSearchModels,
 } from "../../protocol/configuration.ts"
@@ -14,6 +18,7 @@ import { Select } from "./ui/select.tsx"
 
 type RuntimeEdits = {
   exposeModelOverrides?: boolean
+  webSearch?: WebSearchConfiguration
   xSearch?: XSearchConfiguration
 }
 
@@ -51,7 +56,7 @@ function RuntimeConfiguration({
     createSettingsWriter<void>({
       async write() {
         const client = getAppRpcClient(apiBase)
-        // Both settings share one file version. Acknowledge only the field
+        // These settings share one file version. Acknowledge only the field
         // actually saved, retaining edits made while a request was pending.
         const save = async (
           keyPath: string[],
@@ -80,6 +85,15 @@ function RuntimeConfiguration({
           if (pending.current.exposeModelOverrides === exposeModelOverrides)
             delete pending.current.exposeModelOverrides
         }
+        const { webSearch } = pending.current
+        if (webSearch) {
+          await save(["plugins", "web_search"], {
+            providers: webSearch.providers,
+            use_environment_keys: webSearch.useEnvironmentKeys ?? false,
+          })
+          if (pending.current.webSearch === webSearch)
+            delete pending.current.webSearch
+        }
         const { xSearch } = pending.current
         if (xSearch) {
           await save(["plugins", "x_search"], {
@@ -89,10 +103,10 @@ function RuntimeConfiguration({
           })
           if (pending.current.xSearch === xSearch)
             delete pending.current.xSearch
-          // User-only writes omit the effective project override for agents.
-          if (cwd !== undefined && mounted.current)
-            snapshot.current = await client.request("config/read", { cwd })
         }
+        // User-only writes omit the effective project override for agents.
+        if ((webSearch || xSearch) && cwd !== undefined && mounted.current)
+          snapshot.current = await client.request("config/read", { cwd })
       },
       changed(state) {
         if (mounted.current) {
@@ -197,6 +211,10 @@ function RuntimeConfiguration({
               "Saved to your user configuration. Changes apply at the next agent step.",
             )}
       </p>
+      <WebSearchSettings
+        value={draft.webSearch ?? configuration.configuration.plugins?.webSearch}
+        onChange={(webSearch) => update({ webSearch })}
+      />
       <XSearchSettings
         value={
           draft.xSearch ??
@@ -243,6 +261,188 @@ function RuntimeConfiguration({
         </div>
       ) : null}
     </>
+  )
+}
+
+const webSearchNames: Record<WebSearchProviderId, string> = {
+  exa: "Exa",
+  parallel: "Parallel",
+  tavily: "Tavily",
+  claude: "Claude Code",
+}
+
+const keylessProviders = ["exa", "parallel", "tavily"] as const
+
+function WebSearchSettings({
+  value,
+  onChange,
+}: Readonly<{
+  value: WebSearchConfiguration | undefined
+  onChange(value: WebSearchConfiguration): void
+}>) {
+  const { t } = useTranslation()
+  const providers: readonly WebSearchProviderId[] = value?.providers ?? ["exa"]
+  const options = [
+    ...providers,
+    ...webSearchProviders.filter((id) => !providers.includes(id)),
+  ]
+  const useEnvironmentKeys =
+    value === undefined || value.useEnvironmentKeys === true
+  const exaDefault =
+    useEnvironmentKeys && providers.length === 1 && providers[0] === "exa"
+  // The default and its preset opt into EXA_API_KEY alone. Adding a fallback
+  // must not silently authorize another provider's key.
+  const setProviders = (next: readonly WebSearchProviderId[]) =>
+    onChange({
+      providers: next,
+      useEnvironmentKeys: useEnvironmentKeys && !exaDefault,
+    })
+
+  return (
+    <section className="settings-group" aria-labelledby="web-search-heading">
+      <div className="settings-row">
+        <div className="w-full">
+          <h4 id="web-search-heading">{t("Web search")}</h4>
+          <p id="web-search-description">
+            {t(
+              "Choose at least one provider. If a provider is unavailable, Yakitori sends the same query to the next enabled provider in order.",
+            )}
+          </p>
+          <div className="my-3 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-auto min-h-8 max-w-full whitespace-normal"
+              disabled={
+                !useEnvironmentKeys &&
+                providers.length === keylessProviders.length &&
+                keylessProviders.every((id, index) => providers[index] === id)
+              }
+              onClick={() =>
+                onChange({
+                  providers: keylessProviders,
+                  useEnvironmentKeys: false,
+                })
+              }
+            >
+              {t("Keyless · Exa → Parallel → Tavily")}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-auto min-h-8 max-w-full whitespace-normal"
+              disabled={exaDefault}
+              aria-describedby="web-search-keys-description"
+              onClick={() =>
+                onChange({ providers: ["exa"], useEnvironmentKeys: true })
+              }
+            >
+              {t("Exa only · EXA_API_KEY if set")}
+            </Button>
+          </div>
+          <ul aria-describedby="web-search-description">
+            {options.map((id, index) => {
+              const name = webSearchNames[id]
+              const enabled = index < providers.length
+              const move = (to: number) =>
+                setProviders(providers.toSpliced(index, 1).toSpliced(to, 0, id))
+              return (
+                <li key={id} className="flex min-h-9 items-center gap-3">
+                  <span className="w-4 text-center text-xs text-muted-foreground tabular-nums">
+                    {enabled ? index + 1 : null}
+                  </span>
+                  <div className="flex flex-1 flex-wrap items-baseline gap-x-2 text-[13px]">
+                    <label htmlFor={`web-search-${id}`}>{name}</label>
+                    {id === "claude" ? (
+                      <span
+                        id="web-search-claude-description"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {t(
+                          "Requires a local Claude Code installation and sign-in. Uses your quota.",
+                        )}
+                      </span>
+                    ) : null}
+                  </div>
+                  {enabled && providers.length > 1 ? (
+                    <div className="flex">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("Move {0} up", name)}
+                        disabled={index === 0}
+                        onClick={() => move(index - 1)}
+                      >
+                        <ArrowUp aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("Move {0} down", name)}
+                        disabled={index === providers.length - 1}
+                        onClick={() => move(index + 1)}
+                      >
+                        <ArrowDown aria-hidden="true" />
+                      </Button>
+                    </div>
+                  ) : null}
+                  <input
+                    id={`web-search-${id}`}
+                    type="checkbox"
+                    role="switch"
+                    className="settings-switch"
+                    aria-describedby={
+                      id === "claude"
+                        ? "web-search-claude-description"
+                        : undefined
+                    }
+                    aria-checked={enabled}
+                    checked={enabled}
+                    disabled={enabled && providers.length === 1}
+                    onChange={() =>
+                      setProviders(
+                        enabled
+                          ? providers.toSpliced(index, 1)
+                          : [...providers, id],
+                      )
+                    }
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h4>{t("Use environment keys")}</h4>
+          <p id="web-search-keys-description">
+            {t(
+              "Using EXA_API_KEY, PARALLEL_API_KEY or TAVILY_API_KEY may incur charges.",
+            )}
+            {exaDefault
+              ? ` ${t("Adding a provider to Exa turns off key use.")}`
+              : null}
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          role="switch"
+          className="settings-switch"
+          aria-label={t("Use environment keys")}
+          aria-describedby="web-search-keys-description"
+          aria-checked={useEnvironmentKeys}
+          checked={useEnvironmentKeys}
+          onChange={(event) =>
+            onChange({ providers, useEnvironmentKeys: event.target.checked })
+          }
+        />
+      </div>
+    </section>
   )
 }
 

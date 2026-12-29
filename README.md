@@ -129,7 +129,8 @@ in the composer. An empty installation starts with account setup available.
 | `XAI_API_KEY` | Available to accounts explicitly using this environment variable |
 | `GROK_CREDENTIALS` | Grok CLI credentials file (default `~/.grok/auth.json`) |
 | `KIMI_API_KEY` | Available to Kimi Code accounts explicitly using this environment variable |
-| `EXA_API_KEY` | Optional; raises the Exa free-tier quota used by `web_search` |
+| `EXA_API_KEY` | Optional Exa credential for `web_search` |
+| `PARALLEL_API_KEY` / `TAVILY_API_KEY` | Optional search credentials when enabled in Runtime settings |
 | `HOST` / `PORT` | Server listen address (default `127.0.0.1:4141`) |
 
 Shell commands inherit the complete user environment by default. Optional
@@ -250,6 +251,30 @@ must be recreated with an explicit service and authentication source.
 
 Never commit API key values. `pnpm test` and `pnpm check` never require network
 access or credentials.
+
+### Web search
+
+Native sessions use Exa by default, with `EXA_API_KEY` if set. In **Settings →
+Runtime → Web search**, choose **Keyless · Exa → Parallel → Tavily** to use
+the three public services without sending keys. The equivalent user setting
+in `~/.yakitori/config.toml` is
+
+```toml
+[plugins.web_search]
+providers = ["exa", "parallel", "tavily"]
+use_environment_keys = false
+```
+
+Order matters. A timeout, network failure, service error or rate limit can send
+the same query to the next selected provider. Cancellation and denied access
+stop the search. Searches share a 25-second budget across all attempts and
+respect provider cooldowns. Projects cannot change this list.
+
+With an explicit list, environment keys are off unless you enable them.
+Keys can incur charges. To use your local Claude Code login, add `claude`
+to the list. This starts `claude mcp serve` in an empty directory and calls
+only `WebSearch`. It consumes Claude usage independently of the API key
+setting. External engines manage their own searches.
 
 ### Optional X search
 
