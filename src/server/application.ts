@@ -670,6 +670,7 @@ export async function createYakitoriApplication(
         : undefined
     const createSessionProcessor = createSessionTurnFactory({
       options,
+      defaultUserShellEnv,
       workspace,
       projectStore,
       threadStore,

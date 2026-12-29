@@ -719,6 +719,20 @@ export const zhCNSettings = {
   "Stored on this machine, separately from your configuration.":
     "密钥保存在本机，与配置分开存储。",
   "Subagent model selection": "子代理模型选择",
+  "Web search": "网页搜索",
+  "Choose at least one provider. If a provider is unavailable, Yakitori sends the same query to the next enabled provider in order.":
+    "至少选择一家服务商。如果当前服务商不可用，Yakitori 会按顺序将同一查询发送给下一家已启用的服务商。",
+  "Keyless · Exa → Parallel → Tavily": "免密钥 · Exa → Parallel → Tavily",
+  "Exa only · EXA_API_KEY if set": "仅用 Exa · 如已设置则使用 EXA_API_KEY",
+  "Requires a local Claude Code installation and sign-in. Uses your quota.":
+    "需要在本机安装并登录 Claude Code，会消耗你的额度。",
+  "Move {0} up": "上移 {0}",
+  "Move {0} down": "下移 {0}",
+  "Use environment keys": "使用环境变量中的密钥",
+  "Using EXA_API_KEY, PARALLEL_API_KEY or TAVILY_API_KEY may incur charges.":
+    "使用 EXA_API_KEY、PARALLEL_API_KEY 或 TAVILY_API_KEY 可能产生费用。",
+  "Adding a provider to Exa turns off key use.":
+    "在 Exa 的基础上添加其他服务商时，会自动关闭此选项。",
   "X search": "X 搜索",
   "Let native sessions and subagents search public X posts. Queries go to Grok and may use subscription credits or incur extra charges.":
     "允许原生会话和子代理搜索 X 上的公开帖子。查询会发送给 Grok，可能会消耗订阅额度或产生额外费用。",

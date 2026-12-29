@@ -32,7 +32,7 @@ import { createUnifiedExecTools } from "./unified-exec.ts"
 import { createUserQuestionsTool } from "./user-questions.ts"
 import { createVisualizationTool } from "./visualization.ts"
 import { createWebFetchTool } from "./web-fetch.ts"
-import { createWebSearchTool } from "./web-search.ts"
+import { createWebSearchTool, type WebSearchProvider } from "./web-search.ts"
 import { createWriteFileTool } from "./write-file.ts"
 
 type ToolSource =
@@ -880,6 +880,7 @@ function deepFreeze<T>(value: T): T {
 export function createDefaultTools(
   input: Readonly<{
     userShellEnv?: UserShellEnv
+    webSearch?: WebSearchProvider
     execCommandLog?: (message: string) => void
     includeMultiAgent?: boolean
   }> = {},
@@ -904,7 +905,7 @@ export function createDefaultTools(
         : { log: input.execCommandLog }),
     }),
     createWebFetchTool(),
-    createWebSearchTool(),
+    createWebSearchTool(input.webSearch && { provider: input.webSearch }),
     createVisualizationTool(),
     createUserQuestionsTool(),
     ...(input.includeMultiAgent === false
