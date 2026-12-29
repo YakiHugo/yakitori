@@ -124,10 +124,17 @@ export type ModelAttemptTiming = Readonly<{
   retryWaitMs?: number
   retryDelayMs?: number
   requestReadyMs?: number
+  dispatchMs?: number
   headersMs?: number
   firstEventMs?: number
   firstOutputMs?: number
   terminalMs?: number
+  // A credential refresh or encoding fallback may dispatch the same body
+  // more than once. sentBytes counts all bodies handed to the transport.
+  sendCount?: number
+  requestBytes?: number
+  sentBytes?: number
+  compressionMs?: number
   requestedServiceTier?: string
   responseServiceTier?: string
 }>
