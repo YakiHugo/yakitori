@@ -15,6 +15,7 @@ import type {
   GoalChangedNotification,
   McpStatusChangedNotification,
   ProjectChangedNotification,
+  SessionAttentionNotification,
   SessionCompletedNotification,
   SessionPermissionRequestResult,
   SidebarChangedNotification,
@@ -133,6 +134,18 @@ export class FakeRpcClient {
   }
   emitCompletion(notification: SessionCompletedNotification): void {
     for (const listener of this.completionListeners) listener(notification)
+  }
+  readonly attentionListeners = new Set<
+    (notification: SessionAttentionNotification | undefined) => void
+  >()
+  subscribeToAttention(
+    listener: (notification: SessionAttentionNotification | undefined) => void,
+  ): () => void {
+    this.attentionListeners.add(listener)
+    return () => this.attentionListeners.delete(listener)
+  }
+  emitAttention(notification: SessionAttentionNotification | undefined): void {
+    for (const listener of this.attentionListeners) listener(notification)
   }
   readonly engineEventListeners = new Set<
     (change: EngineSessionChange) => void
