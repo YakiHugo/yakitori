@@ -39,6 +39,7 @@ export type NonInteractiveApprovalMode =
 export const MAX_EXEC_TIMEOUT_MS = 2_147_483_647
 
 export type TurnExecutionPolicy = Readonly<{
+  automationAccess?: import("./automation.ts").AutomationAccess
   approvalMode?: NonInteractiveApprovalMode
   timeoutMs?: number
 }>

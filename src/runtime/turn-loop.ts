@@ -184,7 +184,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
                   metadata.workingDirectory,
                   "Working directory",
                 ),
-                enabledTools: toolRegistry.trustedToolNames(),
+                enabledTools: options.sessionToolDefaults ?? toolRegistry.trustedToolNames(),
                 approvalPolicy,
                 promptCacheKey: metadata.conversationId,
                 ...(options.baseInstructions === undefined
@@ -795,6 +795,9 @@ async function executeTurnModelLoop(
               (name) => name !== "spawn_agent",
             )
           : turn.requestSettings.enabledTools
+      if (input.input.executionPolicy?.automationAccess) {
+        stepEnabledTools = input.toolRegistry.trustedToolNames()
+      }
       if (nonInteractiveMode !== undefined) {
         stepEnabledTools = stepEnabledTools.filter(
           (name) =>

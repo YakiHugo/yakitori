@@ -1,0 +1,341 @@
+.automations {
+  width: min(890px, 95vw);
+  height: min(590px, 86vh);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  color: var(--foreground);
+  background: var(--background);
+  box-shadow: 0 22px 84px #0003;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: hidden;
+  --au-green: light-dark(#18745c, #77d5b4);
+}
+.automations::backdrop {
+  background: rgb(0 0 0 / 23%);
+}
+.automations[data-editor="true"] {
+  width: min(570px, 95vw);
+  height: fit-content;
+  max-height: 91vh;
+}
+.automations[open],
+.automations form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.automations header,
+.automations footer,
+.au-flex,
+.au-actions,
+.au-preview,
+.au-search,
+.automations button,
+.automations h4,
+.automations summary,
+.au-switch,
+.au-line,
+.au-fields label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.automations header,
+.automations footer {
+  padding: 17px 22px;
+}
+.automations header {
+  border-bottom: 1px solid var(--border);
+}
+.automations footer {
+  border-top: 1px solid var(--border);
+}
+.automations h2 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.automations h2,
+.automations h3,
+.automations h4,
+.automations b {
+  font-weight: 550;
+}
+.automations h2,
+.automations h3,
+.automations :where(footer) small {
+  margin-right: auto;
+}
+.automations h3 {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.automations svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke-width: 1.7;
+}
+.automations small,
+.au-columns,
+.au-search,
+.au-empty p {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.automations button {
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  justify-content: center;
+}
+.automations button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.automations button:hover:not(:disabled) {
+  background: var(--muted);
+}
+.automations .au-primary {
+  background: var(--foreground);
+  color: var(--background);
+}
+.automations .au-primary:hover:not(:disabled) {
+  background: var(--foreground);
+  opacity: 0.85;
+}
+.automations .au-icon {
+  border-color: transparent;
+  padding: 6px;
+  color: var(--muted-foreground);
+}
+.au-content {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.au-list,
+.au-scroll,
+.automations aside {
+  overflow: auto;
+  padding: 20px 22px;
+}
+.au-list {
+  flex: 1;
+  min-width: 0;
+}
+.au-search {
+  background: var(--muted);
+  padding: 8px 12px;
+  border-radius: 9px;
+}
+.au-search input {
+  width: 100%;
+  color: var(--foreground);
+  font-size: 13px;
+}
+.au-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 12vh 12px 0;
+}
+.au-empty svg:first-child:not(button svg) {
+  width: 28px;
+  height: 28px;
+  color: var(--muted-foreground);
+}
+.au-empty h3 {
+  margin: 0;
+}
+.au-empty button {
+  margin-top: 10px;
+}
+.automations .au-item {
+  width: 100%;
+  border: none;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 13px 12px;
+  gap: 12px;
+}
+.automations .au-columns {
+  margin-top: 10px;
+  padding-bottom: 6px;
+}
+.automations .au-item[aria-pressed="true"] {
+  background: var(--muted);
+}
+.au-item span:first-of-type {
+  margin-right: auto;
+  min-width: 0;
+}
+.au-item span:last-of-type {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.au-item span.au-active {
+  color: var(--au-green);
+}
+.au-item b,
+.au-item small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.au-item small {
+  margin-top: 3px;
+}
+.automations aside {
+  width: 42%;
+  border-left: 1px solid var(--border);
+}
+.au-prompt,
+.au-run p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.au-actions {
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.au-actions button {
+  padding: 6px 8px;
+  gap: 5px;
+}
+.au-danger,
+.au-error {
+  color: var(--destructive);
+}
+.au-error {
+  padding: 10px 22px;
+  overflow-wrap: anywhere;
+}
+.automations h4 {
+  padding: 20px 0 10px;
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.au-run {
+  font-size: 13px;
+  padding: 10px 0;
+}
+.au-run .au-flex {
+  justify-content: space-between;
+}
+.au-run button {
+  border: none;
+  padding: 4px 0;
+  color: var(--muted-foreground);
+}
+.au-compose {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.au-compose input {
+  font-size: 16px;
+  font-weight: 550;
+}
+.au-compose textarea {
+  resize: vertical;
+  min-height: 56px;
+  line-height: 1.55;
+}
+.au-search input,
+.au-compose :is(input, textarea) {
+  outline: none;
+  min-width: 0;
+}
+.au-search:focus-within,
+.au-compose:focus-within {
+  box-shadow: 0 0 0 1px var(--muted-foreground);
+}
+.au-fields {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+}
+.au-line,
+.au-fields label {
+  justify-content: space-between;
+  min-height: 34px;
+  font-size: 13px;
+}
+.au-fields select,
+.au-fields input:not([type="checkbox"]) {
+  max-width: 62%;
+  background: var(--muted);
+  color: inherit;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.au-switch {
+  padding: 3px;
+  background: var(--muted);
+  border-radius: 9px;
+  gap: 0;
+}
+.au-switch button {
+  border: 0;
+  padding: 5px 14px;
+  color: var(--muted-foreground);
+}
+.automations .au-switch [aria-pressed="true"]:is(button, button:hover) {
+  color: var(--foreground);
+  background: var(--background);
+  box-shadow: 0 1px 4px #0002;
+  border-radius: 7px;
+}
+.au-preview {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.au-preview[data-valid="true"] {
+  color: var(--au-green);
+}
+.automations details {
+  border-top: 1px solid var(--border);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.automations summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.automations summary small {
+  margin-left: auto;
+}
+.automations details[open] summary svg {
+  transform: rotate(90deg);
+}
+@media (max-width: 700px) {
+  .au-list:has(+ aside) {
+    display: none;
+  }
+  .automations aside {
+    width: 100%;
+    border: none;
+  }
+  .automations header,
+  .automations footer,
+  .au-list,
+  .au-scroll,
+  .automations aside {
+    padding: 14px;
+  }
+}

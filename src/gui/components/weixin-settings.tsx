@@ -38,6 +38,8 @@ const modeDescriptions: Record<WeixinCapabilityMode, Message> = {
   chat_only: "All tools are disabled for WeChat.",
   read_only:
     "WeChat can only read and search workspace files (read_file, grep, glob).",
+  automation:
+    "Propose schedules in WeChat. Only your confirmation can enable a plan. Local tools stay disabled.",
   super_agent:
     "WeChat uses the same tools and approval policy as the desktop app. Some actions may run automatically.",
 }
@@ -90,11 +92,20 @@ function WeixinToolAccess({
             setConfirmSuperAgent(true)
             return
           }
-          void updateSettings({ capabilityMode })
+          void updateSettings({
+            capabilityMode,
+            ...(capabilityMode === "automation"
+              ? {
+                  expectedAccountId: account.accountId,
+                  expectedOwnerUserId: account.ownerUserId,
+                }
+              : {}),
+          })
         }}
         options={[
           { value: "chat_only", label: t("Chat only") },
           { value: "read_only", label: t("Read-only workspace") },
+          { value: "automation", label: t("Automation assistant") },
           { value: "super_agent", label: t("Super Agent") },
         ]}
       />

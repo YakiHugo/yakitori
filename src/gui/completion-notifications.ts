@@ -41,9 +41,16 @@ export function startCompletionNotifications(
     const t = translators[getLocale()]
     void showNotification(
       {
-        title: t("Yakitori — task complete"),
+        title: t(
+          completion.automationStatus === "failed"
+            ? "Yakitori — automation failed"
+            : completion.automationStatus === "interrupted"
+              ? "Yakitori — automation interrupted"
+              : "Yakitori — task complete",
+        ),
         body: completion.title?.trim() || t("Your task has finished."),
-        ...(completion.parentSessionId
+        ...(completion.parentSessionId ||
+        (completion.automationStatus && completion.sessionId)
           ? {
               target: {
                 apiBase,
