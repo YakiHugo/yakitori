@@ -1,3 +1,4 @@
+import { deepFreeze } from "../kernel/deep-freeze.ts"
 import type {
   FileObservation,
   JsonObject,
@@ -105,7 +106,7 @@ export class ContextManager {
       snapshot.contextTokenHistoryAnchorTokens
     this.#contextTokenProvider = snapshot.contextTokenProvider
     this.#contextTokenModel = snapshot.contextTokenModel
-    this.#history = structuredClone([...snapshot.history])
+    this.#history = structuredClone(snapshot.history).map(deepFreeze)
     this.#worldStateBaseline =
       snapshot.worldStateBaseline === undefined
         ? undefined
@@ -206,7 +207,7 @@ export class ContextManager {
     return new Set(this.#history.map(({ id }) => id))
   }
 
-  snapshot(): ContextSnapshot {
+  snapshot(mode: "copy" | "execution" = "copy"): ContextSnapshot {
     return {
       ...(this.#previousModel === undefined
         ? {}
@@ -238,7 +239,12 @@ export class ContextManager {
       ...(this.#contextTokenModel === undefined
         ? {}
         : { contextTokenModel: this.#contextTokenModel }),
-      history: structuredClone(this.#history),
+      // Appends and tool projections replace slots. A new array of immutable
+      // entries keeps in-flight requests stable even when a result is revised.
+      history:
+        mode === "execution"
+          ? this.#history.slice()
+          : structuredClone(this.#history),
       ...(this.#worldStateBaseline === undefined
         ? {}
         : { worldStateBaseline: structuredClone(this.#worldStateBaseline) }),
@@ -419,7 +425,12 @@ const HISTORY_TRUNCATION_MARKER = "[Output truncated.]"
 function projectHistoryItem(
   envelope: ResponseItemEnvelope,
 ): ResponseItemEnvelope {
-  const copied = structuredClone(envelope)
+  return deepFreeze(projectOwnedHistoryItem(structuredClone(envelope)))
+}
+
+function projectOwnedHistoryItem(
+  copied: ResponseItemEnvelope,
+): ResponseItemEnvelope {
   if (
     copied.submissionMetadata?.source === "agent" &&
     copied.submissionMetadata.purpose === "message" &&
