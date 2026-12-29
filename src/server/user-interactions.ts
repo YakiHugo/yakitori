@@ -28,7 +28,11 @@ import type {
 export class UserInteractionError extends Error {}
 
 export function createElicitationBroker(
-  notifyChanged?: (sessionId: string) => void,
+  notifyChanged?: (
+    sessionId: string,
+    request: PendingElicitation,
+    pending: boolean,
+  ) => void,
 ) {
   const pending = new Map<
     string,
@@ -60,17 +64,18 @@ export function createElicitationBroker(
           if (!pending.delete(requestId)) return
           signal.removeEventListener("abort", cancel)
           resolve(result)
-          notifyChanged?.(sessionId)
+          notifyChanged?.(sessionId, request, false)
         }
         const cancel = () => finish({ action: "cancel" })
+        const request = {
+          requestId,
+          serverName,
+          params,
+          ...(turn === undefined ? {} : { turn }),
+        }
         pending.set(requestId, {
           sessionId,
-          request: {
-            requestId,
-            serverName,
-            params,
-            ...(turn === undefined ? {} : { turn }),
-          },
+          request,
           finish,
           validate(content) {
             const result = validator?.(content)
@@ -82,7 +87,7 @@ export function createElicitationBroker(
         })
         signal.addEventListener("abort", cancel, { once: true })
         if (signal.aborted) cancel()
-        else notifyChanged?.(sessionId)
+        else notifyChanged?.(sessionId, request, true)
       })
     },
     list(sessionId: string): readonly PendingElicitation[] {

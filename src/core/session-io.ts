@@ -180,6 +180,7 @@ export type SessionEvent =
       type: "turn.completed"
       threadId: string
       input: TurnInput
+      completedText: string | null
       completion?: TurnCompletion
     }>
   | Readonly<{

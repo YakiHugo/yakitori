@@ -31,7 +31,6 @@ import {
   browserOwnerChangedMethod,
   configChangedMethod,
   goalChangedMethod,
-  sessionCompletedMethod,
   sessionHistoryResetMethod,
   sessionElicitationChangedMethod,
   sessionQueueChangedMethod,
@@ -84,6 +83,8 @@ import { MessageProcessor } from "./rpc/message-processor.ts"
 import { createUsageService } from "./usage/usage-service.ts"
 import type { RequestGate } from "./request-gate.ts"
 import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
+import { isUserSession } from "./session-navigation.ts"
+import { createSessionNotifications } from "./session-notifications.ts"
 import {
   createSessionGoalService,
   type SessionGoalService,
@@ -215,17 +216,16 @@ export async function createYakitoriApplication(
     | ((sessionId: string) => WeixinCapabilityMode | undefined)
     | undefined
   let publishActivity: (() => void) | undefined
-  const elicitations = createElicitationBroker((sessionId) => {
-    publishActivity?.()
-    broadcastNotification(sessionElicitationChangedMethod, { sessionId })
-  })
+  let elicitationsForCleanup:
+    | ReturnType<typeof createElicitationBroker>
+    | undefined
   const mcpOAuth = createMcpOAuth({ storePath: join(rootDir, "mcp-auth") })
   const closeExtensions = async () => {
     const results = await Promise.allSettled([
       computerPreview?.close(),
       (async () => {
         await goals?.stop()
-        elicitations.close()
+        elicitationsForCleanup?.close()
         await mcpOAuth.close()
         await providerRuntime?.closeConnections()
       })(),
@@ -405,6 +405,41 @@ export async function createYakitoriApplication(
       options.onProjectionProgress,
     )
     threadStoreForCleanup = threadStore
+    const notifySession = createSessionNotifications(
+      broadcastNotification,
+      () => preferences,
+    )
+    const elicitations = createElicitationBroker(
+      (sessionId, request, pending) => {
+        publishActivity?.()
+        broadcastNotification(sessionElicitationChangedMethod, { sessionId })
+        const identity = {
+          sessionId,
+          requestId: request.requestId,
+          ...(request.turn ? { turnId: request.turn.id } : {}),
+        }
+        if (!pending) {
+          notifySession({ kind: "resolved", ...identity })
+          return
+        }
+        const native = threadManager.getThread(sessionId)?.snapshot().metadata
+        const external = native ? undefined : engines?.sessionSummary(sessionId)
+        if (native ? !isUserSession(native) : !external) return
+        const title =
+          sidebar.title(sessionId) ??
+          native?.title ??
+          external?.title ??
+          external?.sideActivity?.title
+        notifySession({
+          kind: "question",
+          ...identity,
+          preview: request.params.message,
+          ...(title ? { title } : {}),
+          ...(external ? { engineId: external.engineId } : {}),
+        })
+      },
+    )
+    elicitationsForCleanup = elicitations
     // Native and external turns share one physical desktop.
     const computerControl = new ComputerControl()
     const engineRegistry = new EngineRegistry({
@@ -526,8 +561,8 @@ export async function createYakitoriApplication(
           ...(sessionId === undefined ? {} : { sessionId }),
           ...(listChanged ? { listChanged } : {}),
         }),
-      completed: (event) =>
-        broadcastNotification(sessionCompletedMethod, event),
+      completed: notifySession,
+      attention: notifySession,
       reportReloadError: (cause) =>
         reportOperationalFailure(reporter, {
           component: "acp-engines",
@@ -809,8 +844,8 @@ export async function createYakitoriApplication(
       sessionDefaults,
       onTurnRecorded: (sessionId, turnId) =>
         automations?.completed(sessionId, turnId),
-      onRootTurnCompleted: (event) =>
-        broadcastNotification(sessionCompletedMethod, event),
+      onRootTurnCompleted: notifySession,
+      onSessionAttention: notifySession,
       notifySidebarChanged: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, { sessionId }),
       notifySessionHistoryReset: (sessionId) =>
@@ -900,13 +935,20 @@ export async function createYakitoriApplication(
       authorized: (owner) => weixin.automationOwner() === owner,
       deliver: (owner, run, summary) =>
         weixin.deliverAutomation(owner, run.id, summary),
-      notify: (run, name) =>
-        broadcastNotification(sessionCompletedMethod, {
+      notify: (run, name) => {
+        if (
+          run.status !== "completed" &&
+          run.status !== "failed" &&
+          run.status !== "interrupted"
+        )
+          return
+        notifySession({
           sessionId: run.sessionId ?? "",
           turnId: run.id,
           title: name,
           automationStatus: run.status,
-        }),
+        })
+      },
     })
     handlers.automations = automations
     const mcp = createMcpService({
