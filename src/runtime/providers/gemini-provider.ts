@@ -35,6 +35,7 @@ import {
   type ModelUsage,
   requireModelDocumentData,
   requireModelImageData,
+  requireModelVideoData,
   type StreamFn,
 } from "../models/model.ts"
 import { cleanModelTextStream } from "../models/model-control-tokens.ts"
@@ -136,8 +137,14 @@ async function* streamGemini(
           : 0),
       0,
     )
+    const hasVideo = request.messages.some(
+      (message) =>
+        message.role === "user" &&
+        message.content.some((block) => block.type === "video"),
+    )
     const preserveImages =
       nativeImagePreparation &&
+      !hasVideo &&
       imageCount > 0 &&
       !request.messages.some(
         (message) =>
@@ -233,11 +240,17 @@ async function* streamGemini(
           message.role === "user" || message.role === "tool"
             ? {
                 ...message,
-                content: message.content.map((block) =>
-                  block.type === "image"
-                    ? { type: "image", mediaType: "image/png" as const, data: "" }
-                    : block,
-                ),
+                content: message.content.map((block) => {
+                  if (block.type === "video")
+                    throw new Error("Video in an image-only request.")
+                  return block.type === "image"
+                    ? {
+                        type: "image",
+                        mediaType: "image/png" as const,
+                        data: "",
+                      }
+                    : block
+                }),
               }
             : message,
       )
@@ -251,6 +264,9 @@ async function* streamGemini(
     const media = await prepareProviderMedia(request, {
       inlineImageUrls: true,
       inlineDocumentUrls: true,
+      ...(nativeImagePreparation
+        ? { inlineVideoLimit: GEMINI_INLINE_REQUEST_MAX_BYTES }
+        : {}),
       ...(nativeImagePreparation
         ? {
             prepareImage: async (
@@ -292,12 +308,13 @@ async function* streamGemini(
     // Check the complete serialized UTF-8 request, including text, tools and
     // base64 expansion. Per-document raw limits alone do not bound this body.
     if (
-      request.messages.some(
-        (message) =>
-          ((message.role === "tool" && supportsGeminiToolPdf(model)) ||
-            (message.role === "user" && supportsGeminiUserPdf(model))) &&
-          message.content.some((block) => block.type === "document"),
-      ) &&
+      (hasVideo ||
+        request.messages.some(
+          (message) =>
+            ((message.role === "tool" && supportsGeminiToolPdf(model)) ||
+              (message.role === "user" && supportsGeminiUserPdf(model))) &&
+            message.content.some((block) => block.type === "document"),
+        )) &&
       Buffer.byteLength(body, "utf8") > GEMINI_INLINE_REQUEST_MAX_BYTES
     )
       throw new GeminiInlineRequestSizeError()
@@ -991,6 +1008,13 @@ export function toGeminiContents(
       if (replay.length > 0) contents.push({ role: "model", parts: replay })
     } else {
       const parts: JsonObject[] = message.content.map((block) => {
+        if (block.type === "video")
+          return {
+            inlineData: {
+              mimeType: block.mediaType,
+              data: requireModelVideoData(block),
+            },
+          }
         if (block.type === "text") return { text: block.text }
         if (block.type === "document") {
           if (!supportsGeminiUserPdf(model ?? ""))

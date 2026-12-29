@@ -26,6 +26,24 @@ export type PdfAttachment = Readonly<{
   file: AssetSource
 }>
 
+export type VideoFile = Readonly<{
+  name: string
+  mediaType: "video/mp4" | "video/quicktime" | "video/webm"
+  sizeBytes: number
+  file: AssetSource
+}>
+
+// Uploads own individual files. A message owns both the playable original
+// and its timestamped contact sheet, so replay never needs a decoder.
+export type AttachmentFile = ImageAttachment | PdfAttachment | VideoFile
+export type VideoAttachment = VideoFile &
+  Readonly<{
+    storyboard: ImageAttachment
+    durationMs: number
+    // Only the connection selected at submission may receive the original.
+    // Replaying a frames-only message must never upgrade it to a raw upload.
+    originalFor?: string
+  }>
 export type UserAttachment = ImageAttachment | PdfAttachment
 
 export function isAssetSource(value: unknown): value is AssetSource {
@@ -102,5 +120,47 @@ export function isPdfAttachment(value: unknown): value is PdfAttachment {
     Number.isSafeInteger(pdf.sizeBytes) &&
     pdf.sizeBytes >= 0 &&
     isAssetSource(pdf.file)
+  )
+}
+
+export function isVideoFile(value: unknown): value is VideoFile {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false
+  const video = value as Record<string, unknown>
+  return (
+    Object.keys(video).every((key) =>
+      ["name", "mediaType", "sizeBytes", "file"].includes(key),
+    ) &&
+    typeof video.name === "string" &&
+    video.name.length > 0 &&
+    (video.mediaType === "video/mp4" ||
+      video.mediaType === "video/quicktime" ||
+      video.mediaType === "video/webm") &&
+    typeof video.sizeBytes === "number" &&
+    Number.isSafeInteger(video.sizeBytes) &&
+    video.sizeBytes > 0 &&
+    isAssetSource(video.file) &&
+    !("url" in video.file)
+  )
+}
+
+export function isVideoAttachment(value: unknown): value is VideoAttachment {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false
+  const { storyboard, durationMs, originalFor, ...video } = value as Record<
+    string,
+    unknown
+  >
+  return (
+    isVideoFile(video) &&
+    (originalFor === undefined ||
+      (typeof originalFor === "string" && originalFor.length > 0)) &&
+    isImageAttachment(storyboard) &&
+    storyboard.mediaType === "image/jpeg" &&
+    storyboard.sizeBytes > 0 &&
+    !("url" in storyboard.file) &&
+    typeof durationMs === "number" &&
+    Number.isSafeInteger(durationMs) &&
+    durationMs > 0
   )
 }

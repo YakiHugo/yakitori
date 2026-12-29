@@ -49,6 +49,7 @@ export type ResolvedModel = RequestModelFacts &
   Readonly<{
     provider: string
     model: string
+    nativeVideo?: import("../../protocol/model-routing.ts").NativeVideoInput
     usedFallbackModelMetadata: boolean
   }>
 

@@ -88,6 +88,10 @@ async function* streamInteractions(
     const media = await prepareProviderMedia(request, {
       inlineImageUrls: true,
       inlineDocumentUrls: true,
+      ...(URL.parse(options.baseURL)?.origin ===
+      "https://generativelanguage.googleapis.com"
+        ? { inlineVideoLimit: GEMINI_INLINE_REQUEST_MAX_BYTES }
+        : {}),
     })
     const generation: Record<string, JsonValue> = { thinking_summaries: "auto" }
     if (request.target.effort !== undefined) {
@@ -149,7 +153,9 @@ async function* streamInteractions(
       request.messages.some(
         (message) =>
           (message.role === "user" || message.role === "tool") &&
-          message.content.some((block) => block.type === "document"),
+          message.content.some(
+            (block) => block.type === "document" || block.type === "video",
+          ),
       ) &&
       Buffer.byteLength(serialized, "utf8") > GEMINI_INLINE_REQUEST_MAX_BYTES
     )

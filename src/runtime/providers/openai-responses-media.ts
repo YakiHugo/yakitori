@@ -2,6 +2,7 @@ import {
   AssetMediaError,
   MediaBudgetError,
   type prepareProviderMedia,
+  type ProviderFile,
 } from "../models/asset-media.ts"
 import {
   CODEX_IMAGE_REQUEST_SAFETY_BYTES,
@@ -16,7 +17,7 @@ import {
 } from "./grok-image-policy.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import { prepareKimiImageBytes } from "./kimi-image-policy.ts"
-import type { ModelDocumentBlock, ModelMessage, ModelRequest } from "../models/model.ts"
+import type { ModelMessage, ModelRequest } from "../models/model.ts"
 import {
   OPENAI_IMAGE_REQUEST_SAFETY_BYTES,
   OpenAIImageRequestSizeError,
@@ -31,7 +32,7 @@ import {
 type MediaOptions = NonNullable<Parameters<typeof prepareProviderMedia>[1]>
 type BuildResponsesBody = (
   messages: readonly ModelMessage[],
-  uploads: ReadonlyMap<ModelDocumentBlock, string>,
+  uploads: ReadonlyMap<ProviderFile, string>,
 ) => unknown
 export type ResponsesMediaContext = Readonly<{
   request: ModelRequest
@@ -63,8 +64,10 @@ function placeholderBudget(
       message.role === "user" || message.role === "tool"
         ? {
             ...message,
-            content: message.content.map((block) =>
-              block.type === "image"
+            content: message.content.map((block) => {
+              if (block.type === "video")
+                return { type: "text" as const, text: "" }
+              return block.type === "image"
                 ? {
                     type: "image",
                     mediaType: "image/png" as const,
@@ -76,8 +79,8 @@ function placeholderBudget(
                     block.data === undefined &&
                     !("url" in block.file)
                   ? { ...block, data: "" }
-                  : block,
-            ),
+                  : block
+            }),
           }
         : message,
   )

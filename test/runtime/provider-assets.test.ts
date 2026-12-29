@@ -1,6 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { stepMediaOptions } from "../../src/runtime/model-request-preflight.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
+import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
+import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
+import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
+import { jpegImageBase64 } from "../fixtures/images.ts"
 import { createAnthropicTurnTransport } from "../../src/runtime/providers/anthropic-provider.ts"
 import { prepareProviderMedia } from "../../src/runtime/models/asset-media.ts"
 import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-completions-provider.ts"
@@ -62,6 +69,241 @@ function responseEvents(): globalThis.Response {
 }
 
 describe("provider asset adaptation", () => {
+  it.each([
+    [
+      "gemini",
+      "gemini_generate_content",
+      "gemini-3.8-flash",
+      "https://generativelanguage.googleapis.com/v1beta",
+    ],
+    [
+      "gemini",
+      "gemini_interactions",
+      "gemini-3.8-flash",
+      "https://generativelanguage.googleapis.com/v1beta",
+    ],
+    [
+      "kimi-code",
+      "anthropic_messages",
+      "k3.1-pro",
+      "https://api.kimi.com/coding",
+    ],
+    [
+      "openai",
+      "openai_responses",
+      "gpt-6.3-astra",
+      "https://api.openai.com/v1",
+    ],
+  ] as const)("sends the original only to its selected %s %s connection and compatible steps", async (service, wireApi, model, baseURL) => {
+    const video = Buffer.from(
+      "000000186674797069736f6d0000020069736f6d6d703432000000086d646174",
+      "hex",
+    )
+    const sheet = Buffer.from(jpegImageBase64, "base64")
+    const block = {
+      type: "video",
+      name: "clip.mp4",
+      file: { rolloutId: "r", path: "attachments/requests/one/1.mp4" },
+      mediaType: "video/mp4",
+      sizeBytes: video.length,
+      durationMs: 2000,
+      storyboard: {
+        name: "frames.jpg",
+        file: { rolloutId: "r", path: "attachments/requests/one/2.jpg" },
+        mediaType: "image/jpeg",
+        sizeBytes: sheet.length,
+      },
+    } as const
+    const bodies: unknown[] = []
+    const uploaded: Buffer[] = []
+    const deleted: string[] = []
+    const fetchFn: typeof fetch = async (url, init) => {
+      const incoming = new Request(url, init)
+      const path = new URL(incoming.url).pathname
+      if (incoming.method === "DELETE") {
+        deleted.push(path)
+        return Response.json({ deleted: true })
+      }
+      if (path === "/v1/files") {
+        const file = (await incoming.formData()).get("file")
+        if (!(file instanceof File)) throw new Error("Missing video file")
+        uploaded.push(Buffer.from(await file.arrayBuffer()))
+        return Response.json({ id: "file_clip" })
+      }
+      bodies.push(await incoming.json())
+      if (service !== "openai")
+        return Response.json(
+          { error: { message: "Fixture captured request" } },
+          { status: 400 },
+        )
+      const output = [
+        {
+          id: "a",
+          type: "video_read_call",
+          execution: "server",
+          call_id: "read",
+        },
+        {
+          id: "b",
+          type: "video_read_call_output",
+          call_id: "read",
+          output: "private-frames",
+        },
+        {
+          id: "c",
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: "Ready" }],
+        },
+      ]
+      return new Response(
+        `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "resp_1", status: "completed", output, usage: null } })}\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      )
+    }
+    vi.stubGlobal("fetch", fetchFn)
+    const provider = createConfiguredProvider(
+      "personal",
+      {
+        name: "Fixture",
+        service,
+        wireApi,
+        baseURL,
+        models: [{ id: model }],
+      },
+      "fixture",
+    )
+    const session = provider.startTurn({ maxAttempts: 1 })
+    try {
+      const selection = { provider: "personal", model }
+      const configuration = SessionConfiguration.create(
+        {
+          selection,
+          workspaceRoot: "/workspace",
+          enabledTools: [],
+          approvalPolicy: "always_approve",
+          promptCacheKey: "video",
+        },
+        session.models,
+      ).resolveStep(selection, session.models)
+      const step = captureStepContext({
+        configuration,
+        registry: createToolRegistry([]),
+        serviceId: service,
+        wireApi,
+        ...(session.toolCapabilities && {
+          toolCapabilities: session.toolCapabilities,
+        }),
+      })
+      const project = (
+        originalFor?: string,
+        tools: ModelRequest["tools"] = [],
+      ) =>
+        prepareModelMedia(
+          [
+            {
+              role: "user",
+              content: [originalFor ? { ...block, originalFor } : block],
+            },
+          ],
+          stepMediaOptions(
+            {
+              ...step,
+              toolRouter: { ...step.toolRouter, modelDefinitions: tools },
+            },
+            undefined,
+            new AbortController().signal,
+          ),
+        )
+      const frames = [
+        {
+          role: "user",
+          content: [
+            { type: "text" },
+            { type: "image", file: block.storyboard.file },
+          ],
+        },
+      ]
+      expect(await project()).toMatchObject(frames)
+      expect(await project("other-account")).toMatchObject(frames)
+      const tools = [
+        {
+          name: "inspect",
+          description: "Inspect",
+          inputSchema: { type: "object" },
+        },
+      ]
+      if (service === "openai")
+        expect(await project("personal", tools)).toMatchObject(frames)
+      const activeTools = service === "openai" ? [] : tools
+      const messages = await project("personal", activeTools)
+      const events = await collect(session.stream, {
+        ...request(),
+        target: step.target,
+        messages,
+        tools: activeTools,
+        assets: {
+          url: () => "https://example.invalid/private-video",
+          async read(file) {
+            expect(file).toEqual(block.file)
+            return video
+          },
+        },
+      })
+      expect(bodies, JSON.stringify(events)).toHaveLength(1)
+      const data = video.toString("base64")
+      if (wireApi === "gemini_generate_content")
+        expect(bodies[0]).toMatchObject({
+          contents: [
+            { parts: [{ inlineData: { mimeType: "video/mp4", data } }] },
+          ],
+        })
+      else if (wireApi === "gemini_interactions")
+        expect(bodies[0]).toMatchObject({
+          input: [
+            { content: [{ type: "video", mime_type: "video/mp4", data }] },
+          ],
+        })
+      else if (wireApi === "anthropic_messages")
+        expect(bodies[0]).toMatchObject({
+          messages: [
+            {
+              content: [
+                {
+                  type: "video",
+                  source: { type: "base64", media_type: "video/mp4", data },
+                },
+              ],
+            },
+          ],
+        })
+      else {
+        expect(uploaded).toEqual([video])
+        expect(bodies[0]).toMatchObject({
+          tools: [{ type: "video_read", execution: "server" }],
+          input: [
+            {
+              content: [
+                {
+                  type: "input_video_reference",
+                  file_id: "file_clip",
+                  execution: "server",
+                },
+              ],
+            },
+          ],
+        })
+        expect(events.at(-1)).toMatchObject({ type: "response" })
+        expect(JSON.stringify(events)).not.toContain("private-frames")
+      }
+    } finally {
+      await session.close()
+      await provider.close?.()
+      vi.unstubAllGlobals()
+    }
+    expect(deleted).toEqual(service === "openai" ? ["/v1/files/file_clip"] : [])
+  })
+
   it("uploads local OpenAI PDFs once per turn, scopes IDs to the client, and cleans them on close", async () => {
     let uploads = 0
     const bodies: unknown[] = [],

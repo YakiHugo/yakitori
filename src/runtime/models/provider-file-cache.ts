@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto"
-import type { ModelDocumentBlock } from "./model.ts"
+import type { ProviderFile } from "./asset-media.ts"
 
 // The caller owns this cache with its authenticated client. IDs must never be
 // shared with another endpoint/account or persisted as conversation sources.
 export function createFileUploadCache(
   upload: (
-    document: ModelDocumentBlock,
+    document: ProviderFile,
     bytes: Buffer,
     signal?: AbortSignal,
   ) => Promise<string>,
@@ -13,7 +13,7 @@ export function createFileUploadCache(
 ) {
   const files = new Map<string, Promise<string>>()
   const prepare = (
-    document: ModelDocumentBlock,
+    document: ProviderFile,
     bytes: Buffer,
     signal?: AbortSignal,
   ): Promise<string> => {

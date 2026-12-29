@@ -337,7 +337,11 @@ function frozenParentReferences(
       },
     ]
     for (const block of message.content) {
-      if (block.type === "image" || block.type === "document")
+      if (
+        block.type === "image" ||
+        block.type === "document" ||
+        block.type === "video"
+      )
         content.push(block)
       else if (block.type === "image_output") content.push(block.image)
       else if (block.type === "text")
