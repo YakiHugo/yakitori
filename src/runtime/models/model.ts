@@ -97,6 +97,13 @@ export type ModelSystemSection = {
   readonly text: string
 }
 
+export type ModelRequestTimingEvent =
+  | "attemptStart"
+  | "headers"
+  | "firstEvent"
+  | "terminal"
+  | Readonly<{ requestedServiceTier: string | null }>
+
 export type ModelRequest = Readonly<{
   // Captured execution restriction; absent preserves existing tool behavior.
   toolPolicy?: "chat_only"
@@ -160,6 +167,8 @@ export type ModelRequest = Readonly<{
   // Providers report synchronously before awaiting more data, so cancellation
   // cannot discard already received usage. This is not an accounting event.
   onUsageSnapshot?: (usage: ModelUsage) => void
+  // Runtime-only milestones. Never pass headers, credentials or body content.
+  onRequestTiming?: (event: ModelRequestTimingEvent) => void
   // Runtime diagnostics are UI notices, never model messages or durable input.
   onWarning?: (warning: Readonly<{ code: string; message: string }>) => void
   signal?: AbortSignal

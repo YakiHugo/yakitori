@@ -87,6 +87,7 @@ async function* runModelRequest(
       yield { type: "cancelled", ...usageFields() }
       return
     }
+    request.onRequestTiming?.("attemptStart")
 
     const attemptController = new AbortController()
     const signal = request.signal
@@ -112,6 +113,10 @@ async function* runModelRequest(
         } = request
         iterator = stream({
           ...providerRequest,
+          onRequestTiming(event) {
+            if (signal.aborted) return
+            request.onRequestTiming?.(event)
+          },
           attempt: {
             number: attempt,
             maxAttempts: attempt + options.maxAttempts - budgetUsed - 1,
