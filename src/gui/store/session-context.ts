@@ -33,13 +33,8 @@ export function createSessionContext(
 ) {
   const { getState: get, setState: set } = store
   const revisions = createSidebarRevisions()
-  const {
-    sessionListRevisions,
-    goalSnapshots,
-    summarySnapshots,
-    summaryReadRevisions,
-    unpublishedSessionIds,
-  } = revisions
+  const { goalSnapshots, summaryReadRevisions, unpublishedSessionIds } =
+    revisions
   let activeTaskCount = 0
   const pendingCreateIntents = new Set<number>()
   const inFlightAdmissions = new Set<string>()
@@ -129,7 +124,7 @@ export function createSessionContext(
       sessionId,
       goal,
     )
-    sidebarStore.setState({ sessionsByProject: next.sessionsByProject })
+    sidebarStore.setState({ sessionsById: next.sessionsById })
     set({ selectedSession: next.selectedSession })
   }
   const activateSession = (sessionId: string): SessionSelection => {
@@ -280,7 +275,6 @@ export function createSessionContext(
     get().streamCache.earlierHistoryLoads.delete(sessionId)
     get().streamCache.backgroundStreams.drop(cacheKey)
     get().streamCache.executionViews.delete(cacheKey)
-    summarySnapshots.delete(sessionId)
     summaryReadRevisions.set(
       sessionId,
       (summaryReadRevisions.get(sessionId) ?? 0) + 1,
@@ -310,34 +304,8 @@ export function createSessionContext(
       readThreadScopeValue(findScope, "find.revision", 0) + 1,
     )
     if (get().selection.sessionId === sessionId) queueReads.revision += 1
+    sidebarStore.getState().resetSessionRow(sessionId)
     set((state) => {
-      sidebarStore.setState({
-        sessionsByProject: Object.fromEntries(
-          Object.entries(sidebarStore.getState().sessionsByProject).map(
-            ([key, list]) => {
-              const { loading: _loading, ...settled } = list
-              return [
-                key,
-                {
-                  ...settled,
-                  sessions: list.sessions.map((session) => {
-                    if (session.id !== sessionId || "engineId" in session)
-                      return session
-                    const {
-                      active: _active,
-                      status: _status,
-                      latestCompletionSeq: _completion,
-                      seq: _seq,
-                      ...retained
-                    } = session
-                    return { ...retained, seq: 0 }
-                  }),
-                },
-              ]
-            },
-          ),
-        ),
-      })
       return {
         sessionHistoryRevisions: {
           ...state.sessionHistoryRevisions,
@@ -496,12 +464,10 @@ export function createSessionContext(
     releaseUnsentSession,
     revisions,
     runTask,
-    sessionListRevisions,
     set,
     sidebarStore,
     store,
     summaryReadRevisions,
-    summarySnapshots,
     unpublishedSessionIds,
   }
 }

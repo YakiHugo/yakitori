@@ -24,7 +24,10 @@ import {
   createInitialSessionState,
   resolveEffectiveModel,
 } from "../../src/gui/store/session-state.ts"
-import { needsInitialSessionPage } from "../../src/gui/store/sidebar-store.ts"
+import {
+  needsInitialSessionPage,
+  sidebarLists,
+} from "../../src/gui/store/sidebar-store.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -45,7 +48,10 @@ import {
   type FakeSessionStream,
 } from "../gui/fake-rpc-client.ts"
 import { inputParts } from "../gui/input-fixtures.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -1121,9 +1127,7 @@ describe("delete session", () => {
     expect(
       projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([])
-    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
-      [],
-    )
+    expect(useSidebarStore.getState().sessionPages[""]?.ids).toEqual([])
     expect(stream?.closed).toBe(true)
     expect(useWorkspaceStore.getState().sessionId).toBeUndefined()
     expect(
@@ -1330,7 +1334,7 @@ describe("revert session", () => {
       sessionThreadIds: { session_1: "draft_promoted" },
       promptDraft: draft,
       promptExcerpts: [excerpt],
-      sessionsByProject: { "": { sessions: [activeSession] } },
+      ...sidebarFixture({ "": { sessions: [activeSession] } }),
     })
     useWorkspaceStore.getState().setSession("draft_promoted")
     useWorkspaceStore.getState().openFile("/p/README", "/p")
@@ -1388,9 +1392,7 @@ describe("revert session", () => {
     expect(useSessionStore.getState().sessionThreadIds).toEqual({
       session_1: "draft_promoted",
     })
-    expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions,
-    ).toHaveLength(1)
+    expect(useSidebarStore.getState().sessionPages[""]?.ids).toHaveLength(1)
     expect(useWorkspaceStore.getState()).toBe(workspace)
     expect(
       readThreadScopeValue("draft_promoted", "scroll.position", undefined),
@@ -1582,7 +1584,7 @@ describe("revert session", () => {
     await useSessionStore.getState().selectSession("session_other")
     const stream = useSessionStore.getState().stream
     fakeRef.current.emitHistoryReset("session_1")
-    const row = useSidebarStore.getState().sessionsByProject[""]?.sessions[0]
+    const row = sidebarLists(useSidebarStore.getState())[""]?.sessions[0]
     expect(row).toHaveProperty("seq", 0)
     expect(row?.title).toBe("Retained title")
     expect(row).not.toHaveProperty("active")
@@ -1598,9 +1600,9 @@ describe("revert session", () => {
     }
     freshSummary.resolve(replacement)
     await vi.waitFor(() =>
-      expect(
-        useSidebarStore.getState().sessionsByProject[""]?.sessions,
-      ).toEqual([replacement]),
+      expect(sidebarLists(useSidebarStore.getState())[""]?.sessions).toEqual([
+        replacement,
+      ]),
     )
     expect(useSessionStore.getState().stream).toBe(stream)
     expect(useSessionStore.getState().selection.sessionId).toBe("session_other")
@@ -2015,19 +2017,21 @@ describe("project state", () => {
     const slow = useSidebarStore.getState().loadSessions("project_a")
     const fast = useSidebarStore.getState().loadSessions("project_a")
     resolveSecond?.({
-      sessions: [{ ...sessionDetail, id: "session_new" }],
+      sessions: [
+        { ...sessionDetail, id: "session_new", projectId: "project_a" },
+      ],
     })
     await fast
     resolveFirst?.({
-      sessions: [{ ...sessionDetail, id: "session_old" }],
+      sessions: [
+        { ...sessionDetail, id: "session_old", projectId: "project_a" },
+      ],
     })
     await slow
 
-    expect(
-      useSidebarStore
-        .getState()
-        .sessionsByProject.project_a?.sessions.map((session) => session.id),
-    ).toEqual(["session_new"])
+    expect(useSidebarStore.getState().sessionPages.project_a?.ids).toEqual([
+      "session_new",
+    ])
   })
 
   it("restores only a project's pinned field when persistence fails", async () => {
@@ -3798,11 +3802,9 @@ describe("new session drafts", () => {
       inputParts("keep this"),
     )
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    expect(
-      useSidebarStore
-        .getState()
-        .sessionsByProject[""]?.sessions.map((session) => session.id),
-    ).toContain("session_1")
+    expect(useSidebarStore.getState().sessionPages[""]?.ids).toContain(
+      "session_1",
+    )
 
     rejectAdmission = false
     emitSnapshot(fakeRef.current.streams.at(-1))
@@ -4271,33 +4273,19 @@ describe("new session drafts", () => {
       expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
       expect(useSessionStore.getState().unsentSessionByProject).toEqual({})
       for (const key of ["", "project_a"]) {
-        expect(
-          useSidebarStore
-            .getState()
-            .sessionsByProject[key]?.sessions.map(({ id }) => id),
-        ).toEqual(["session_1"])
-        expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
-          false,
-        )
-        expect(
-          needsInitialSessionPage(
-            useSidebarStore.getState().sessionsByProject[key],
-          ),
-        ).toBe(true)
+        const page = useSidebarStore.getState().sessionPages[key]
+        expect(page?.ids).toEqual(["session_1"])
+        expect(page?.loading).toBe(false)
+        expect(needsInitialSessionPage(page)).toBe(true)
       }
 
       list.resolve({ sessions: [] })
       await loading
 
       for (const key of ["", "project_a"]) {
-        expect(
-          useSidebarStore
-            .getState()
-            .sessionsByProject[key]?.sessions.map(({ id }) => id),
-        ).toEqual(["session_1"])
-        expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
-          false,
-        )
+        const page = useSidebarStore.getState().sessionPages[key]
+        expect(page?.ids).toEqual(["session_1"])
+        expect(page?.loading).toBe(false)
       }
     } finally {
       list.resolve({ sessions: [] })
@@ -4363,7 +4351,7 @@ describe("new session drafts", () => {
 it("keeps an interrupted first page eligible and waits for explicit retry after a failure", async () => {
   const stale = deferredResponse()
   const retry = deferredResponse()
-  const list = () => useSidebarStore.getState().sessionsByProject[""]
+  const list = () => sidebarLists(useSidebarStore.getState())[""]
   const { loadSessions, invalidateSessionListReads } =
     useSidebarStore.getState()
   fakeRef.current.respond = (method) =>
@@ -4447,15 +4435,14 @@ it("keeps an explicit fork independent from its source when merging session page
   }
   fakeRef.current.respond = (method) =>
     method === "workbench/list" ? { sessions: [fork] } : notFound()
-  useSidebarStore.setState({
-    sessionsByProject: { "": { sessions: [sessionDetail] } },
-  })
+  useSidebarStore.setState(
+    sidebarFixture({ "": { sessions: [sessionDetail] } }),
+  )
   await useSidebarStore.getState().loadSessions(undefined, { append: true })
-  expect(
-    useSidebarStore
-      .getState()
-      .sessionsByProject[""]?.sessions.map((session) => session.id),
-  ).toEqual(["session_1", "session_fork"])
+  expect(useSidebarStore.getState().sessionPages[""]?.ids).toEqual([
+    "session_fork",
+    "session_1",
+  ])
   await useSessionStore.getState().selectSession(sessionDetail.id)
   useSessionStore.getState().setPromptDraft(inputParts("source draft"))
   await useSessionStore.getState().selectSession(fork.id)
@@ -4487,10 +4474,10 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
   const session = { ...sessionDetail, projectId: "project_a" }
   useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       project_a: { sessions: [session] },
       "sidebar:section:pinned": { sessions: [] },
-    },
+    }),
   })
   fakeRef.current.requests.length = 0
 
@@ -4513,8 +4500,7 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
   expect(useSessionStore.getState().message).toBeUndefined()
   expect(useSidebarStore.getState().sidebar).toEqual(sidebar)
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions[0]?.id,
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.ids[0],
   ).toBe(session.id)
   expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
@@ -4539,11 +4525,11 @@ it("keeps a newer external section when local pin persistence fails", async () =
   const session = { ...sessionDetail, projectId: "project_a" }
   useSidebarStore.setState({
     sidebar: { sections: [{ id: "work", name: "Work" }], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       project_a: { sessions: [session] },
       "sidebar:section:pinned": { sessions: [] },
       "sidebar:section:work": { sessions: [] },
-    },
+    }),
   })
 
   const pinning = useSidebarStore.getState().changeSidebar({
@@ -4567,12 +4553,10 @@ it("keeps a newer external section when local pin persistence fails", async () =
   expect(await pinning).toBe(false)
   expect(useSidebarStore.getState().sidebar).toEqual(movedElsewhere)
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:work"]
-      ?.sessions[0]?.id,
+    useSidebarStore.getState().sessionPages["sidebar:section:work"]?.ids[0],
   ).toBe(session.id)
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.ids,
   ).toEqual([])
 })
 
@@ -4592,10 +4576,10 @@ it("does not let an older session-list response overwrite a pin", async () => {
   }
   useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       project_a: { sessions: [session] },
       "sidebar:section:pinned": { sessions: [] },
-    },
+    }),
   })
   const staleRead = useSidebarStore
     .getState()
@@ -4611,12 +4595,10 @@ it("does not let an older session-list response overwrite a pin", async () => {
   expect(await staleRead).toBe(false)
 
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions[0]?.id,
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.ids[0],
   ).toBe(session.id)
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.loading,
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.loading,
   ).toBeUndefined()
 })
 
@@ -4651,12 +4633,12 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
         session_2: { sectionId: "pinned", sectionPosition: 500_000 },
       },
     },
-    sessionsByProject: {
+    ...sidebarFixture({
       "sidebar:section:pinned": {
         sessions: [preceding, moved],
         nextCursor: "opaque-server-cursor",
       },
-    },
+    }),
   })
 
   expect(
@@ -4668,9 +4650,8 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
   ).toBe(true)
 
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
-  ).toEqual([expect.objectContaining({ id: preceding.id })])
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.ids,
+  ).toEqual([preceding.id])
 })
 
 it("restores an unpinned session when pin persistence fails", async () => {
@@ -4682,10 +4663,10 @@ it("restores an unpinned session when pin persistence fails", async () => {
   }
   useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       project_a: { sessions: [session] },
       "sidebar:section:pinned": { sessions: [] },
-    },
+    }),
   })
 
   const pinning = useSidebarStore.getState().changeSidebar({
@@ -4695,8 +4676,7 @@ it("restores an unpinned session when pin persistence fails", async () => {
   })
   await Promise.resolve()
   expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions[0]?.id,
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.ids[0],
   ).toBe(session.id)
   useSidebarStore.setState((state) => ({
     sidebar: {
@@ -4713,26 +4693,20 @@ it("restores an unpinned session when pin persistence fails", async () => {
   gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
   expect(await pinning).toBe(false)
-  expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0],
-  ).toMatchObject({
+  const restored = sidebarLists(useSidebarStore.getState()).project_a
+    ?.sessions[0]
+  expect(restored).toMatchObject({
     id: session.id,
     title: "Renamed elsewhere",
   })
+  expect(restored?.sectionId).toBeUndefined()
   expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]
-      ?.sectionId,
-  ).toBeUndefined()
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
+    useSidebarStore.getState().sessionPages["sidebar:section:pinned"]?.ids,
   ).toEqual([])
   expect(useSidebarStore.getState().sidebar.entries.session_1).toEqual({
     title: "Renamed elsewhere",
   })
-  expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]?.title,
-  ).toBe("Renamed elsewhere")
+  expect(restored?.title).toBe("Renamed elsewhere")
   expect(useSessionStore.getState().message).toBe("Could not save.")
 })
 
@@ -5211,7 +5185,7 @@ describe("goal projections", () => {
     setTestRendererState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...sessionDetail, goal },
-      sessionsByProject: { "": { sessions: [{ ...sessionDetail, goal }] } },
+      ...sidebarFixture({ "": { sessions: [{ ...sessionDetail, goal }] } }),
     })
   }
 
@@ -5250,7 +5224,7 @@ describe("goal projections", () => {
     await Promise.resolve()
     expect(useSessionStore.getState().selectedSession?.goal).toEqual(goal)
     expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
+      sidebarLists(useSidebarStore.getState())[""]?.sessions[0],
     ).toHaveProperty("goal", goal)
   })
 
@@ -5287,11 +5261,9 @@ describe("goal projections", () => {
     response.resolve({ sessions: [{ ...sessionDetail, goal }] })
     await loading
     expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
+      sidebarLists(useSidebarStore.getState())[""]?.sessions[0],
     ).not.toHaveProperty("goal")
-    expect(useSidebarStore.getState().sessionsByProject[""]?.loading).not.toBe(
-      true,
-    )
+    expect(useSidebarStore.getState().sessionPages[""]?.loading).not.toBe(true)
   })
 })
 

@@ -36,7 +36,10 @@ import {
   useSessionReadStore,
 } from "../../src/gui/store/session-read-store.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
-import { createInitialSidebarState } from "../../src/gui/store/sidebar-store.ts"
+import {
+  createInitialSidebarState,
+  sidebarLists,
+} from "../../src/gui/store/sidebar-store.ts"
 import type {
   WorkbenchExternalSession,
   WorkbenchSession,
@@ -45,6 +48,7 @@ import type {
   ApiProject,
   ApiSessionSummary,
 } from "../../src/server/protocol.ts"
+import { sidebarFixture } from "../support/renderer-state-fixture.ts"
 
 function project(id: string, name: string): ApiProject {
   return {
@@ -69,8 +73,8 @@ function nativeSession(
     rolloutId: `rollout_${id}`,
     conversationId: id,
     seq: 1,
-    createdAt: "2026-12-11T08:00:00+08:00",
-    updatedAt: "2026-12-11T08:00:00+08:00",
+    createdAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
+    updatedAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
     title,
     ...overrides,
   }
@@ -86,8 +90,8 @@ function externalSession(
     id,
     engineId,
     workingDirectory: "/workspaces/yakitori",
-    createdAt: "2026-12-11T08:00:00+08:00",
-    updatedAt: "2026-12-11T08:00:00+08:00",
+    createdAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
+    updatedAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
     title,
     ...overrides,
   }
@@ -123,44 +127,45 @@ describe("sidebar activity grouping logic", () => {
 
     const sessions = [
       nativeSession("idle_latest", "Latest idle", {
-        updatedAt: atLocal(2026, 11, 11, 12),
+        sidebarAt: atLocal(2026, 11, 11, 12),
       }),
       nativeSession("working", "Active turn", {
         active: true,
         status: "working",
-        updatedAt: atLocal(2026, 11, 11, 11),
+        sidebarAt: atLocal(2026, 11, 11, 11),
       }),
       nativeSession("unread", "Finished unread", {
         latestCompletionSeq: 5,
-        updatedAt: atLocal(2026, 11, 10, 9),
+        sidebarAt: atLocal(2026, 11, 10, 9),
       }),
       nativeSession("failed", "Failed run", {
         status: "failed",
         seq: 6,
-        updatedAt: atLocal(2026, 11, 9, 9),
+        sidebarAt: atLocal(2026, 11, 9, 9),
       }),
       nativeSession("waiting", "Needs approval", {
         status: "waiting",
-        updatedAt: atLocal(2026, 11, 8, 9),
+        sidebarAt: atLocal(2026, 11, 8, 9),
       }),
       externalSession("ext_bg", "codex", "External background", {
         activity: { status: "background", pendingApprovalCount: 0 },
-        updatedAt: atLocal(2026, 11, 11, 12),
+        sidebarAt: atLocal(2026, 11, 11, 12),
       }),
       nativeSession("today", "Today idle", {
-        updatedAt: atLocal(2026, 11, 11, 9),
+        sidebarAt: atLocal(2026, 11, 11, 9),
       }),
       nativeSession("yesterday", "Yesterday idle", {
-        updatedAt: atLocal(2026, 11, 10, 15),
+        sidebarAt: atLocal(2026, 11, 10, 15),
+        updatedAt: now.toISOString(),
       }),
       nativeSession("monday", "Monday idle", {
-        updatedAt: atLocal(2026, 11, 7, 15),
+        sidebarAt: atLocal(2026, 11, 7, 15),
       }),
       nativeSession("prev30", "Two weeks ago", {
-        updatedAt: atLocal(2026, 10, 25, 15),
+        sidebarAt: atLocal(2026, 10, 25, 15),
       }),
       nativeSession("earlier_year", "Last year", {
-        updatedAt: atLocal(2025, 10, 5, 15),
+        sidebarAt: atLocal(2025, 10, 5, 15),
       }),
     ]
 
@@ -203,12 +208,17 @@ describe("sidebar Activity View UI", () => {
       act(() => {
         useSidebarStore.setState({
           activityView: true,
-          sessionsByProject: {
+          ...sidebarFixture({
             "": { sessions },
             "sidebar:section:pinned": { sessions: [] },
-          },
+          }),
         })
       })
+    }
+    const reopenActivity = () => {
+      act(() => useSidebarStore.getState().toggleActivityView())
+      expect(screen.queryByRole("region", { name: "Active" })).toBeNull()
+      act(() => useSidebarStore.getState().toggleActivityView())
     }
     const activeTitles = () =>
       within(screen.getByRole("region", { name: "Active" }))
@@ -217,21 +227,25 @@ describe("sidebar Activity View UI", () => {
 
     const native = nativeSession("native", "Native chat", {
       status: "working",
-      updatedAt: "2026-12-11T08:01:00+08:00",
+      createdAt: "2026-12-11T07:59:00+08:00",
+      sidebarAt: "2026-12-11T08:01:00+08:00",
     })
     const external = externalSession("external", "codex", "External chat", {
       activity: { status: "running", pendingApprovalCount: 0 },
+      sidebarAt: "2026-12-11T08:00:00+08:00",
     })
     show(external, native)
     render(<App />)
     expect(activeTitles()).toEqual(["Native chat", "External chat"])
 
-    const progress = {
-      ...external,
-      title: "Renamed chat",
-      updatedAt: "2026-12-11T08:02:00+08:00",
-    }
+    const progress = { ...external, updatedAt: "2026-12-11T08:02:00+08:00" }
     show(progress, native)
+    expect(activeTitles()).toEqual(["Native chat", "External chat"])
+    reopenActivity()
+    expect(activeTitles()).toEqual(["Native chat", "External chat"])
+
+    const renamed = { ...progress, title: "Renamed chat" }
+    show(renamed, native)
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
     act(() => {
       setClientState(
@@ -246,23 +260,26 @@ describe("sidebar Activity View UI", () => {
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
 
     const latest = { ...native, updatedAt: "2026-12-11T08:03:00+08:00" }
-    show(latest, progress)
+    show(latest, renamed)
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
 
     show(latest, {
-      ...progress,
+      ...renamed,
       activity: { status: "waiting_approval", pendingApprovalCount: 1 },
     })
     expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
+    reopenActivity()
+    expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
 
-    show(latest, progress)
+    show(latest, renamed)
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
     show(latest, {
-      ...progress,
+      ...renamed,
       activity: { status: "idle", pendingApprovalCount: 0 },
     })
     expect(activeTitles()).toEqual(["Native chat"])
-    show(latest, progress)
+    const sentAt = "2026-12-11T08:04:00+08:00"
+    show(latest, { ...renamed, sidebarAt: sentAt, updatedAt: sentAt })
     expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
   })
 
@@ -290,25 +307,27 @@ describe("sidebar Activity View UI", () => {
     useSessionStore.setState({ selectSession })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": {
           sessions: [
             nativeSession("s_failed", "Failed yesterday", {
-              updatedAt: yesterday,
+              sidebarAt: yesterday,
+              updatedAt: now.toISOString(),
               status: "failed",
               seq: 6,
             }),
             nativeSession("s_unread", "Unread from yesterday", {
-              updatedAt: yesterday,
+              sidebarAt: yesterday,
+              updatedAt: now.toISOString(),
               latestCompletionSeq: 4,
             }),
             nativeSession("s_other", "Idle today", {
-              updatedAt: now.toISOString(),
+              sidebarAt: now.toISOString(),
             }),
           ],
         },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -370,20 +389,20 @@ describe("sidebar Activity View UI", () => {
     const now = new Date().toISOString()
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": {
           sessions: [
             nativeSession("s_main", "Main unread", {
-              updatedAt: now,
+              sidebarAt: now,
               latestCompletionSeq: 9,
             }),
             nativeSession("s_failed", "Main failed", {
-              updatedAt: now,
+              sidebarAt: now,
               status: "failed",
               seq: 5,
             }),
             nativeSession("s_side", "Side chat unread", {
-              updatedAt: now,
+              sidebarAt: now,
               sideChats: [
                 {
                   id: "side_1",
@@ -398,7 +417,7 @@ describe("sidebar Activity View UI", () => {
           ],
         },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -414,19 +433,19 @@ describe("sidebar Activity View UI", () => {
 
     // New unread reply arrives; Shift+Escape clears it immediately.
     act(() => {
-      useSidebarStore.setState({
-        sessionsByProject: {
+      useSidebarStore.setState(
+        sidebarFixture({
           "": {
             sessions: [
               nativeSession("s_main", "Main unread", {
-                updatedAt: now,
+                sidebarAt: now,
                 latestCompletionSeq: 12,
               }),
             ],
           },
           "sidebar:section:pinned": { sessions: [] },
-        },
-      })
+        }),
+      )
     })
     expect(
       within(screen.getByRole("region", { name: "Needs attention" })).getByText(
@@ -459,10 +478,10 @@ describe("sidebar Activity View UI", () => {
     useSidebarStore.setState({
       activityView: true,
       projects: [],
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [a, readCandidate, b] },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -486,10 +505,10 @@ describe("sidebar Activity View UI", () => {
         .markRead(readCandidate.id, readCandidate.rolloutId, 2)
       useSidebarStore.setState({
         projects: [project("a", "alpha"), project("b", "beta")],
-        sessionsByProject: {
+        ...sidebarFixture({
           "": { sessions: [arrived, a, readCandidate, b] },
           "sidebar:section:pinned": { sessions: [] },
-        },
+        }),
       })
     })
     const dialog = within(screen.getByRole("dialog"))
@@ -508,9 +527,7 @@ describe("sidebar Activity View UI", () => {
     ).toEqual([{ type: "session", sessionId: "a1", archived: true }])
     expect(
       new Set(
-        useSidebarStore
-          .getState()
-          .sessionsByProject[""]?.sessions.map((s) => s.id),
+        sidebarLists(useSidebarStore.getState())[""]?.sessions.map((s) => s.id),
       ),
     ).toEqual(new Set(["a3", "a2", "b1"]))
   })
@@ -523,10 +540,10 @@ describe("sidebar Activity View UI", () => {
     const done = nativeSession("done", "Finished", { latestCompletionSeq: 4 })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [waiting, done] },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -571,7 +588,7 @@ describe("sidebar Activity View UI", () => {
         archived: true,
       })),
     )
-    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
+    expect(sidebarLists(useSidebarStore.getState())[""]?.sessions).toEqual(
       [],
     )
   })
@@ -606,10 +623,10 @@ describe("sidebar Activity View UI", () => {
     useSidebarStore.setState({
       activityView: true,
       projects: [project("a", "alpha"), project("b", "beta")],
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [other], nextCursor: "next" },
         "sidebar:section:pinned": { sessions: [pin] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -639,7 +656,7 @@ describe("sidebar Activity View UI", () => {
     expect(unread(other)).toBe(true)
     expect(screen.queryByText("Older page")).toBeNull()
     expect(screen.queryByText("Could not fetch last page")).toBeNull()
-    expect(useSidebarStore.getState().sessionsByProject[""]?.nextCursor).toBe(
+    expect(sidebarLists(useSidebarStore.getState())[""]?.nextCursor).toBe(
       "next",
     )
   })
@@ -651,14 +668,14 @@ describe("sidebar Activity View UI", () => {
     })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [] },
         "sidebar:section:pinned": {
           sessions: [],
           nextCursor: "more-pins",
           error: "Pins page failed",
         },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -717,31 +734,31 @@ describe("sidebar Activity View UI", () => {
     const pinnedIdle = nativeSession("s_pinned", "Pinned chat", {
       projectId: "p1",
       sectionId: "pinned",
-      updatedAt: now,
+      sidebarAt: now,
     })
     useSidebarStore.setState({
       activityView: true,
       projects: [project("p1", "alpha"), project("p2", "beta")],
-      sessionsByProject: {
+      ...sidebarFixture({
         "": {
           nextCursor: "cursor_2",
           sessions: [
             pinnedIdle,
             nativeSession("s_alpha", "Alpha unread", {
               projectId: "p1",
-              updatedAt: now,
+              sidebarAt: now,
               latestCompletionSeq: 2,
             }),
             externalSession("s_beta", "codex", "Beta external", {
               projectId: "p2",
-              updatedAt: now,
+              sidebarAt: now,
             }),
           ],
         },
         "sidebar:section:pinned": {
           sessions: [pinnedIdle],
         },
-      },
+      }),
       loadSessions,
       changeSidebar,
     })
@@ -816,10 +833,10 @@ describe("sidebar Activity View UI", () => {
     })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [failed] },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     render(<App />)
     expect(screen.getByRole("status", { name: "Failed" })).toBeDefined()

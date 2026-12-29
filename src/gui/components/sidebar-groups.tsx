@@ -104,7 +104,7 @@ function SidebarGroup({
   const [deleting, setDeleting] = useState(false)
   const key = sessionListKey(undefined, { sectionId: id })
   const needsPage = useSidebarStore((state) =>
-    needsInitialSessionPage(state.sessionsByProject[key]),
+    needsInitialSessionPage(state.sessionPages[key]),
   )
   const sections = useSidebarStore((state) => state.sidebar.sections)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
@@ -120,12 +120,12 @@ function SidebarGroup({
       void loadSessions(undefined, { sectionId: id })
   }, [open, needsPage, id, loadSessions])
   const empty = useSidebarStore((state) => {
-    const list = state.sessionsByProject[key]
+    const list = state.sessionPages[key]
     return (
       list !== undefined &&
       !list.initialPagePending &&
       !list.error &&
-      list.sessions.length === 0
+      list.ids.length === 0
     )
   })
   const index = sections.findIndex((section) => section.id === id)

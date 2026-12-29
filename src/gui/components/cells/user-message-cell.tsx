@@ -80,24 +80,11 @@ function openReferencedSession(
       return
     }
   }
-  const engineSession = useEngineStore
-    .getState()
-    .sessions.find((session) => session.id === sessionId)
-  if (engineSession) {
-    void selectEngineSession(engineSession)
-    return
-  }
-  for (const list of Object.values(
-    useSidebarStore.getState().sessionsByProject,
-  )) {
-    const match = list.sessions.find((session) => session.id === sessionId)
-    if (match) {
-      if ("engineId" in match) void selectEngineSession(match)
-      else void useSessionStore.getState().selectSession(match.id, match)
-      return
-    }
-  }
-  void useSessionStore.getState().selectSession(sessionId)
+  const session =
+    useSidebarStore.getState().sessionsById.get(sessionId) ??
+    useEngineStore.getState().sessions.find((entry) => entry.id === sessionId)
+  if (session && "engineId" in session) void selectEngineSession(session)
+  else void useSessionStore.getState().selectSession(sessionId, session)
 }
 
 function openReferencedBrowserTab(tabId: string, url: string | null): void {

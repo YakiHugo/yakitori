@@ -9,6 +9,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { sessionListKey } from "../../src/gui/store/sidebar-store.ts"
+import { sidebarFixture } from "../support/renderer-state-fixture.ts"
 
 beforeEach(() => useSessionStore.setState(createInitialSessionState()))
 afterEach(cleanup)
@@ -23,7 +24,7 @@ it("keeps a reopened rename dialog when a cancelled dialog's save finishes", asy
   )
   useSidebarStore.setState({
     changeSidebar,
-    sessionsByProject: {
+    ...sidebarFixture({
       [sessionListKey(undefined)]: {
         sessions: [
           {
@@ -37,7 +38,7 @@ it("keeps a reopened rename dialog when a cancelled dialog's save finishes", asy
           },
         ],
       },
-    },
+    }),
   })
   render(<SessionItems />)
   const openRename = () => {

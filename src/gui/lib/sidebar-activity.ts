@@ -1,5 +1,9 @@
-import { compareSectionSessions } from "../../shared/session-order.ts"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
+import {
+  compareRecentSessions,
+  compareSectionSessions,
+  sidebarTime,
+} from "../../shared/session-order.ts"
 import {
   attentionReadEntries,
   sessionActivityFlags,
@@ -39,7 +43,6 @@ export type ActivityGroup = Readonly<{
 
 export type ActivitySections = Readonly<{
   active: readonly WorkbenchSession[]
-  activePositions: ReadonlyMap<string, number>
   attention: readonly WorkbenchSession[]
   pinned: readonly WorkbenchSession[]
   groups: readonly ActivityGroup[]
@@ -114,27 +117,6 @@ function sessionAttention(
       ? attentionOrder.find((status) => flags[status])
       : undefined
   return { active, attention, readMarks }
-}
-
-function compareByUpdatedDesc(
-  left: WorkbenchSession,
-  right: WorkbenchSession,
-): number {
-  const leftMs = Date.parse(left.updatedAt)
-  const rightMs = Date.parse(right.updatedAt)
-  if (Number.isNaN(leftMs) && !Number.isNaN(rightMs)) return 1
-  if (Number.isNaN(rightMs) && !Number.isNaN(leftMs)) return -1
-  return rightMs - leftMs || right.id.localeCompare(left.id)
-}
-
-function comparePinned(
-  left: WorkbenchSession,
-  right: WorkbenchSession,
-): number {
-  return left.sectionPosition === undefined &&
-    right.sectionPosition === undefined
-    ? compareByUpdatedDesc(left, right)
-    : compareSectionSessions(left, right)
 }
 
 function* cachedActivityRows(
@@ -276,30 +258,9 @@ export function activityTimeBucket(
   }
 }
 
-function updateActivePositions(
-  sessions: WorkbenchSession[],
-  previous: ReadonlyMap<string, number> | undefined,
-): ReadonlyMap<string, number> {
-  if (
-    previous?.size === sessions.length &&
-    sessions.every(({ id }) => previous.has(id))
-  ) {
-    return previous
-  }
-  // Progress changes updatedAt on both foreground and parked streams. Only
-  // newly active chats use recency, ahead of chats already in the view.
-  sessions.sort(
-    (left, right) =>
-      (previous?.get(left.id) ?? -1) - (previous?.get(right.id) ?? -1) ||
-      compareByUpdatedDesc(left, right),
-  )
-  return new Map(sessions.map(({ id }, index) => [id, index]))
-}
-
 export function buildActivitySections(
   input: Readonly<{
     sessions: readonly WorkbenchSession[]
-    activePositions?: ReadonlyMap<string, number>
     readSeqs: Readonly<Record<string, number>>
     options: ActivityOptions
     now?: Date
@@ -310,7 +271,6 @@ export function buildActivitySections(
   const { sessions, readSeqs, options, locale, t } = input
   const now = input.now ?? new Date()
 
-  const activeSessions: WorkbenchSession[] = []
   const activeRows: { session: WorkbenchSession; rank: number }[] = []
   const attentionRows: { session: WorkbenchSession; rank: number }[] = []
   const pinned: WorkbenchSession[] = []
@@ -318,8 +278,6 @@ export function buildActivitySections(
   const unreadAllEntries: SessionReadMark[] = []
   for (const session of sessions) {
     const { active, attention, readMarks } = sessionAttention(session, readSeqs)
-    // Temporary priority changes and filters must not reset a chat's place.
-    if (active !== undefined) activeSessions.push(session)
     if (!matchesActivityFilter(session, options)) continue
     unreadAllEntries.push(...readMarks)
     if (options.showActive && active !== undefined) {
@@ -332,29 +290,20 @@ export function buildActivitySections(
       timelineSessions.push(session)
     }
   }
-  const activePositions = updateActivePositions(
-    activeSessions,
-    input.activePositions,
-  )
-  activeRows.sort(
-    (left, right) =>
-      left.rank - right.rank ||
-      (activePositions.get(left.session.id) ?? 0) -
-        (activePositions.get(right.session.id) ?? 0),
-  )
-  attentionRows.sort(
-    (left, right) =>
-      left.rank - right.rank ||
-      compareByUpdatedDesc(left.session, right.session),
-  )
+  for (const rows of [activeRows, attentionRows])
+    rows.sort(
+      (left, right) =>
+        left.rank - right.rank ||
+        compareRecentSessions(left.session, right.session),
+    )
 
   const groups: {
     key: string
     label: string
     sessions: WorkbenchSession[]
   }[] = []
-  for (const session of timelineSessions.sort(compareByUpdatedDesc)) {
-    const bucket = activityTimeBucket(session.updatedAt, now, locale, t)
+  for (const session of timelineSessions.sort(compareRecentSessions)) {
+    const bucket = activityTimeBucket(sidebarTime(session), now, locale, t)
     const previous = groups.at(-1)
     if (previous?.key === bucket.key) {
       previous.sessions.push(session)
@@ -365,9 +314,8 @@ export function buildActivitySections(
 
   return {
     active: activeRows.map(({ session }) => session),
-    activePositions,
     attention: attentionRows.map(({ session }) => session),
-    pinned: pinned.sort(comparePinned),
+    pinned: pinned.sort(compareSectionSessions),
     groups,
     unreadAllEntries,
   }

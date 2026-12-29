@@ -47,14 +47,15 @@ function acp(
   }
 }
 
-it("ranks Active (waiting > working > background) and Needs attention (failed > unread) by update time then ID", () => {
+it("ranks Active and Needs attention by status, then last user send and ID", () => {
   const alpha = native("alpha", {
     active: true,
-    updatedAt: "2026-12-11T16:00:00+08:00",
+    sidebarAt: "2026-12-11T16:00:00+08:00",
   })
-  const zulu = native("zulu", { active: true, updatedAt: timestamp })
+  const zulu = native("zulu", { active: true })
   const foreground = acp("foreground", {
     activity: { status: "running", pendingApprovalCount: 0 },
+    sidebarAt: "2026-12-11T09:00:00Z",
     updatedAt: "2026-12-11T09:00:00Z",
   })
   const background = acp("background", {
@@ -84,8 +85,18 @@ it("ranks Active (waiting > working > background) and Needs attention (failed > 
         ...background,
         activity: { status: "idle", pendingApprovalCount: 0 },
         latestCompletionSeq: 5,
+        updatedAt: "2026-12-11T11:00:00Z",
       },
-      { ...alpha, updatedAt: "2026-12-11T10:00:00Z" },
+      native("new-unread", {
+        latestCompletionSeq: 6,
+        sidebarAt: "2026-12-11T09:00:00Z",
+        updatedAt: "2026-12-11T09:01:00Z",
+      }),
+      {
+        ...alpha,
+        sidebarAt: "2026-12-11T10:00:00Z",
+        updatedAt: "2026-12-11T10:00:00Z",
+      },
       native("new-failure", { status: "failed", seq: 4 }),
       native("new-wait", { status: "waiting" }),
     ],
@@ -98,6 +109,7 @@ it("ranks Active (waiting > working > background) and Needs attention (failed > 
   ])
   expect(updated.attention.map((session) => session.id)).toEqual([
     "new-failure",
+    "new-unread",
     "background",
   ])
 })

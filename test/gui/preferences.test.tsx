@@ -19,6 +19,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
 import { allSessionsListKey } from "../../src/gui/store/sidebar-store.ts"
+import { sidebarFixture } from "../support/renderer-state-fixture.ts"
 
 let savedPreferences: Preferences = defaultPreferences
 let failNextWrite: Error | undefined
@@ -285,7 +286,7 @@ describe("settings page", () => {
     useSessionReadStore.setState({ readSeqs: {} })
     useSidebarStore.setState({
       deletingSessionIds: new Set(),
-      sessionsByProject: {
+      ...sidebarFixture({
         [allSessionsListKey]: {
           sessions: [
             {
@@ -328,7 +329,7 @@ describe("settings page", () => {
           ],
           loading: false,
         },
-      },
+      }),
     })
 
     const { unmount } = render(<PreferencesEffects />)
@@ -361,7 +362,7 @@ describe("settings page", () => {
 
     unmount()
     useSidebarStore.setState({
-      sessionsByProject: {},
+      ...sidebarFixture({}),
       deletingSessionIds: new Set(),
     })
     useSessionReadStore.setState({ readSeqs: {} })

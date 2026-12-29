@@ -297,14 +297,15 @@ function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
 function SessionHeader() {
   const { t } = useTranslation()
   const session = useSessionStore((state) => state.selectedSession)
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const parentTitle = useSidebarStore((state) =>
+    session?.parentSessionId
+      ? state.sessionsById.get(session.parentSessionId)?.title
+      : undefined,
+  )
   const selectSession = useSessionStore((state) => state.selectSession)
   const engines = useEngineStore((state) => state.engines)
   if (!session) return null
   const engine = resolveEngineIdentity(undefined, engines)
-  const parent = Object.values(sessionsByProject)
-    .flatMap((list) => list.sessions)
-    .find((candidate) => candidate.id === session.parentSessionId)
   return (
     <div className="window-session-heading">
       <div className="flex min-w-0 items-center gap-2">
@@ -327,8 +328,8 @@ function SessionHeader() {
           >
             <GitFork className="size-3" />
             <span className="truncate">
-              {parent?.title
-                ? t("Forked from {0}", parent.title)
+              {parentTitle
+                ? t("Forked from {0}", parentTitle)
                 : t("Open parent session")}
             </span>
           </button>
