@@ -16,6 +16,7 @@ import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createUserQuestionsTool } from "../../src/runtime/tools/user-questions.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
+import { recordAuxiliaryUsage } from "../../src/server/auxiliary-usage.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import { InputQueue } from "../../src/server/input-queue.ts"
 import type { ProjectStore } from "../../src/server/sqlite-project-store.ts"
@@ -37,7 +38,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-function prompt(turnId: string): RolloutItem {
+function prompt(
+  turnId: string,
+): Extract<RolloutItem, { type: "response_item" }> {
   return {
     type: "response_item",
     item: {
@@ -133,6 +136,68 @@ async function persistedHandlers(
 }
 
 describe("authoritative session sidebar status", () => {
+  it("restores user recency from the journal and only advances it for human submissions", async () => {
+    const sentAt = "2026-11-12T01:00:00.000Z"
+    const steeredAt = "2026-11-12T02:00:00.000Z"
+    const updatedAt = "2026-11-12T03:00:00.000Z"
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(sentAt)
+      const { handlers, store } = await persistedHandlers(
+        [start("turn_one"), prompt("turn_one")],
+        {
+          beforeReopen(root) {
+            using db = new DatabaseSync(join(root, "sessions.sqlite"))
+            db.exec(`UPDATE projection_version SET version=3;
+              UPDATE projection_threads SET status_json=json_remove(status_json, '$.sidebarAt')`)
+          },
+        },
+      )
+      expect(await handlers.readSessionSummary({ sessionId })).toMatchObject({
+        value: { sidebarAt: sentAt },
+      })
+      await store.resumeThread(sessionId)
+      vi.setSystemTime(steeredAt)
+      await store.appendItems(sessionId, [
+        {
+          type: "response_item",
+          item: {
+            ...prompt("steer").item,
+            id: "message_steer",
+            submissionMetadata: { source: "human" },
+          },
+        },
+      ])
+      vi.setSystemTime(updatedAt)
+      await store.appendItems(sessionId, [
+        { type: "turn_completed", turnId: "turn_one", outcome: "completed" },
+        {
+          type: "response_item",
+          item: {
+            ...prompt("auto").item,
+            submissionMetadata: { source: "runtime" },
+          },
+        },
+      ])
+      await recordAuxiliaryUsage(
+        store,
+        sessionId,
+        "session_title",
+        { provider: "test", model: "title" },
+        { inputTokens: 10, outputTokens: 2 },
+      )
+      await store.shutdownThread(sessionId)
+      expect(await handlers.listSessions()).toMatchObject({
+        value: { sessions: [{ sidebarAt: steeredAt, updatedAt }] },
+      })
+      expect(await handlers.readSession({ sessionId })).toMatchObject({
+        value: { session: { sidebarAt: steeredAt, updatedAt } },
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("reads a complete sidebar summary over RPC from the cached projection without loading history", async () => {
     const { handlers, store } = await persistedHandlers([
       start("turn_success"),

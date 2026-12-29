@@ -6,10 +6,23 @@ import {
   externalSessionActivity,
 } from "./external-session-changes.ts"
 
+// Direct engines can replay imported prompts as input.submitted with synthetic
+// IDs. Only a local send has a matching receipt. Agent messages use a reserved
+// request namespace. The partial index covers existing and imported journals.
+export const externalSidebarAtSql = `COALESCE((
+  SELECT x.data->>'$.createdAt' FROM external_events x
+  WHERE EXISTS (SELECT 1 FROM external_requests WHERE session_id=e.id)
+    AND x.session_id=e.id AND json_valid(x.data) AND x.data->>'$.event.type'='input.submitted'
+    AND EXISTS (SELECT 1 FROM external_requests r WHERE r.session_id=x.session_id
+      AND r.request_id=x.data->>'$.event.requestId' AND r.request_id NOT GLOB 'thread-message:*')
+  ORDER BY x.seq DESC LIMIT 1
+),json_extract(e.data,'$.createdAt'))`
+
 // Both the startup catalog and live summary pushes use the workbench's
 // top-level membership, presentation overrides and unambiguous project root.
 export const externalCatalogSql = `
   SELECT e.id, e.engine_id, e.cwd, e.updated_at, json_extract(e.data,'$.createdAt') AS created_at,
+    ${externalSidebarAtSql} AS sidebar_at,
     json_extract(e.data,'$.selectedModel') AS selected_model,
     json_extract(e.data,'$.selectedPermissionMode') AS selected_permission_mode,
     json_extract(e.data,'$.latestCompletionSeq') AS latest_completion_seq,
@@ -33,6 +46,7 @@ export function externalCatalogSummary(
     cwd: String(row.cwd),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
+    sidebarAt: Number(row.sidebar_at),
     ...(typeof row.title === "string" ? { title: row.title } : {}),
     ...(typeof row.project === "string" ? { projectId: row.project } : {}),
     ...(typeof row.selected_model === "string"
@@ -56,7 +70,7 @@ export function externalSessionCatalog(
 ): EngineSessionSummary[] {
   const query =
     db.prepare(`SELECT * FROM (${externalCatalogSql}) ${id === undefined ? "" : "WHERE id=?"}
-    ORDER BY updated_at DESC,id DESC`)
+    ORDER BY sidebar_at DESC,id DESC`)
   return (id === undefined ? query.all() : query.all(id)).map((row) =>
     externalCatalogSummary(db, row),
   )

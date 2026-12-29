@@ -19,7 +19,10 @@ import {
   readExternalChanges,
 } from "./external-session-changes.ts"
 import { sidePromptPrefix } from "../shared/acp-side-chat.ts"
-import { externalSideActivities } from "./external-session-catalog.ts"
+import {
+  externalSideActivities,
+  externalSidebarAtSql,
+} from "./external-session-catalog.ts"
 import {
   externalSideContext,
   openExternalParentHistory,
@@ -260,12 +263,18 @@ export class ExternalSessionService {
   }
   summary(id: string): EngineSessionSummary {
     const { binding, ...metadata } = this.#require(id)
+    const sidebar = this.#database
+      .prepare(
+        `SELECT ${externalSidebarAtSql} AS sidebar_at FROM external_sessions e WHERE e.id=?`,
+      )
+      .get(id)
     const title = this.#presentation(id)?.title
     const sideChats = metadata.placement
       ? []
       : externalSideActivities(this.#database, binding.engineId, id)
     return {
       ...metadata,
+      sidebarAt: Number(sidebar?.sidebar_at ?? metadata.createdAt),
       ...(sideChats.length ? { sideChats } : {}),
       ...(typeof title === "string" ? { title } : {}),
       engineId: binding.engineId,

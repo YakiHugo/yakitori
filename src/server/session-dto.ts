@@ -70,6 +70,7 @@ export function mapThreadSummary(
     seq: thread.seq + 1,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
+    sidebarAt: thread.sidebarAt ?? thread.createdAt,
     ...(thread.title === undefined ? {} : { title: thread.title }),
     ...(thread.workingDirectory === undefined
       ? {}
@@ -148,7 +149,7 @@ export async function mapStoredThread(
   )
   const counts =
     projectedSummary?.displayCounts ??
-    advanceThreadStatus({}, ownRecords).displayCounts
+    advanceThreadStatus({}, ownRecords, stored.metadata).displayCounts
   const usage = rollout.reduce<TokenUsage | undefined>((total, item) => {
     if (item.type !== "turn_completed" || item.usage === undefined) return total
     return addUsage(total, item.usage)

@@ -1,10 +1,15 @@
 import {
   compareSectionSessions,
   compareRecentSessions,
-  type SessionOrderKey,
+  compareUpdatedSessions,
+  sidebarTime,
 } from "../shared/session-order.ts"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
-import { parseThreadCursor, snippetForMatch } from "../core/thread-search.ts"
+import {
+  parseThreadCursor,
+  snippetForMatch,
+  threadCursor,
+} from "../core/thread-search.ts"
 import type {
   ApiListSessionsResponse,
   ApiSearchSessionsResponse,
@@ -21,7 +26,7 @@ import {
   externalCatalogSummary,
 } from "./external-session-catalog.ts"
 import { refreshExternalSearch } from "./external-session-search.ts"
-import { sectionSessionCursor } from "./session-sidebar.ts"
+import { parseSidebarCursor, sidebarCursor } from "./session-sidebar.ts"
 import {
   liveProjectIds,
   mapThreadSummary,
@@ -44,7 +49,9 @@ function readExternalRows(
     searchTerm?: string
     toolActivity?: boolean
   },
-  anchor: SessionOrderKey | undefined,
+  anchor:
+    | Readonly<{ id: string; time: string; sectionPosition?: number }>
+    | undefined,
   limit: number,
 ) {
   const values: Record<string, SQLInputValue> = {
@@ -67,7 +74,8 @@ function readExternalRows(
       "(e.claimed_project=$project OR e.claimed_project IS NULL) AND e.project=$project",
     )
   }
-  const chronological = "(e.updated_at,e.id)<($at,$id)"
+  const time = filter.searchTerm === undefined ? "e.sidebar_at" : "e.updated_at"
+  const chronological = `(${time},e.id)<($at,$id)`
   const ordered = typeof filter.sectionId === "string"
   if (anchor) {
     values.id = anchor.id
@@ -77,7 +85,7 @@ function readExternalRows(
         "(e.section_position IS NULL OR (e.section_position,e.id)>($pos,$id))",
       )
     } else {
-      values.at = new Date(anchor.updatedAt).getTime()
+      values.at = Date.parse(anchor.time)
       conditions.push(
         ordered
           ? `(e.section_position IS NULL AND ${chronological})`
@@ -103,7 +111,7 @@ function readExternalRows(
     .prepare(`SELECT e.*, ${match} AS matched_text FROM (${externalCatalogSql}) e
     WHERE ${conditions.join(" AND ")}
     ORDER BY ${ordered ? "e.section_position IS NULL,e.section_position,CASE WHEN e.section_position IS NOT NULL THEN e.id END," : ""}
-      e.updated_at DESC,e.id DESC LIMIT $limit`)
+      ${time} DESC,e.id DESC LIMIT $limit`)
     .all(values)
   return rows.map((row) => {
     const session = {
@@ -185,10 +193,11 @@ export async function listSessions(
         ? {}
         : { nextCursor: encodeSessionListCursor(result.nextCursor, ...key) }),
     }
+  const position = anchor === undefined ? undefined : parseSidebarCursor(anchor)
   const external = readExternalRows(
     db,
     request,
-    anchor === undefined ? undefined : (JSON.parse(anchor) as SessionOrderKey),
+    position && { ...position, time: sidebarTime(position) },
     request.limit + 1,
   )
   const items = [...native, ...external.map((row) => row.session)].sort(
@@ -202,10 +211,7 @@ export async function listSessions(
     sessions,
     ...(last && (result.nextCursor || items.length > request.limit)
       ? {
-          nextCursor: encodeSessionListCursor(
-            sectionSessionCursor(last),
-            ...key,
-          ),
+          nextCursor: encodeSessionListCursor(sidebarCursor(last), ...key),
         }
       : {}),
   }
@@ -262,14 +268,15 @@ export async function searchSessions(
         ? {}
         : { nextCursor: encodeSearchCursor(...key, result.nextCursor) }),
     }
+  const position = anchor === undefined ? undefined : parseThreadCursor(anchor)
   const external = readExternalRows(
     db,
     request,
-    anchor === undefined ? undefined : parseThreadCursor(anchor),
+    position && { id: position.id, time: position.updatedAt },
     request.limit + 1,
   )
   const items = [...native, ...external].sort((a, b) =>
-    compareRecentSessions(a.session, b.session),
+    compareUpdatedSessions(a.session, b.session),
   )
   const data = items.slice(0, request.limit)
   const last = data.at(-1)?.session
@@ -277,7 +284,7 @@ export async function searchSessions(
     data,
     ...unavailable,
     ...(last && (result.nextCursor || items.length > request.limit)
-      ? { nextCursor: encodeSearchCursor(...key, sectionSessionCursor(last)) }
+      ? { nextCursor: encodeSearchCursor(...key, threadCursor(last)) }
       : {}),
   }
 }

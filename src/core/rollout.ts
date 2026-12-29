@@ -278,6 +278,8 @@ export type ThreadSummary = ThreadMetadata &
   }>
 
 export type ThreadStatusProjection = Readonly<{
+  // Latest user submission in this thread, or its creation time.
+  sidebarAt?: string
   activeTurnId?: string
   displayCounts?: Readonly<{
     inputs: number

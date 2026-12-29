@@ -1,12 +1,13 @@
-import {
-  compareSectionSessions,
-  compareRecentSessions,
-} from "../shared/session-order.ts"
 import { conflict } from "./thread-handler-errors.ts"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 import type { SessionDatabase } from "../core/session-database.ts"
 import { SqliteThreadStore } from "../core/sqlite-thread-store.ts"
-import { startAfterThreadCursor, threadCursor } from "../core/thread-search.ts"
+import {
+  compareRecentSessions,
+  compareSectionSessions,
+  type SessionOrderKey,
+} from "../shared/session-order.ts"
+import { externalSidebarAtSql } from "./external-session-catalog.ts"
 import type {
   ThreadStore,
   ThreadStoreListInput,
@@ -22,9 +23,9 @@ import {
   changeSessionSidebar,
   emptySessionSidebar,
   presentSession,
-  sectionSessionCursor,
+  sidebarCursor,
   sessionInView,
-  startAfterSectionCursor,
+  startAfterSidebarCursor,
 } from "./session-sidebar.ts"
 
 import { initializeSidebarTables } from "./session-directory.ts"
@@ -80,7 +81,8 @@ export class SessionSidebarStore {
         .get()
     ) {
       this.#externalMetadata = db.prepare(
-        "SELECT id,updated_at,title FROM external_sessions WHERE placement IS NULL",
+        `SELECT e.id,e.data->>'$.createdAt' AS created_at,${externalSidebarAtSql} AS sidebar_at,e.title
+          FROM external_sessions e WHERE e.placement IS NULL`,
       )
     }
     threads.onDiscardStaged = (id) => {
@@ -188,19 +190,42 @@ export class SessionSidebarStore {
     options: { onlyIfUntitled?: boolean } = {},
   ) {
     return this.#sequence(async () => {
+      // Assigning positions to an unranked section must preserve exactly the
+      // order displayed before the move, including native/engine interleaving.
+      const sectionId =
+        change.type === "session" || change.type === "move-session"
+          ? change.sectionId
+          : undefined
+      const unranked =
+        sectionId &&
+        Object.values(this.snapshot().entries).some(
+          (entry) =>
+            entry.sectionId === sectionId &&
+            entry.sectionPosition === undefined,
+        )
+      const summaries = unranked
+        ? new Map(
+            (await this.#threads.listThreadSummaries()).map((row) => [
+              row.id,
+              row,
+            ]),
+          )
+        : undefined
       const { durable: metadata, staged } =
         this.#store?.metadataSnapshot() ??
         (await this.#threads.listThreadMetadata())
       const durableIds = new Set(metadata.map((e) => e.id))
-      const sessions: { id: string; updatedAt: string; title?: string }[] =
-        sessionEntries([
-          ...metadata,
+      const sessions: (SessionOrderKey & { title?: string })[] = sessionEntries(
+        [
+          ...metadata.map((row) => summaries?.get(row.id) ?? row),
           ...staged.filter((e) => !durableIds.has(e.id)),
-        ])
+        ],
+      )
       for (const row of this.#externalMetadata?.iterate() ?? [])
         sessions.push({
           id: String(row.id),
-          updatedAt: new Date(Number(row.updated_at)).toISOString(),
+          createdAt: new Date(Number(row.created_at)).toISOString(),
+          sidebarAt: new Date(Number(row.sidebar_at)).toISOString(),
           ...(typeof row.title === "string" ? { title: row.title } : {}),
         })
       const current = this.snapshot()
@@ -301,20 +326,14 @@ export class SessionSidebarStore {
             thread.projectId === input.projectId),
       )
       .sort(ordered ? compareSectionSessions : compareRecentSessions)
-    const start = ordered
-      ? startAfterSectionCursor(matching, input.cursor)
-      : startAfterThreadCursor(matching, input.cursor)
+    const start = startAfterSidebarCursor(matching, input.cursor, ordered)
     const limit = input.limit ?? 50
     const threads = matching.slice(start, start + limit)
     const last = threads.at(-1)
     return {
       threads: structuredClone(threads),
       ...(last !== undefined && start + limit < matching.length
-        ? {
-            nextCursor: ordered
-              ? sectionSessionCursor(last)
-              : threadCursor(last),
-          }
+        ? { nextCursor: sidebarCursor(last) }
         : {}),
     }
   }

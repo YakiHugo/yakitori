@@ -14,6 +14,8 @@ export function initializeExternalSessionTables(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS external_events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, seq));
     CREATE INDEX IF NOT EXISTS external_usage_events ON external_events(session_id,seq)
       WHERE json_valid(data) AND data->>'$.event.type' IN ('input.submitted','turn.usage','turn.status');
+    CREATE INDEX IF NOT EXISTS external_submissions ON external_events(session_id,seq DESC)
+      WHERE json_valid(data) AND data->>'$.event.type'='input.submitted';
     CREATE TABLE IF NOT EXISTS external_requests (session_id TEXT NOT NULL, request_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, request_id));
     CREATE INDEX IF NOT EXISTS external_pending_requests ON external_requests(session_id,request_id)
       WHERE json_valid(data) AND json_extract(data,'$.status')='pending';
