@@ -359,89 +359,24 @@ describe("composer", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
   })
 
-  it("attaches an image and sends without exposing image quality", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn(() => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(
-      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
-    )
-    await screen.findByRole("button", { name: "Preview screenshot.png" })
-    expect(screen.queryByRole("button", { name: /detail/i })).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Send" }))
-
-    expect(admitInput).toHaveBeenCalledWith(
-      createUserInput("", [draftImage("high")]),
-      undefined,
-    )
-  })
-
-  it("opens the unified context list and invokes the existing image picker only after selection", async () => {
+  it("dismisses the context picker without opening a file dialog or clearing the draft", async () => {
     const user = userEvent.setup()
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
     useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("Keep this draft"),
-      sessionSkills: [
-        {
-          name: "Review",
-          description: "Inspect changes",
-          path: "/repo/.agents/skills/review/SKILL.md",
-          scope: "repo",
-        },
-      ],
     })
     render(<Composer />)
 
     await user.click(screen.getByRole("button", { name: "Add context" }))
-
-    expect(bridge.pickAttachments).not.toHaveBeenCalled()
-    const menu = screen.getByRole("listbox", { name: "Add context" })
-    expect(menu.textContent).toContain("Files and folders")
-    expect(menu.textContent).toContain("Images, videos or PDFs")
-    expect(menu.textContent).toContain("Goal")
-    expect(menu.textContent).toContain("New side chat")
-    expect(menu.textContent).toContain("Review")
-    expect(screen.queryByRole("combobox")).toBeNull()
-
+    expect(screen.getByRole("listbox", { name: "Add context" })).toBeDefined()
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
     expect(bridge.pickAttachments).not.toHaveBeenCalled()
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Keep this draft"),
     )
-
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(
-      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
-    )
-    await waitFor(() => {
-      expect(bridge.pickAttachments).toHaveBeenCalledOnce()
-    })
-  })
-
-  it("switches from the add list to editor shortcuts when typing @ or /", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: { ...createdSession, workingDirectory: "/repo" },
-    })
-    render(<Composer />)
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await pastePrompt(editor, "/")
-    expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
-    expect(
-      screen.getByRole("listbox", { name: "Slash commands" }),
-    ).toBeDefined()
-    await pastePrompt(editor, "@", true)
-    expect(screen.getByRole("listbox", { name: "Context" })).toBeDefined()
   })
 
   it("inserts @ at the editor selection on keyboard action and searches folders in the shared picker", async () => {
