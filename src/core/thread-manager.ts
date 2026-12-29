@@ -12,6 +12,7 @@ import {
   isGeneratedSessionId,
 } from "../kernel/ids.ts"
 import { AgentThread } from "./agent-thread.ts"
+import type { InheritedTokenAnchor } from "./context-manager.ts"
 import type {
   GitInfo,
   ModelContextSettings,
@@ -30,6 +31,15 @@ import {
   type ThreadStoreListInput,
 } from "./thread-store.ts"
 
+export type InitialThreadContext = Readonly<{
+  sourceThreadId: string
+  messages: readonly ModelMessage[]
+  worldStateBaseline?: JsonObject
+  previousModel?: ModelContextSettings
+  activeContextTokens?: number
+  tokenAnchor?: InheritedTokenAnchor
+}>
+
 export type CreateThreadInput = Readonly<{
   threadId?: string
   title?: string
@@ -42,13 +52,7 @@ export type CreateThreadInput = Readonly<{
   conversationId?: string
   metadata?: EventMetadata
   initialConfiguration?: SessionConfigurationSnapshot
-  initialContext?: Readonly<{
-    sourceThreadId: string
-    messages: readonly ModelMessage[]
-    worldStateBaseline?: JsonObject
-    previousModel?: ModelContextSettings
-    activeContextTokens?: number
-  }>
+  initialContext?: InitialThreadContext
 }>
 
 export type CreateSideThreadInput = SideChatOrigin &
@@ -225,6 +229,28 @@ export class ThreadManager {
           const initialContext = input.initialContext
           const seedTurnId = createTurnId()
           const createdAt = new Date().toISOString()
+          const messages = initialContext.messages.map((message) => ({
+            type: "response_item" as const,
+            item: {
+              id: createItemId(),
+              turnId: seedTurnId,
+              createdAt,
+              item: message,
+              submissionMetadata: {
+                metadata: {
+                  inheritedFromThreadId: initialContext.sourceThreadId,
+                },
+              },
+            },
+          }))
+          // The child owns new item IDs. Rebind the measured prefix to its
+          // last included message before persisting the child's token count.
+          const { messageIndex, ...measurement } =
+            initialContext.tokenAnchor ?? {}
+          const anchor =
+            messageIndex === undefined
+              ? undefined
+              : messages[messageIndex]?.item
           await this.#store.appendItems(threadId, [
             ...(initialContext.previousModel === undefined
               ? []
@@ -234,20 +260,7 @@ export class ThreadManager {
                     settings: initialContext.previousModel,
                   },
                 ]),
-            ...initialContext.messages.map((message) => ({
-              type: "response_item" as const,
-              item: {
-                id: createItemId(),
-                turnId: seedTurnId,
-                createdAt,
-                item: message,
-                submissionMetadata: {
-                  metadata: {
-                    inheritedFromThreadId: initialContext.sourceThreadId,
-                  },
-                },
-              },
-            })),
+            ...messages,
             ...(initialContext.worldStateBaseline === undefined
               ? []
               : [
@@ -265,6 +278,9 @@ export class ThreadManager {
                     type: "token_count" as const,
                     turnId: seedTurnId,
                     activeContextTokens: initialContext.activeContextTokens,
+                    ...(anchor === undefined
+                      ? {}
+                      : { ...measurement, historyAnchorItemId: anchor.id }),
                   },
                 ]),
           ])

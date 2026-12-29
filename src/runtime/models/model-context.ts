@@ -1,18 +1,7 @@
-import type {
-  ModelContextSettings,
-  ResponseItemEnvelope,
-} from "../../core/rollout.ts"
-import type { JsonObject, WorldStateFragment } from "../../kernel/events.ts"
+import type { ResponseItemEnvelope } from "../../core/rollout.ts"
+import type { WorldStateFragment } from "../../kernel/events.ts"
 import type { ModelMessage, ModelUserContentBlock } from "./model.ts"
 import { estimateImageTokens } from "./model-request-budget.ts"
-
-export type ForkedModelContext = Readonly<{
-  sourceSessionId: string
-  messages: readonly ModelMessage[]
-  worldState?: JsonObject
-  previousModel?: ModelContextSettings
-  activeContextTokens?: number
-}>
 
 export function createCompactionReplacementHistory(input: {
   readonly summary: string
