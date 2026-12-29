@@ -192,7 +192,7 @@ function toolInstructionsSection(
       ? "exec_command runs shell text, not the JavaScript tool-composition examples in vendor prompts."
       : "",
     names.has("exec_command") && names.has("write_stdin")
-      ? "Use the default exec_command wait unless you have independent work. For long commands, poll the returned session_id with write_stdin using bounded waits. There are no automatic completion reminders."
+      ? "Omit yield_time_ms on exec_command when you need the result next. It waits up to 10s and returns on exit. Use 250 ms to start a server or continue independent work. If you get a session_id, use write_stdin with a bounded wait to observe completion. There are no automatic completion reminders."
       : "",
     names.has("web_fetch")
       ? "Use web_fetch to read a specific HTTP(S) URL; follow cross-origin redirects with a new call."

@@ -106,6 +106,71 @@ describe("unified exec tools", () => {
     await execCommand.dispose?.()
   })
 
+  it("collects a silent command's final output and exit together after a short wait", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-exec-silent-"))
+    const manager = createUnifiedExecProcessManager()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const initial = manager.exec({
+        command:
+          "while [ ! -f release ]; do sleep .01; done; printf done; exit 7",
+        cwd: root,
+        shell: "/bin/sh",
+        env: process.env,
+        tty: false,
+        yieldTimeMs: 1_000,
+        maxOutputTokens: 100,
+      })
+      await vi.advanceTimersByTimeAsync(1_000)
+      await writeFile(join(root, "release"), "")
+      const completed = await initial
+      expect(completed).toMatchObject({ output: "done", exit_code: 7 })
+      expect(completed.session_id).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      await manager.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    { tty: false, yieldTimeMs: 250, deadline: 250 },
+    { tty: true, yieldTimeMs: 500, deadline: 500 },
+    { tty: false, yieldTimeMs: 500, deadline: 5_000 },
+  ])("yields a silent session at $deadline ms (tty=$tty, requested $yieldTimeMs ms)", async ({
+    tty,
+    yieldTimeMs,
+    deadline,
+  }) => {
+    const manager = createUnifiedExecProcessManager()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const initial = manager.exec({
+        command: "exec sleep 30",
+        cwd: process.cwd(),
+        shell: "/bin/sh",
+        env: process.env,
+        tty,
+        yieldTimeMs,
+        maxOutputTokens: 100,
+      })
+      let result: UnifiedExecOutput | undefined
+      void initial.then((output) => {
+        result = output
+      })
+      await vi.advanceTimersByTimeAsync(deadline - 1)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toMatchObject({
+        output: "",
+        session_id: expect.any(Number),
+      })
+    } finally {
+      vi.useRealTimers()
+      await manager.close()
+    }
+  })
+
   it("yields a session and drains only new output through write_stdin", async () => {
     const [execCommand, writeStdin] = createUnifiedExecTools()
     if (execCommand === undefined || writeStdin === undefined) {
@@ -171,15 +236,17 @@ describe("unified exec tools", () => {
     try {
       const initial = manager.exec({
         command:
-          "printf 'x\\344'; while [ ! -f release ]; do sleep .01; done; printf '\\270\\255!'",
+          "while [ ! -f start ]; do sleep .01; done; printf 'x\\344'; while [ ! -f release ]; do sleep .01; done; printf '\\270\\255!'",
         cwd: root,
         shell: "/bin/sh",
         env: process.env,
         tty: false,
-        yieldTimeMs: 250,
+        yieldTimeMs: 500,
         maxOutputTokens: 100,
         onOutput,
       })
+      await vi.advanceTimersByTimeAsync(500)
+      await writeFile(join(root, "start"), "")
       await started.promise
       await vi.advanceTimersByTimeAsync(250)
       const first = await initial
