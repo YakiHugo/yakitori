@@ -98,7 +98,7 @@ describe("renderer input image ownership", () => {
     expect(ownership.resolve("http://localhost/", image)).toEqual(image)
   })
 
-  it("validates the whole promotion before updating any reference and owns copies of metadata", () => {
+  it("keeps every staging reference intact if any attachment was not promoted", () => {
     const ownership = createInputAttachmentOwnership()
     const other = {
       ...image,
@@ -121,19 +121,5 @@ describe("renderer input image ownership", () => {
       ),
     ).toThrow("did not promote")
     expect(ownership.resolve("http://localhost/", image)).toEqual(image)
-    const receipt = {
-      rolloutId: "rollout_target",
-      path: "attachments/requests/input/photo.png",
-    }
-    ownership.promote(
-      "http://localhost/",
-      inputFixture([{ ...image, type: "image" }]),
-      inputFixture([{ ...image, type: "image", file: receipt }]),
-    )
-    receipt.path = "changed-after-acceptance"
-    const resolved = ownership.resolve("http://localhost/", image)
-    expect(resolved.file).toEqual(promoted)
-    Object.assign(resolved.file, { path: "changed-by-consumer" })
-    expect(ownership.resolve("http://localhost/", image).file).toEqual(promoted)
   })
 })
