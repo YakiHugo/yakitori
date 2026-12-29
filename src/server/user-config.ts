@@ -18,6 +18,7 @@ import { isUsageSourceId } from "../protocol/usage.ts"
 import {
   defaultPreferences,
   isAppearance,
+  isComputerPictureSize,
   isDictationLocale,
   isNotificationMode,
   isPreferenceLanguage,
@@ -1140,6 +1141,15 @@ function preferencesFromConfig(
     throw new ConfigurationError(
       'preferences.quit_shortcut must be "single", "hold", or "double".',
       { keyPath: "preferences.quit_shortcut" },
+    )
+  }
+  if (
+    value.computer_picture_size !== undefined &&
+    !isComputerPictureSize(value.computer_picture_size)
+  ) {
+    throw new ConfigurationError(
+      'preferences.computer_picture_size must be "small" or "large".',
+      { keyPath: "preferences.computer_picture_size" },
     )
   }
   return normalizePreferences(value)

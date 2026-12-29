@@ -132,6 +132,8 @@ function extractPreferences(state: Preferences): Preferences {
     quitShortcut: state.quitShortcut,
     confirmDelete: state.confirmDelete,
     confirmArchive: state.confirmArchive,
+    computerPictureSize: state.computerPictureSize,
+    computerRecordingPointer: state.computerRecordingPointer,
   }
 }
 

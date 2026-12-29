@@ -1066,6 +1066,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
         quit_shortcut: "hold",
         confirm_delete: false,
         confirm_archive: true,
+        computer_picture_size: "large",
+        computer_recording_pointer: false,
       },
     })
     expect(written.configuration.preferences).toEqual({
@@ -1074,6 +1076,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
       quitShortcut: "hold",
       confirmDelete: false,
       confirmArchive: true,
+      computerPictureSize: "large",
+      computerRecordingPointer: false,
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
@@ -1099,6 +1103,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
       quit_shortcut: "twice",
       confirm_delete: 1,
       confirm_archive: "no",
+      computer_picture_size: "medium",
+      computer_recording_pointer: "false",
     })) {
       await expect(
         store.writeValue({ keyPath: ["preferences", name], value }),
