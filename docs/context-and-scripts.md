@@ -129,4 +129,7 @@ headers to the first decoded stream event. The first output can be reasoning
 or a tool call. Missing fields mean that the milestone was unavailable.
 
 For Responses requests, compare `requestedServiceTier` with the tier the
-provider reported in `responseServiceTier`.
+provider reported in `responseServiceTier`. For Codex HTTP requests,
+`requestBytes` measures the uncompressed JSON and `sentBytes` sums all
+request bodies handed to the transport. Check `sendCount` for a credential
+retry or a fallback after HTTP 415. These counts exclude HTTP headers.
