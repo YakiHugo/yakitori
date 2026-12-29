@@ -145,7 +145,7 @@ export async function consumeModelStream(
         if (event.usage !== undefined) await input.onUsage(event.usage)
         input.emitWarning?.(
           event.maxAttempts === undefined
-            ? `Waiting for network; reconnecting in ${String(Math.round(event.delayMs / 1000))} seconds.`
+            ? `Waiting for network. Retrying within ${String(Math.ceil(event.delayMs / 1000))} seconds.`
             : `Model request failed (${event.failure.kind}); retrying attempt ${String(event.nextAttempt)} of ${String(event.maxAttempts)} in ${String(Math.round(event.delayMs))} ms.`,
           {
             message: event.failure.message,

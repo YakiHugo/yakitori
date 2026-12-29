@@ -121,7 +121,7 @@ node scripts/export-session.ts --database "$DATABASE" --session "$SESSION" |
 
 Group attempts by `origin.callId`. `retryDelayMs` is the proposed delay
 after a failure. `retryWaitMs` on the next attempt measures the actual wait
-before it started.
+before it started. Recovery on the same backend can shorten a network wait.
 `durationMs` measures the attempt itself. Milestones such as `headersMs`,
 `firstEventMs` and `firstOutputMs` are offsets from its start. For example,
 subtract `headersMs` from `firstEventMs` to get the interval from HTTP response
