@@ -18,7 +18,7 @@ import { AppUpdateSettings } from "./app-update-settings.tsx"
 import { Select } from "./ui/select.tsx"
 import "../styles/settings.css"
 
-function usePreferenceSettings() {
+export function usePreferenceSettings() {
   const preferences = usePreferencesStore()
   const [saveFailed, setSaveFailed] = useState(false)
   const update = (patch: Partial<Preferences>) => {
@@ -148,7 +148,7 @@ export function GeneralSettingsSection() {
   )
 }
 
-function SwitchRow({
+export function SwitchRow({
   title,
   description,
   checked,
@@ -427,7 +427,7 @@ function NotificationCheck() {
   )
 }
 
-function SettingRow({
+export function SettingRow({
   title,
   description,
   children,

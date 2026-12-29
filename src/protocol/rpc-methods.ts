@@ -55,9 +55,11 @@ import type {
   ApiUserModelPreference,
 } from "./application.ts"
 import type {
+  ComputerFollowResult,
   ComputerPreviewCatalog,
   ComputerPreviewFrame,
   ComputerPreviewTarget,
+  ComputerPreviewTurn,
 } from "./computer-preview.ts"
 import type {
   ConfigFileSnapshot,
@@ -297,6 +299,8 @@ export type RpcMethodParams = Readonly<
         expectedOwner: BrowserOwner
       }>
       "computer/preview/catalog": Readonly<{ viewerId: string }>
+      "computer/preview/follow": ComputerPreviewTurn &
+        Readonly<{ viewerId: string }>
       "computer/preview/capture": Readonly<{
         viewerId: string
         target: ComputerPreviewTarget
@@ -398,6 +402,7 @@ export type RpcMethodResponses = Readonly<
       "computer/takeover": ComputerUseStatus
       "browser/takeover": Readonly<Record<string, never>>
       "computer/preview/catalog": ComputerPreviewCatalog
+      "computer/preview/follow": ComputerFollowResult
       "computer/preview/capture": ComputerPreviewFrame
       "computer/preview/stop": Readonly<Record<string, never>>
       initialize: InitializeResponse

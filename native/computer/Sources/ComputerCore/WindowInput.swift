@@ -95,5 +95,17 @@ extension Computer {
             self?.lastObservation = nil
             onWindowInput()
         }
+        // A display or a set of app windows cannot identify a single safe
+        // picture. Explicitly clear the last target in that case.
+        guard let onPreviewTarget else { return }
+        guard windows.count == 1, let window = windows.first, let launched = window.launched else {
+            onPreviewTarget([:])
+            return
+        }
+        onPreviewTarget([
+            "target": ["scope": "window", "pid": window.pid, "windowId": window.windowID,
+                       "launchTime": launched.timeIntervalSince1970] as [String: Any],
+            "app": NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "",
+        ])
     }
 }

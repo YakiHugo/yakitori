@@ -18,6 +18,11 @@ export type NotificationMode = (typeof preferenceNotificationModes)[number]
 
 export type QuitConfirmation = "active" | "always" | "never"
 export type QuitShortcut = "single" | "hold" | "double"
+export const computerPictureSizes = {
+  small: { width: 240, height: 150 },
+  large: { width: 420, height: 300 },
+} as const
+export type ComputerPictureSize = keyof typeof computerPictureSizes
 
 export function isQuitConfirmation(value: unknown): value is QuitConfirmation {
   return value === "active" || value === "always" || value === "never"
@@ -25,6 +30,12 @@ export function isQuitConfirmation(value: unknown): value is QuitConfirmation {
 
 export function isQuitShortcut(value: unknown): value is QuitShortcut {
   return value === "single" || value === "hold" || value === "double"
+}
+
+export function isComputerPictureSize(
+  value: unknown,
+): value is ComputerPictureSize {
+  return value === "small" || value === "large"
 }
 
 export type Preferences = Readonly<{
@@ -42,6 +53,8 @@ export type Preferences = Readonly<{
   quitShortcut: QuitShortcut
   confirmDelete: boolean
   confirmArchive: boolean
+  computerPictureSize: ComputerPictureSize
+  computerRecordingPointer: boolean
 }>
 
 export type TomlPreferences = Readonly<{
@@ -59,6 +72,8 @@ export type TomlPreferences = Readonly<{
   quit_shortcut: QuitShortcut
   confirm_delete: boolean
   confirm_archive: boolean
+  computer_picture_size: ComputerPictureSize
+  computer_recording_pointer: boolean
 }>
 
 export const defaultPreferences: Preferences = {
@@ -77,6 +92,8 @@ export const defaultPreferences: Preferences = {
   quitShortcut: "single",
   confirmDelete: true,
   confirmArchive: false,
+  computerPictureSize: "small",
+  computerRecordingPointer: true,
 }
 
 export function isPreferenceLanguage(
@@ -121,6 +138,10 @@ export function normalizePreferences(value: unknown): Preferences {
   const quitShortcut = record.quitShortcut ?? record.quit_shortcut
   const confirmDelete = record.confirmDelete ?? record.confirm_delete
   const confirmArchive = record.confirmArchive ?? record.confirm_archive
+  const computerPictureSize =
+    record.computerPictureSize ?? record.computer_picture_size
+  const computerRecordingPointer =
+    record.computerRecordingPointer ?? record.computer_recording_pointer
   return {
     language: isPreferenceLanguage(record.language)
       ? record.language
@@ -167,6 +188,13 @@ export function normalizePreferences(value: unknown): Preferences {
       typeof confirmArchive === "boolean"
         ? confirmArchive
         : defaultPreferences.confirmArchive,
+    computerPictureSize: isComputerPictureSize(computerPictureSize)
+      ? computerPictureSize
+      : defaultPreferences.computerPictureSize,
+    computerRecordingPointer:
+      typeof computerRecordingPointer === "boolean"
+        ? computerRecordingPointer
+        : defaultPreferences.computerRecordingPointer,
   }
 }
 
@@ -186,5 +214,7 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
     quit_shortcut: preferences.quitShortcut,
     confirm_delete: preferences.confirmDelete,
     confirm_archive: preferences.confirmArchive,
+    computer_picture_size: preferences.computerPictureSize,
+    computer_recording_pointer: preferences.computerRecordingPointer,
   }
 }

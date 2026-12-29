@@ -185,6 +185,8 @@ describe("SQLite client state store", () => {
           developerTools: false,
           confirmDelete: true,
           confirmArchive: false,
+          computerPictureSize: "small",
+          computerRecordingPointer: true,
           language: "zh-CN",
           dictationLanguage: "en-US",
           appearance: "dark",

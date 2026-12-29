@@ -18,7 +18,10 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
     },
   }),
 }))
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const disconnected: ComputerUseStatus = {
   available: true,
@@ -139,7 +142,9 @@ it.each([
   ).toBe(false)
 })
 
-it("requires OS access before presenting a connected computer as ready, and refreshes after access changes", async () => {
+it("opens only the missing permission and verifies it on return before showing Ready", async () => {
+  const openPrivacySettings = vi.fn(async () => {})
+  vi.stubGlobal("yakitoriDesktop", { computer: { openPrivacySettings } })
   const status: ComputerUseStatus = {
     available: true,
     connected: true,
@@ -157,16 +162,25 @@ it("requires OS access before presenting a connected computer as ready, and refr
         : current,
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
-  await screen.findByText("Connected · macOS access required")
+  const shortcut = await screen.findByRole("button", {
+    name: "Open Accessibility",
+  })
+  expect(screen.queryByRole("button", { name: /Open Screen/ })).toBeNull()
+  fireEvent.click(shortcut)
+  expect(openPrivacySettings).toHaveBeenCalledWith("accessibility")
   expect(screen.queryByText("Ready")).toBeNull()
   current = {
     ...status,
     permissions: { accessibility: true, screenRecording: true },
   }
-  fireEvent.click(
-    screen.getByRole("button", { name: "Refresh computer connection" }),
-  )
+  fireEvent.focus(window)
   await screen.findByText("Ready")
-  expect(screen.queryByText("Connected · macOS access required")).toBeNull()
-  expect(screen.queryByText(/If macOS requests access/)).toBeNull()
+  expect(
+    screen.queryByRole("button", { name: "Open Accessibility" }),
+  ).toBeNull()
+  request.mockRejectedValueOnce(new Error("Connection lost"))
+  fireEvent.focus(window)
+  await screen.findByRole("alert")
+  expect(screen.queryByText("Ready")).toBeNull()
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeDefined()
 })

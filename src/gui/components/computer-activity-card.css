@@ -236,22 +236,6 @@
   transition: opacity 180ms ease-out;
 }
 
-.computer-card-sidepanel-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 26px 16px;
-  border-radius: 12px;
-  border: 1px dashed var(--border);
-  background: color-mix(in oklab, var(--muted) 42%, transparent);
-  text-align: center;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-  color: var(--muted-foreground);
-}
-
 .computer-activity-steps {
   padding-top: 6px;
 }

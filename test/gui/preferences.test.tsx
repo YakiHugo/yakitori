@@ -94,6 +94,8 @@ describe("saved preferences", () => {
         notificationSound: "false",
         dockBadge: "yes",
         dockBounce: 0,
+        computerPictureSize: "medium",
+        computerRecordingPointer: "false",
         unrelated: true,
       }),
     ).toEqual({
@@ -118,6 +120,8 @@ describe("saved preferences", () => {
         notification_sound: false,
         dock_badge: false,
         dock_bounce: false,
+        computer_picture_size: "large",
+        computer_recording_pointer: false,
       }),
     ).toEqual({
       ...defaultPreferences,
@@ -130,10 +134,16 @@ describe("saved preferences", () => {
       notificationSound: false,
       dockBadge: false,
       dockBounce: false,
+      computerPictureSize: "large",
+      computerRecordingPointer: false,
     })
   })
 
   it("does not publish an update when saving fails", async () => {
+    await usePreferencesStore.getState().updatePreferences({
+      computerPictureSize: "large",
+      computerRecordingPointer: false,
+    })
     await usePreferencesStore
       .getState()
       .updatePreferences({ appearance: "dark" })
@@ -143,7 +153,11 @@ describe("saved preferences", () => {
       usePreferencesStore.getState().updatePreferences({ appearance: "light" }),
     ).rejects.toThrow("Config write failed")
     expect(usePreferencesStore.getState().appearance).toBe("dark")
-    expect(savedPreferences.appearance).toBe("dark")
+    expect(savedPreferences).toMatchObject({
+      appearance: "dark",
+      computerPictureSize: "large",
+      computerRecordingPointer: false,
+    })
   })
 })
 

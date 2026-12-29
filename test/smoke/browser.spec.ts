@@ -619,9 +619,32 @@ test("live computer preview renders decoded frames and pointer positions and sen
       requests.find((entry) => entry.method === "computer/preview/capture")
         ?.params,
     ).toMatchObject({ target: computerPreviewCatalog.targets[0]?.target })
-    await page
-      .getByRole("button", { name: "Disconnect", exact: true })
+    // Closing the native picture directly bypasses all in-page controls. It
+    // must release the viewer without disconnecting or losing the saved clip.
+    const clip = await video.getAttribute("src")
+    const popup = page.context().waitForEvent("page")
+    await preview
+      .getByRole("button", { name: "Open picture-in-picture" })
       .click()
+    const picture = await popup
+    await expect(
+      picture.getByRole("img", { name: "Live computer preview" }),
+    ).toBeVisible()
+    const viewer = requests.findLast(
+      (entry) => entry.method === "computer/preview/capture",
+    )?.params as { viewerId: string }
+    await picture.close()
+    await expect
+      .poll(() => requests)
+      .toContainEqual({
+        method: "computer/preview/stop",
+        params: { viewerId: viewer.viewerId },
+      })
+    await expect(video).toHaveAttribute("src", clip ?? "")
+    expect(requests.some(({ method }) => method === "computer/takeover")).toBe(
+      false,
+    )
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click()
     await expect(
       page.getByRole("button", {
         name: "Waiting for input release…",

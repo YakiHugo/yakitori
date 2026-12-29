@@ -1,55 +1,63 @@
-import { LoaderCircle, Monitor, RefreshCw, Unplug } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
-import {
-  type ComputerUseStatus,
-  computerUseServerName,
-} from "../../protocol/connections.ts"
+import { Monitor, PictureInPicture2 } from "lucide-react"
+import { useEffect, useState } from "react"
+import { computerUseServerName } from "../../protocol/connections.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
 import { executionEntries } from "../execution-view.ts"
+import { useComputerConnection } from "../hooks/use-computer-connection.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
-import { spinActivityIcon } from "./activity-motion.ts"
+import {
+  ComputerConnectionControls,
+  ComputerConnectionNotice,
+  ComputerPermissions,
+} from "./computer-connection.tsx"
 import { ComputerLivePreview } from "./computer-live-preview.tsx"
+import {
+  ComputerPictureViewer,
+  dockPicture,
+  floatPicture,
+  supportsComputerPicture,
+  useComputerPicture,
+} from "./computer-picture.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
-
-type ComputerMethod =
-  | "computer/status"
-  | "computer/connect"
-  | "computer/takeover"
+import { Button } from "./ui/button.tsx"
 
 export function ComputerPanel({
   apiBase,
   active = true,
+  tabId,
+  activeTurnId,
   externalSession,
 }: {
   apiBase: string
   active?: boolean
+  tabId?: string
+  activeTurnId?: string | undefined
   externalSession?: string | null
 }) {
   const { t } = useTranslation()
-  const [status, setStatus] = useState<ComputerUseStatus>()
-  const inFlight = useRef<
-    { apiBase: string; method: ComputerMethod } | undefined
-  >(undefined)
-  const [operation, setOperation] = useState<ComputerMethod>()
-  const pending = operation !== undefined
-  const disconnecting = operation === "computer/takeover"
-  const canDisconnect =
-    status?.connected ||
-    status?.inputOwner ||
-    (!status && operation === "computer/status") ||
-    disconnecting
+  const nativeSession = useSessionStore((state) => state.selection.sessionId)
+  const sessionId =
+    externalSession === undefined ? nativeSession : externalSession
+  const picture = useComputerPicture(({ picture }) =>
+    picture?.source.apiBase === apiBase &&
+    (typeof picture.destination !== "string" || picture.destination === tabId)
+      ? picture
+      : undefined,
+  )
+  const connection = useComputerConnection(apiBase, active)
+  const { status, connected } = connection
+  const permissions = status?.permissions
   const ready =
-    status?.connected &&
-    status.permissions?.accessibility &&
-    status.permissions.screenRecording
+    connected && permissions?.accessibility && permissions.screenRecording
   const [error, setError] = useState<string>()
   const [preview, setPreview] = useState(false)
   const [offered, setOffered] = useState<boolean>()
   useEffect(() => {
-    if (!active || !externalSession || !status?.connected) return
+    if (!active || !externalSession || !ready) return
     let current = true
+    setError(undefined)
     setOffered(undefined)
     void getAppRpcClient(apiBase)
       .request("mcp/status", { sessionId: externalSession })
@@ -71,7 +79,7 @@ export function ComputerPanel({
     return () => {
       current = false
     }
-  }, [active, apiBase, externalSession, status])
+  }, [active, apiBase, externalSession, ready])
   const screenshot = useSessionStore((state) => {
     if (externalSession !== undefined) return
     for (
@@ -108,94 +116,63 @@ export function ComputerPanel({
             t("Screenshot"),
         }
       : undefined
-  const run = useCallback(
-    async (method: ComputerMethod) => {
-      // Reopening the panel must not replace a pending disconnect with a probe.
-      if (
-        inFlight.current?.apiBase === apiBase &&
-        inFlight.current.method === "computer/takeover"
-      )
-        return
-      const request = { apiBase, method }
-      inFlight.current = request
-      setOperation(method)
-      setError(undefined)
-      try {
-        const next = await getAppRpcClient(apiBase).request(method, {})
-        if (inFlight.current === request) setStatus(next)
-      } catch (failure) {
-        if (inFlight.current === request)
-          setError(failure instanceof Error ? failure.message : String(failure))
-      } finally {
-        if (inFlight.current === request) {
-          inFlight.current = undefined
-          setOperation(undefined)
-        }
-      }
-    },
-    [apiBase],
-  )
-  useEffect(() => {
-    if (!active) return
-    const unsubscribe = getAppRpcClient(
-      apiBase,
-    ).subscribeToComputerStatusChanges((next) => {
-      // A connection change may arrive before an older permission probe.
-      if (inFlight.current?.method === "computer/status") {
-        inFlight.current = undefined
-        setOperation(undefined)
-      }
-      setStatus(next)
-    })
-    void run("computer/status")
-    return unsubscribe
-  }, [active, apiBase, run])
-
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <span className="flex items-center gap-2 text-xs">
-          <span
-            className={`size-1.5 rounded-full ${status?.connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
-          />
-          {!status && operation === "computer/status"
-            ? t("Checking connection…")
-            : status?.connected
-              ? t("Connected")
-              : t("Not connected")}
-        </span>
-        <button
-          type="button"
-          className="sidebar-icon"
-          aria-label={t("Refresh computer connection")}
-          disabled={pending}
-          onClick={() => void run("computer/status")}
-        >
-          <RefreshCw size={14} />
-        </button>
-      </div>
-      <div className="flex flex-col gap-5 p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="grid size-10 place-items-center rounded-xl border bg-muted/40">
-              <Monitor size={21} strokeWidth={1.5} />
-            </div>
-            <h3 className="text-sm font-medium">{t("Computer use")}</h3>
-          </div>
-          {status?.connected && !disconnecting && ready && (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Monitor size={17} />
+          <h3 className="text-sm font-medium">{t("Computer use")}</h3>
+          {ready && (
             <span
               role="status"
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
             >
-              <span
-                aria-hidden="true"
-                className="size-1.5 rounded-full bg-emerald-500"
-              />
+              <span className="size-1.5 rounded-full bg-emerald-500" />
               {t("Ready")}
             </span>
           )}
         </div>
-        {externalSession !== undefined && status?.connected && !disconnecting && (
+        <ComputerConnectionControls connection={connection} />
+      </div>
+      <div className="flex flex-col gap-4 p-4">
+        <ComputerConnectionNotice connection={connection} />
+        {status?.available &&
+          !connection.canDisconnect &&
+          !status.message &&
+          !connection.error && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t(
+                "Connect this Mac to check permissions and let Mate work with apps.",
+              )}
+            </p>
+          )}
+        {connected && !ready && (
+          <ComputerPermissions permissions={permissions} />
+        )}
+        {active &&
+          ready &&
+          picture &&
+          (typeof picture.destination === "string" ? (
+            <>
+              {picture.blocked && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t(
+                    "Picture-in-picture was blocked. Showing the preview here.",
+                  )}
+                </p>
+              )}
+              <ComputerPictureViewer picture={picture} />
+            </>
+          ) : (
+            <button
+              type="button"
+              className="rounded-lg border px-3 py-2 text-xs font-medium hover:bg-accent"
+              onClick={() => dockPicture(picture.source)}
+            >
+              {t("Show in computer panel")}
+            </button>
+          ))}
+        {externalSession !== undefined && ready && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {externalSession === null
               ? t(
@@ -212,96 +189,64 @@ export function ComputerPanel({
                     )}
           </p>
         )}
-        {status?.message && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {status.message}
-          </p>
-        )}
-        {error && (
+        {externalSession && ready && error && (
           <p role="alert" className="text-xs text-destructive">
             {error}
           </p>
         )}
-        <button
-          type="button"
-          disabled={
-            canDisconnect
-              ? pending && operation !== "computer/status"
-              : pending || !status?.available
-          }
-          onClick={() =>
-            // Disconnect must also stop any input already in flight.
-            void run(canDisconnect ? "computer/takeover" : "computer/connect")
-          }
-          className="flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium hover:bg-accent disabled:opacity-50"
-        >
-          {disconnecting || (pending && !canDisconnect) ? (
-            <LoaderCircle ref={spinActivityIcon} size={14} />
-          ) : canDisconnect ? (
-            <Unplug size={14} />
-          ) : (
-            <Monitor size={14} />
+        {ready &&
+          !picture &&
+          activeTurnId &&
+          sessionId &&
+          (externalSession === undefined || offered) && (
+            <Button
+              size="sm"
+              onClick={() => {
+                const source = {
+                  apiBase,
+                  subject: { sessionId, turnId: activeTurnId },
+                }
+                if (supportsComputerPicture()) void floatPicture(source)
+                else dockPicture(source)
+              }}
+            >
+              <PictureInPicture2 />
+              {t("Follow Mate’s window")}
+            </Button>
           )}
-          {disconnecting
-            ? t("Waiting for input release…")
-            : canDisconnect
-              ? t("Disconnect")
-              : pending
-                ? t("Checking connection…")
-                : t("Connect computer")}
-        </button>
-        {canDisconnect && !disconnecting && (
+        {connected && (
+          <ComputerLivePreview
+            apiBase={apiBase}
+            active={active}
+            suspended={Boolean(picture)}
+            enabled={Boolean(ready)}
+          />
+        )}
+        {ready && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t(
               "Click, type or scroll in the target window to pause that task. Disconnecting stops computer use across all conversations.",
             )}
           </p>
         )}
-        {status?.connected && !disconnecting && !ready && (
-          <div className="space-y-3 border-t pt-4">
-            <p className="flex items-center gap-2 text-xs">
-              {t("Connected · macOS access required")}
-            </p>
-            {!status.message && (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t(
-                  "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
-                )}
-              </p>
-            )}
-          </div>
-        )}
-        {status?.connected && !disconnecting && (
-          <ComputerLivePreview
-            apiBase={apiBase}
-            active={active}
-            enabled={status.permissions?.screenRecording === true}
-          />
-        )}
       </div>
-      {externalSession === undefined && (
+      {externalSession === undefined && image && (
         <div className="mt-auto border-t p-4">
           <p className="mb-3 text-[11px] font-medium text-muted-foreground">
             {t("LATEST CAPTURE · THIS CONVERSATION")}
           </p>
-          {image ? (
-            <button
-              type="button"
-              aria-label={t("Enlarge computer screenshot")}
-              onClick={() => setPreview(true)}
-              className="block w-full rounded-lg border bg-muted/30 p-1"
-            >
-              <img
-                src={attachmentUrl(image, apiBase)}
-                alt={image.name}
-                className="max-h-72 w-full rounded object-contain"
-              />
-            </button>
-          ) : (
-            <div className="rounded-lg border border-dashed px-5 py-9 text-center text-xs leading-relaxed text-muted-foreground">
-              {t("Screenshots from computer actions will appear here.")}
-            </div>
-          )}
+          <button
+            type="button"
+            aria-label={t("Enlarge computer screenshot")}
+            onClick={() => setPreview(true)}
+            className="block w-full rounded-lg border bg-muted/30 p-1"
+          >
+            <img
+              src={attachmentUrl(image, apiBase)}
+              alt={image.name}
+              className="max-h-72 w-full rounded object-contain"
+            />
+          </button>
         </div>
       )}
       {preview && image && (

@@ -16,6 +16,20 @@ export type ComputerPreviewCatalog = Readonly<{
   }>[]
 }>
 
+export type ComputerPreviewWindow = Readonly<{
+  target: Extract<ComputerPreviewTarget, { scope: "window" }>
+  app: string
+}>
+
+export type ComputerPreviewTurn = Readonly<{
+  sessionId: string
+  turnId: string
+}>
+
+export type ComputerFollowResult =
+  | Readonly<{ state: "waiting" | "ended" }>
+  | Readonly<{ state: "ready"; app: string; frame: ComputerPreviewFrame }>
+
 export type ComputerPreviewFrame = Readonly<{
   dataUrl: string
   width: number

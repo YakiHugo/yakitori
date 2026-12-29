@@ -29,16 +29,22 @@ export type ActivityBatchEntry = Extract<
   { kind: "reasoning" | "tool" | "hosted_tool" }
 >
 
+export type ComputerBatch = readonly [
+  ToolEntry,
+  ...Extract<ActivityBatchEntry, { kind: "tool" | "reasoning" }>[],
+]
+
 export function isComputerOnlyBatch(
   entries: readonly ActivityBatchEntry[],
-): entries is readonly [ToolEntry, ...ToolEntry[]] {
+): entries is ComputerBatch {
   return (
-    entries.length > 0 &&
+    entries[0]?.kind === "tool" &&
     entries.every(
       (entry) =>
-        entry.kind === "tool" &&
-        entry.state !== "skipped" &&
-        isComputerEntry(entry),
+        entry.kind === "reasoning" ||
+        (entry.kind === "tool" &&
+          entry.state !== "skipped" &&
+          isComputerEntry(entry)),
     )
   )
 }
@@ -94,9 +100,14 @@ export function groupConversationActivity(
         batch.length > 0 &&
         batch[0] !== undefined &&
         isComputerToolEntry(batch[0])
-      // Keep contiguous computer-use actions in their own batch so the
-      // transcript can render one morphing preview/summary card for them.
-      if (batch.length > 0 && nextComputer !== currentComputer) flushBatch()
+      // Model deliberation belongs to the same sequence of window actions.
+      // Keep it in the disclosure, in order, without counting it as input.
+      if (
+        batch.length > 0 &&
+        entry.kind !== "reasoning" &&
+        nextComputer !== currentComputer
+      )
+        flushBatch()
       batch.push(entry)
       continue
     }

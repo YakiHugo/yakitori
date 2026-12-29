@@ -15,6 +15,7 @@ export class PreviewRecording {
   readonly #stream: MediaStream
   readonly #track: CanvasCaptureMediaStreamTrack
   readonly #recorder: MediaRecorder
+  readonly #includePointer: boolean
   #pending = Promise.resolve()
   #next: ComputerPreviewFrame | undefined
   #drawingPending = false
@@ -24,7 +25,8 @@ export class PreviewRecording {
   #failure: unknown
   #reason: "stopped" | "size" = "stopped"
 
-  constructor(frame: ComputerPreviewFrame) {
+  constructor(frame: ComputerPreviewFrame, includePointer = true) {
+    this.#includePointer = includePointer
     this.finished = this.#completion.promise
     this.#canvas = document.createElement("canvas")
     this.#canvas.width = frame.width
@@ -112,7 +114,7 @@ export class PreviewRecording {
             drawing.fillStyle = "black"
             drawing.fillRect(0, 0, canvas.width, canvas.height)
             drawing.drawImage(bitmap, left, top, width, height)
-            const pointer = frame.pointer
+            const pointer = this.#includePointer && frame.pointer
             if (
               pointer &&
               frame.frame.width > 0 &&

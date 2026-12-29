@@ -154,7 +154,7 @@ export const zhCNTools = {
   Writing: "正在写入",
   "Computer · {0} action": "本机电脑 · {0} 步操作",
   "Computer · {0} actions": "本机电脑 · {0} 步操作",
-  "Computer live view is open in the side panel": "已在右侧电脑面板中打开实时画面",
+  "Waiting for the next step": "正在判断下一步",
   "Open computer panel": "打开右侧电脑面板",
   "View computer screenshot": "查看大图",
   "Listed Mac apps": "列出了 Mac 应用",

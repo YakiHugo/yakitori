@@ -9,7 +9,7 @@ import Foundation
     precondition(sessionScreenLocked(nil) == nil)
 
     let computer = Computer(screenLocked: { true })
-    for action in ["observe", "click", "list", "permissions", "isolation"] {
+    for action in ["observe", "click", "list", "preview", "isolation"] {
         do {
             _ = try await computer.execute(["action": action, "isolation_action": "conceal"])
             preconditionFailure("A locked session accepted \(action)")

@@ -20,6 +20,7 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
     var lastObservation: Snapshot?
     let windowInput = WindowInputMonitor()
     public var onWindowInput: (() -> Void)?
+    public var onPreviewTarget: (([String: Any]) -> Void)?
     public var yielded: Bool { windowInput.yielded }
     private var needsWindowReview = false
     var isolation: IsolationSession?
@@ -69,11 +70,7 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
         let isolationRecovery = action == "isolation" && ["status", "reveal"].contains(args["isolation_action"] as? String ?? "")
         if action != "status" && !isolationRecovery { try requireUnlockedScreen(locked) }
         switch action {
-        case "status", "permissions":
-            if action == "permissions" {
-                AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                CGRequestScreenCaptureAccess()
-            }
+        case "status":
             let point = CGEvent(source: nil)?.location
             return try result(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "process_id": getpid(),
                 "screenLocked": locked.map { $0 as Any } ?? NSNull(),
@@ -100,6 +97,7 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
                 ["pid": window.pid, "window_id": window.windowID, "title": titles[window.windowID] ?? "", "frame": frameData(window.frame), "launch_time": window.launched.map { $0.timeIntervalSince1970 as Any } ?? NSNull()] as [String: Any]
             }, "displays": try displays().map { ["display_id": $0.id, "frame": frameData($0.frame), "main": $0.id == CGMainDisplayID()] as [String: Any] }])
         case "launch":
+            onPreviewTarget?([:])
             return try await launch(args)
         case "clipboard":
             return try await clipboardAccess(args, screenLocked: screenLocked)

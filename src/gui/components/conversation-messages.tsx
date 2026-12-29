@@ -669,6 +669,9 @@ const TurnBlock = memo(
       () => buildComputerAppContext(entries),
       [entries],
     )
+    const latestAction = active
+      ? entries.findLast((entry) => entry.kind !== "reasoning")
+      : undefined
     const showHeader =
       active || hasDisclosure || (entries.length > 0 && !followsAnswer)
     const activityLabel = (
@@ -826,7 +829,13 @@ const TurnBlock = memo(
                           >
                             {item.kind === "batch" ? (
                               isComputerOnlyBatch(item.entries) ? (
-                                <ComputerActivityCard entries={item.entries}>
+                                <ComputerActivityCard
+                                  entries={item.entries}
+                                  current={
+                                    latestAction?.kind === "tool" &&
+                                    item.entries.includes(latestAction)
+                                  }
+                                >
                                   {item.entries.map((entry) => (
                                     <EntryCell
                                       key={executionEntryKey(entry)}

@@ -115,7 +115,7 @@ const connectionMethods: readonly RpcMethodDefinition[] = (
 }))
 
 const previewMethods: readonly RpcMethodDefinition[] = (
-  ["catalog", "capture", "stop"] as const
+  ["catalog", "capture", "follow", "stop"] as const
 ).map((operation) => ({
   method: `computer/preview/${operation}`,
   shutdownContinuation: operation === "stop",
@@ -133,6 +133,7 @@ const previewMethods: readonly RpcMethodDefinition[] = (
           ![
             "viewerId",
             ...(operation === "capture" ? ["target"] : []),
+            ...(operation === "follow" ? ["sessionId", "turnId"] : []),
           ].includes(key),
       )
     )
@@ -169,6 +170,23 @@ const previewMethods: readonly RpcMethodDefinition[] = (
       }
       if (operation === "catalog")
         return { result: await service.catalog(owner) }
+      if (operation === "follow") {
+        if (
+          !("sessionId" in params) ||
+          typeof params.sessionId !== "string" ||
+          !params.sessionId ||
+          !("turnId" in params) ||
+          typeof params.turnId !== "string" ||
+          !params.turnId
+        )
+          throw new RpcMethodError(INVALID_PARAMS, "A preview turn is required.")
+        const turn = { sessionId: params.sessionId, turnId: params.turnId }
+        return {
+          result: await service.follow(owner, () =>
+            context.computerControl?.previewWindow(turn),
+          ),
+        }
+      }
       if (!target) throw new Error("Capture target was not validated.")
       return { result: await service.capture(owner, target) }
     } catch (cause) {

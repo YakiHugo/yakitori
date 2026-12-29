@@ -175,7 +175,7 @@ it("does not create a preview connection without screen access", () => {
     />,
   )
   expect(
-    screen.getByText("Allow Screen Recording to preview apps."),
-  ).not.toBeNull()
+    screen.queryByRole("region", { name: "Live computer preview" }),
+  ).toBeNull()
   expect(request).not.toHaveBeenCalled()
 })
