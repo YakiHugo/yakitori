@@ -52,10 +52,18 @@ export function createModelAttemptTracker(
       } else if (event === "headers") timing.headersMs ??= elapsed()
       else if (event === "firstEvent") timing.firstEventMs ??= elapsed()
       else if (event === "terminal") timing.terminalMs ??= elapsed()
-      else {
+      else if ("requestedServiceTier" in event) {
         timing.requestReadyMs ??= elapsed()
         if (event.requestedServiceTier)
           timing.requestedServiceTier = event.requestedServiceTier
+      } else {
+        timing.dispatchMs ??= elapsed()
+        timing.sendCount = (timing.sendCount ?? 0) + 1
+        timing.requestBytes = event.requestBytes
+        timing.sentBytes = (timing.sentBytes ?? 0) + event.sentBytes
+        if (event.compressionMs !== undefined)
+          timing.compressionMs =
+            (timing.compressionMs ?? 0) + event.compressionMs
       }
     },
     observeOutput() {

@@ -103,6 +103,11 @@ export type ModelRequestTimingEvent =
   | "firstEvent"
   | "terminal"
   | Readonly<{ requestedServiceTier: string | null }>
+  | Readonly<{
+      requestBytes: number
+      sentBytes: number
+      compressionMs?: number
+    }>
 
 export type ModelRequest = Readonly<{
   // Captured execution restriction; absent preserves existing tool behavior.

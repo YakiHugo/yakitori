@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { zstdDecompressSync } from "node:zlib"
 import type { ResponseCreateParamsStreaming } from "openai/resources/responses/responses"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -233,7 +234,11 @@ it.each([
           },
         })),
       })
-    bodies.push(await request.json())
+    bodies.push(
+      request.headers.get("content-encoding") === "zstd"
+        ? JSON.parse(zstdDecompressSync(await request.arrayBuffer()).toString())
+        : await request.json(),
+    )
     const toolCall =
       route === "xai"
         ? {
