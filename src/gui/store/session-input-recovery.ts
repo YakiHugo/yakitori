@@ -18,7 +18,11 @@ import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,
 } from "../input-recovery-memory.ts"
-import { questionAnswerMemory } from "../question-answer-memory.ts"
+import {
+  type QuestionDraft,
+  questionAnswerMemory,
+  questionAnswerText,
+} from "../question-answer-memory.ts"
 import type { SessionDraft, SessionStore } from "./session-state.ts"
 import { executionViewKey } from "./session-stream-cache.ts"
 import {
@@ -282,14 +286,14 @@ export function createInputRecovery(
         const request = parseUserQuestions(entry.output)
         if (request === undefined) return []
         const key = `questions:${toolCallId}:answers`
-        const answers = readThreadScopeValue<readonly string[]>(
+        const answers = readThreadScopeValue<readonly QuestionDraft[]>(
           threadId,
           key,
           [],
         )
         writeThreadScopeValue(threadId, key, [])
         return request.questions.flatMap((question, index) => {
-          const answer = answers[index]?.trim()
+          const answer = questionAnswerText(answers[index] ?? "").trim()
           return answer
             ? [
                 {
