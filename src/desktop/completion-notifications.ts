@@ -1,4 +1,4 @@
-import { type BrowserWindow, ipcMain, Notification } from "electron"
+import { app, type BrowserWindow, ipcMain, Notification } from "electron"
 import type {
   CompletionNotificationRequest,
   CompletionNotificationTarget,
@@ -26,6 +26,9 @@ export function registerCompletionNotifications(window: BrowserWindow): void {
         title: request.title,
         body: request.body,
         silent: !request.sound,
+        ...(request.sound && process.platform === "darwin" && app.isPackaged
+          ? { sound: "yakitori-serve.wav" }
+          : {}),
       })
       notification.on("click", () => {
         if (window.isDestroyed()) return
