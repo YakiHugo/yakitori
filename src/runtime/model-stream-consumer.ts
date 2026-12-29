@@ -71,6 +71,10 @@ export async function consumeModelStream(
   const iterator = input
     .stream({
       ...input.request,
+      onRequestTiming(event) {
+        attempt?.observe(event)
+        input.request.onRequestTiming?.(event)
+      },
       onWarning(warning) {
         input.request.onWarning?.(warning)
         input.emitWarning?.(warning.message, warning)
@@ -101,6 +105,14 @@ export async function consumeModelStream(
         break
       }
       const event = next.value
+      if (
+        event.type === "output_item" ||
+        event.type === "hosted_tool" ||
+        ((event.type === "delta" || event.type === "reasoning_delta") &&
+          event.text.length > 0) ||
+        (event.type === "response" && event.response.content.length > 0)
+      )
+        attempt?.observeOutput()
       if (
         chatOnly &&
         (event.type === "output_item" || event.type === "response")

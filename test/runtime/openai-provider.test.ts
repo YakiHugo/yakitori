@@ -1,6 +1,8 @@
 import OpenAI from "openai"
 import type { Response } from "openai/resources/responses/responses"
 import { describe, expect, it } from "vitest"
+import type { ModelAttemptRecord } from "../../src/core/rollout.ts"
+import { consumeModelStream } from "../../src/runtime/model-stream-consumer.ts"
 import {
   type ModelRequest,
   ModelStopReason,
@@ -1153,29 +1155,34 @@ describe("OpenAI Responses provider", () => {
     else expect(body).toMatchObject({ reasoning: { effort: expected } })
   })
 
-  it("maps a pinned fast speed to the priority service tier", async () => {
-    let body: unknown
-    const client = withSDKResponse({
-      responses: {
-        async create(input: unknown) {
-          body = input
-          return (async function* () {
-            yield {
-              type: "response.completed",
-              response: responseFixture({ output: [] }),
-            }
-          })()
-        },
-      },
-    } as unknown as OpenAI)
+  it("keeps the requested priority tier distinct from the returned tier across retries", async () => {
+    const bodies: unknown[] = []
+    const attempts: ModelAttemptRecord[] = []
     const stream = createOpenAIProvider({
       apiKey: "test",
       model: "gpt-default",
-      client,
+      baseURL: "http://127.0.0.1:1",
+      async fetch(_url, init) {
+        bodies.push(JSON.parse(String(init?.body)))
+        if (bodies.length === 1)
+          return Response.json({ error: { message: "busy" } }, { status: 503 })
+        const event = {
+          type: "response.completed",
+          response: { ...responseFixture(), service_tier: "default" },
+        }
+        return new Response(`data: ${JSON.stringify(event)}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+      },
     })
-
-    for await (const _event of stream(
-      requestFixture({
+    await consumeModelStream({
+      wireApi: "openai_responses",
+      stream: createModelRequestStream(stream, {
+        wireApi: "openai_responses",
+        maxAttempts: 2,
+        sleep: async () => {},
+      }),
+      request: requestFixture({
         target: {
           provider: "codex",
           model: "gpt-5.6-sol",
@@ -1184,15 +1191,41 @@ describe("OpenAI Responses provider", () => {
           speed: "fast",
         },
       }),
-    )) {
-      // Drain the stream.
-    }
-
-    expect(body).toMatchObject({
+      async recordModelAttempt(attempt) {
+        attempts.push(attempt)
+      },
+      onOperationalFailure: undefined,
+      onUsage() {},
+      setStreamCleanup() {},
+    })
+    const expectedBody = {
       model: "gpt-5.6-sol",
       reasoning: { effort: "high" },
       service_tier: "priority",
-    })
+    }
+    expect(bodies).toMatchObject([expectedBody, expectedBody])
+    expect(attempts).toMatchObject([
+      {
+        outcome: "retry",
+        timing: {
+          requestedServiceTier: "priority",
+          retryDelayMs: expect.any(Number),
+        },
+      },
+      {
+        outcome: "completed",
+        timing: {
+          requestedServiceTier: "priority",
+          responseServiceTier: "default",
+          retryWaitMs: expect.any(Number),
+          headersMs: expect.any(Number),
+          firstEventMs: expect.any(Number),
+          terminalMs: expect.any(Number),
+        },
+      },
+    ])
+    expect(attempts[0]?.timing).not.toHaveProperty("responseServiceTier")
+    expect(attempts[1]?.timing).not.toHaveProperty("retryDelayMs")
   })
 
   it("requests automatic reasoning summaries without pinning effort", async () => {

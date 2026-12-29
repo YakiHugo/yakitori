@@ -315,6 +315,7 @@ describe("model request runtime", () => {
             attempt: _attempt,
             signal: _signal,
             onUsageSnapshot: _usage,
+            onRequestTiming: _timing,
             ...original
           }) => original,
         ),
@@ -537,15 +538,20 @@ describe("model request runtime", () => {
   it("settles a stalled attempt's read and teardown before starting its retry", async () => {
     let transportAborted = false
     let attempts = 0
+    let reportLateTiming: ModelRequest["onRequestTiming"]
+    const timings: unknown[] = []
     const closing = Promise.withResolvers<void>()
     const released = Promise.withResolvers<IteratorResult<ModelStreamEvent>>()
     const halfOpen: StreamFn = (request) => {
       if (++attempts === 2) {
         expect(transportAborted).toBe(true)
+        reportLateTiming?.("headers")
+        request.onRequestTiming?.("firstEvent")
         return (async function* () {
           yield success
         })()
       }
+      reportLateTiming = request.onRequestTiming
       const reading = Promise.withResolvers<IteratorResult<ModelStreamEvent>>()
       request.signal?.addEventListener(
         "abort",
@@ -574,7 +580,10 @@ describe("model request runtime", () => {
       sleep: async () => {},
     })
 
-    const collecting = collect(stream)
+    const collecting = collect(stream, undefined, {
+      ...requestFixture(),
+      onRequestTiming: (event) => timings.push(event),
+    })
     try {
       await closing.promise
       await new Promise<void>((resolve) => setImmediate(resolve))
@@ -594,6 +603,7 @@ describe("model request runtime", () => {
     ])
     expect(transportAborted).toBe(true)
     expect(attempts).toBe(2)
+    expect(timings).toEqual(["attemptStart", "attemptStart", "firstEvent"])
   })
 
   it("stops repeated idle timeouts at the request attempt budget", async () => {

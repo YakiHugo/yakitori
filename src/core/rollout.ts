@@ -117,10 +117,26 @@ export type ModelContextSettings = Readonly<{
   compactionHash?: string
 }>
 
+// Milestones are monotonic offsets from this attempt's start. retryWaitMs
+// precedes the attempt, retryDelayMs is the proposed wait after a failure.
+export type ModelAttemptTiming = Readonly<{
+  durationMs: number
+  retryWaitMs?: number
+  retryDelayMs?: number
+  requestReadyMs?: number
+  headersMs?: number
+  firstEventMs?: number
+  firstOutputMs?: number
+  terminalMs?: number
+  requestedServiceTier?: string
+  responseServiceTier?: string
+}>
+
 export type ModelAttemptRecord = Readonly<{
   origin: ModelResponseOrigin
   wireApi: string
   outcome: "completed" | "failed" | "retry" | "cancelled"
+  timing?: ModelAttemptTiming
   providerResponseId?: string
   providerRequestId?: string
   responseMetadata?: ModelNativeItem
