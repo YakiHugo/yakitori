@@ -58,6 +58,43 @@ it("keeps assigned agent tasks as task input in live and restored history", () =
 })
 
 describe("ContextManager tool history", () => {
+  it("isolates an in-flight request from tool revisions and external edits", () => {
+    const manager = new ContextManager()
+    const text = { type: "text" as const, text: "first" }
+    const receipt: ResponseItemEnvelope = {
+      id: "tool",
+      turnId: "turn",
+      createdAt: "2026-12-03T00:00:00Z",
+      item: { role: "tool", toolCallId: "call", content: [text] },
+    }
+    manager.record([receipt])
+    text.text = "edited by caller"
+    const first = manager.snapshot("execution")
+    const message = first.history[0]?.item
+    if (message?.role !== "tool") throw new Error("Missing tool result")
+    const original = message.content[0]
+    if (!original) throw new Error("Missing tool content")
+    expect(Reflect.set(original, "text", "changed")).toBe(false)
+    manager.replaceToolProjections([
+      {
+        ...receipt,
+        item: {
+          role: "tool",
+          toolCallId: "call",
+          content: [{ type: "text", text: "revised" }],
+        },
+      },
+    ])
+    manager.record([{ ...receipt, id: "next" }])
+    expect(first.history).toHaveLength(1)
+    expect(first.history[0]?.item).toMatchObject({
+      content: [{ text: "first" }],
+    })
+    expect(manager.snapshot("execution").history[0]?.item).toMatchObject({
+      content: [{ text: "revised" }],
+    })
+  })
+
   it("retains cleanup and permission failures when fresh diagnostics fill the checkpoint", () => {
     const codes = retainDesktopFailureCodes([
       "screen_locked",

@@ -360,9 +360,13 @@ export class Session {
   }
 
   snapshot(): SessionSnapshot {
+    return this.#snapshot(this.#contextManager.snapshot())
+  }
+
+  #snapshot(context: ContextSnapshot): SessionSnapshot {
     return {
       metadata: structuredClone(this.#metadata),
-      context: this.#contextManager.snapshot(),
+      context,
       ...(this.#configuration === undefined
         ? this.#inheritedModelChoice
           ? {
@@ -1252,8 +1256,7 @@ export class Session {
 
   executionSnapshot(execution: ExecutionContext): SessionSnapshot {
     this.#requireExecution(execution)
-
-    return this.snapshot()
+    return this.#snapshot(this.#contextManager.snapshot("execution"))
   }
 
   executionMetadata(execution: ExecutionContext): ThreadMetadata {
