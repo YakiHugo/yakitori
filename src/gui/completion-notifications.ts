@@ -4,14 +4,67 @@ import type {
   NotificationDeliveryResult,
   NotificationPermissionState,
 } from "../protocol/completion-notifications.ts"
+import type {
+  SessionAttentionNotification,
+  SessionCompletedNotification,
+} from "../protocol/rpc-methods.ts"
 import { translators } from "./i18n/messages.ts"
 import { getLocale } from "./i18n/use-translation.ts"
 import type { AppRpcClient } from "./lib/rpc-client.ts"
+import { permissionPresentation } from "./permission-presentation.ts"
 import { usePreferencesStore } from "./store/preferences-store.ts"
 
 export type { NotificationDeliveryResult, NotificationPermissionState }
 
-type CompletionSource = Pick<AppRpcClient, "subscribeToCompletions">
+type CompletionSource = Pick<
+  AppRpcClient,
+  "subscribeToCompletions" | "subscribeToAttention"
+>
+
+type SessionNotice = SessionCompletedNotification | SessionAttentionNotification
+
+function notificationCopy(event: SessionNotice, previews: boolean) {
+  const t = translators[getLocale()]
+  const name = previews && event.title?.trim()
+  if ("automationStatus" in event && event.automationStatus) {
+    return {
+      title: t(
+        event.automationStatus === "failed"
+          ? "Yakitori — automation failed"
+          : event.automationStatus === "interrupted"
+            ? "Yakitori — automation interrupted"
+            : "Yakitori — automation complete",
+      ),
+      body: name || t("Open Yakitori to view details."),
+    }
+  }
+  const status =
+    "kind" in event
+      ? event.kind === "approval"
+        ? t("Approval needed")
+        : event.kind === "failed"
+          ? t("Execution failed")
+          : t("Answer needed")
+      : event.reason === "refused"
+        ? t("Response refused")
+        : event.reason === "truncated"
+          ? t("Response truncated")
+          : t("New reply")
+  let detail = previews ? event.preview?.trim() : undefined
+  if (
+    previews &&
+    "kind" in event &&
+    event.kind === "approval" &&
+    event.action
+  ) {
+    const action = permissionPresentation(event.action, t).title
+    detail = detail ? t("{0}: {1}", action, detail) : action
+  }
+  return {
+    title: name ? t("{0} · {1}", status, name) : status,
+    body: detail || t("Open Yakitori to view details."),
+  }
+}
 
 // A client's lifetime spans session selection, reconnects, and React effect
 // remounts. Consume even suppressed completions so settings/focus changes never
@@ -31,45 +84,63 @@ export function startCompletionNotifications(
     window.yakitoriDesktop?.notifications?.onOpen?.((target) => {
       if (target.apiBase === apiBase) open(target)
     })
-  const stop = client.subscribeToCompletions((completion) => {
-    const key = JSON.stringify([completion.sessionId, completion.turnId])
+  const pending = new Map<string, AbortController>()
+  const clearRequests = () => {
+    for (const request of pending.values()) request.abort()
+    pending.clear()
+  }
+  const deliver = (event: SessionNotice) => {
+    const request = "requestId" in event
+    const identity = [event.sessionId, event.turnId]
+    if (request) identity.push(event.requestId)
+    const key = JSON.stringify(identity)
+    if (request && event.kind === "resolved") {
+      pending.get(key)?.abort()
+      pending.delete(key)
+      consumed.add(key)
+      return
+    }
     if (consumed.has(key)) return
     consumed.add(key)
-    const { notificationMode, notificationSound } =
-      usePreferencesStore.getState()
-    if (notificationMode === "off") return
-    const t = translators[getLocale()]
+    const prefs = usePreferencesStore.getState()
+    const enabled = request
+      ? prefs.notificationRequests
+      : "kind" in event || event.automationStatus === "failed"
+        ? prefs.notificationFailures
+        : prefs.notificationReplies
+    if (!enabled || prefs.notificationMode === "off") return
+    const tag = `yakitori:${JSON.stringify([apiOrigin, ...identity])}`
+    const controller = request ? new AbortController() : undefined
+    if (controller) pending.set(key, controller)
     void showNotification(
       {
-        title: t(
-          completion.automationStatus === "failed"
-            ? "Yakitori — automation failed"
-            : completion.automationStatus === "interrupted"
-              ? "Yakitori — automation interrupted"
-              : "Yakitori — task complete",
-        ),
-        body: completion.title?.trim() || t("Your task has finished."),
-        ...(completion.parentSessionId ||
-        (completion.automationStatus && completion.sessionId)
+        ...notificationCopy(event, prefs.notificationPreviews),
+        ...(event.sessionId
           ? {
               target: {
                 apiBase,
-                sessionId: completion.sessionId,
-                ...(completion.engineId
-                  ? { engineId: completion.engineId }
-                  : {}),
+                sessionId: event.sessionId,
+                ...(event.engineId ? { engineId: event.engineId } : {}),
               },
             }
           : {}),
-        mode: notificationMode,
-        sound: notificationSound,
+        ...(request ? { pendingKey: tag } : {}),
+        mode: prefs.notificationMode,
+        sound: prefs.notificationSound,
       },
-      `yakitori:${JSON.stringify([apiOrigin, completion.sessionId, completion.turnId])}`,
+      tag,
       open,
+      controller?.signal,
     )
-  })
+  }
+  const stop = client.subscribeToCompletions(deliver)
+  const stopAttention = client.subscribeToAttention((event) =>
+    event ? deliver(event) : clearRequests(),
+  )
   return () => {
     stop()
+    stopAttention()
+    clearRequests()
     stopOpen?.()
   }
 }
@@ -99,7 +170,7 @@ export async function sendTestNotification(): Promise<NotificationDeliveryResult
     const t = translators[getLocale()]
     return showNotification({
       title: t("Yakitori — test notification"),
-      body: t("You'll be notified when a task finishes."),
+      body: t("System notifications are working."),
       mode: "always",
       sound: usePreferencesStore.getState().notificationSound,
     })
@@ -113,10 +184,18 @@ async function showNotification(
   request: CompletionNotificationRequest,
   tag?: string,
   open?: (target: CompletionNotificationTarget) => void,
+  signal?: AbortSignal,
 ): Promise<NotificationDeliveryResult> {
   try {
     const native = window.yakitoriDesktop?.notifications
-    if (native !== undefined) return await native.show(request)
+    if (native !== undefined) {
+      const { pendingKey } = request
+      if (pendingKey)
+        signal?.addEventListener("abort", () => native.dismiss(pendingKey), {
+          once: true,
+        })
+      return await native.show(request)
+    }
     if (typeof Notification === "undefined") return "unsupported"
     if (
       request.mode === "unfocused" &&
@@ -134,6 +213,9 @@ async function showNotification(
       // The browser replaces same-origin notifications sharing a tag, including
       // deliveries from other tabs. Keep its default renotify=false.
       ...(tag === undefined ? {} : { tag }),
+    })
+    signal?.addEventListener("abort", () => notification.close(), {
+      once: true,
     })
     notification.onclick = () => {
       window.focus()

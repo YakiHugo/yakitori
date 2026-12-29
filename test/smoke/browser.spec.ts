@@ -1045,7 +1045,7 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
       .getByRole("button", { name: "Notifications", exact: true })
       .click()
     const notifications = page.getByRole("combobox", {
-      name: "When work finishes",
+      name: "Send notifications",
     })
     await notifications.click()
     await page.keyboard.press("Escape")

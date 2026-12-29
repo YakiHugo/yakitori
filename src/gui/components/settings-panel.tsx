@@ -152,11 +152,13 @@ export function SwitchRow({
   title,
   description,
   checked,
+  disabled,
   onChange,
 }: Readonly<{
   title: string
-  description: string
+  description?: string
   checked: boolean
+  disabled?: boolean
   onChange(value: boolean): void
 }>) {
   return (
@@ -167,6 +169,7 @@ export function SwitchRow({
         aria-label={title}
         aria-checked={checked}
         checked={checked}
+        disabled={disabled}
         className="settings-switch"
         onChange={(event) => onChange(event.target.checked)}
       />
@@ -275,12 +278,13 @@ function DesktopSettings({
 export function NotificationSettingsSection() {
   const { t } = useTranslation()
   const { preferences, saveFailed, update } = usePreferenceSettings()
+  const disabled = preferences.notificationMode === "off"
   return (
     <>
       <div className="settings-group">
-        <SettingRow title={t("When work finishes")}>
+        <SettingRow title={t("Send notifications")}>
           <Select
-            aria-label={t("When work finishes")}
+            aria-label={t("Send notifications")}
             value={preferences.notificationMode}
             onValueChange={(notificationMode) => update({ notificationMode })}
             options={[
@@ -290,26 +294,47 @@ export function NotificationSettingsSection() {
             ]}
           />
         </SettingRow>
-        <SettingRow title={t("Notification sound")}>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={preferences.notificationSound}
-            aria-label={t("Notification sound")}
-            className="settings-switch"
-            checked={preferences.notificationSound}
-            disabled={preferences.notificationMode === "off"}
-            onChange={(event) =>
-              update({ notificationSound: event.target.checked })
-            }
-          />
-        </SettingRow>
+        <SwitchRow
+          title={t("Notification sound")}
+          checked={preferences.notificationSound}
+          disabled={disabled}
+          onChange={(notificationSound) => update({ notificationSound })}
+        />
+        <SwitchRow
+          title={t("Show notification previews")}
+          description={t(
+            "Conversation titles and message details may appear on your lock screen.",
+          )}
+          checked={preferences.notificationPreviews}
+          disabled={disabled}
+          onChange={(notificationPreviews) => update({ notificationPreviews })}
+        />
       </div>
       <p className="settings-hint">
         {t(
           "“When away” sends notifications only while the app window is not in focus.",
         )}
       </p>
+      <div className="settings-group">
+        <SwitchRow
+          title={t("New replies")}
+          checked={preferences.notificationReplies}
+          disabled={disabled}
+          onChange={(notificationReplies) => update({ notificationReplies })}
+        />
+        <SwitchRow
+          title={t("Approval and input requests")}
+          checked={preferences.notificationRequests}
+          disabled={disabled}
+          onChange={(notificationRequests) => update({ notificationRequests })}
+        />
+        <SwitchRow
+          title={t("Execution failures")}
+          checked={preferences.notificationFailures}
+          disabled={disabled}
+          onChange={(notificationFailures) => update({ notificationFailures })}
+        />
+      </div>
       {window.yakitoriDesktop?.dock && (
         <div className="settings-group">
           <SettingRow
