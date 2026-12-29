@@ -1,4 +1,8 @@
-export type WeixinCapabilityMode = "chat_only" | "read_only" | "super_agent"
+export type WeixinCapabilityMode =
+  | "chat_only"
+  | "read_only"
+  | "automation"
+  | "super_agent"
 
 export type WeixinConnectionStatus =
   | "disconnected"

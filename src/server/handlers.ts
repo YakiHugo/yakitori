@@ -584,7 +584,7 @@ export function createThreadServerHandlers(
       }
     },
 
-    async execSession(input) {
+    async execSession(input, automationAccess) {
       try {
         await options.prepareModelRouting?.()
         const record = requireRecord(input, "session/exec")
@@ -663,6 +663,9 @@ export function createThreadServerHandlers(
                 : undefined)
             const submitted = await thread.startIfIdle({
               submissionId: request.requestId,
+              ...(automationAccess
+                ? { source: "runtime" as const, purpose: "task" as const }
+                : {}),
               content: request.content,
               ...(resolvedModelSelection === undefined
                 ? {}
@@ -672,6 +675,7 @@ export function createThreadServerHandlers(
                 : { metadata: request.metadata }),
               executionPolicy: {
                 approvalMode,
+                ...(automationAccess && { automationAccess }),
                 ...(timeoutMs === undefined ? {} : { timeoutMs }),
               },
             })

@@ -26,6 +26,11 @@ import type {
 import type { ServerHandlers } from "../session-handler-contract.ts"
 import { prepareWeixinInput } from "./attachments.ts"
 import {
+  confirmationPattern,
+  confirmationReply,
+  proposalMessage,
+} from "./automation-tool.ts"
+import {
   chunkWeixinText,
   extractInboundText,
   filterWeixinMarkdown,
@@ -70,6 +75,7 @@ export type WeixinServiceOptions = Readonly<{
     ServerHandlers,
     | "createSession"
     | "execSession"
+    | "automations"
     | "admitInput"
     | "steerInput"
     | "cancelTurn"
@@ -239,8 +245,62 @@ export class WeixinService {
     if (recorded === undefined) return undefined
     // A change never upgrades an existing conversation, even after a restart.
     const current = this.store.readState().capabilityMode
+    if (current === "automation" || recorded === "automation")
+      return current === recorded ? recorded : "chat_only"
     if (current === "chat_only" || recorded === "chat_only") return "chat_only"
     return recorded === "super_agent" ? current : recorded
+  }
+
+  automationOwner(sessionId?: string) {
+    if (this.shuttingDown || this.closed) return
+    const state = this.store.readState()
+    if (
+      !state.enabled ||
+      !state.boundSessionId ||
+      state.capabilityMode !== "automation" ||
+      (sessionId && sessionId !== state.boundSessionId) ||
+      this.resolveSessionCapabilityPolicy(state.boundSessionId) !== "automation"
+    )
+      return
+    const credentials = this.store.readCredentials()
+    if (
+      !credentials ||
+      credentials.accountId !== state.accountId ||
+      credentials.ownerUserId !== state.ownerUserId
+    )
+      return
+    return JSON.stringify([
+      credentials.accountId,
+      credentials.ownerUserId,
+      credentials.connectedAt,
+    ])
+  }
+
+  private revokeAutomation() {
+    const owner = this.automationOwner()
+    if (owner) this.options.handlers.automations?.revoke(owner)
+  }
+
+  async deliverAutomation(owner: string, id: string, summary: string) {
+    const c = this.store.readCredentials()
+    if (!c || this.automationOwner() !== owner)
+      throw new Error("WeChat authorization expired.")
+    const contextToken = this.store.latestContext(c.accountId, c.ownerUserId)
+    if (!contextToken) throw new Error("No reply context.")
+    const chunks = chunkWeixinText(filterWeixinMarkdown(summary))
+    for (const [index, body] of chunks.entries()) {
+      if (this.automationOwner() !== owner)
+        throw new Error("WeChat authorization expired.")
+      await this.client.sendMessage({
+        baseUrl: c.baseUrl,
+        token: c.botToken,
+        toUserId: c.ownerUserId,
+        text: body,
+        contextToken,
+        clientId: `${id}-${index}`,
+        signal: this.monitorAbort?.signal,
+      })
+    }
   }
 
   readState(): WeixinChannelState {
@@ -412,7 +472,10 @@ export class WeixinService {
     patch: WeixinRpcParams["weixin/updateSettings"],
   ): Promise<WeixinChannelState> {
     const previous = this.store.readState()
-    if (patch.capabilityMode === "super_agent") {
+    if (
+      patch.capabilityMode === "super_agent" ||
+      patch.capabilityMode === "automation"
+    ) {
       const creds = this.store.readCredentials()
       if (
         !creds ||
@@ -422,13 +485,14 @@ export class WeixinService {
         previous.ownerUserId !== creds.ownerUserId
       ) {
         throw new ConfigurationError(
-          "WeChat account changed. Check the connected account before enabling Super Agent.",
+          "WeChat account changed. Check the connected account before granting access.",
         )
       }
     }
     const capabilityChanged =
       patch.capabilityMode !== undefined &&
       patch.capabilityMode !== previous.capabilityMode
+    if (capabilityChanged || patch.enabled === false) this.revokeAutomation()
     this.store.updateSettings({
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
       ...(patch.capabilityMode === undefined
@@ -461,6 +525,7 @@ export class WeixinService {
     await this.stopMonitor({ sendStopNotice: true })
     return this.serializeDispatch(async () => {
       const previous = this.store.readState()
+      this.revokeAutomation()
       this.store.clearAccount()
       if (previous.boundSessionId)
         await this.retireSession(previous.boundSessionId)
@@ -671,6 +736,7 @@ export class WeixinService {
             }
             if (control.abort.signal.aborted || this.activeLogin !== control)
               return
+            this.revokeAutomation()
             this.store.saveCredentials({
               accountId,
               ownerUserId,
@@ -789,10 +855,12 @@ export class WeixinService {
         if (stored) {
           const outcome = extractStoredTurnOutcome(stored, record.turnId)
           if (outcome.state === "completed") {
-            this.enqueueFinalReply(
+            this.enqueueTurnReply(
               record,
               creds.ownerUserId,
               outcome.text ?? "(No reply)",
+              record.sessionId,
+              record.turnId,
             )
             this.store.updateInbox(record.dedupKey, { status: "completed" })
             continue
@@ -1001,14 +1069,15 @@ export class WeixinService {
           ? onlyItem.text_item?.text?.trim()
           : undefined
       let command = directText ? weixinCommand(directText) : undefined
-      if (
-        !directText &&
-        weixinCommand(onlyItem?.text_item?.text?.trim() ?? bodyText)
-      )
+      const candidate = onlyItem?.text_item?.text?.trim() ?? bodyText
+      if (confirmationPattern.test(candidate))
+        command = directText ?? "/invalid-command"
+      else if (!directText && weixinCommand(candidate))
         command = "/invalid-command"
       if (extracted.missingTranscript) command = "/missing-transcript"
       if (
-        state.capabilityMode === "super_agent" &&
+        (state.capabilityMode === "super_agent" ||
+          state.capabilityMode === "automation") &&
         (state.grantedAtMs === undefined ||
           (msg.create_time_ms ?? pollStartedAt) < state.grantedAtMs)
       ) {
@@ -1063,6 +1132,21 @@ export class WeixinService {
     if (this.shuttingDown || this.closed) return
 
     if (record.command) {
+      if (confirmationPattern.test(record.command)) {
+        const plans = this.options.handlers.automations
+        const owner = this.automationOwner()
+        const reply =
+          owner &&
+          plans &&
+          record.senderId === creds.ownerUserId &&
+          record.accountId === creds.accountId
+            ? confirmationReply(plans, owner, record.command)
+            : "自动化管理未启用。"
+        this.store.updateInbox(record.dedupKey, { status: "completed" })
+        this.enqueueFinalReply(record, creds.ownerUserId, reply)
+        this.scheduleOutboxDrain(creds)
+        return
+      }
       await this.handleSlashCommand(record, record.command, creds)
       return
     }
@@ -1430,7 +1514,7 @@ export class WeixinService {
         record,
         creds.ownerUserId,
         command === "/before-grant"
-          ? "这条消息早于 Super Agent 授权，未执行。请重新发送。"
+          ? "这条消息早于当前授权，未执行。请重新发送。"
           : command === "/invalid-command"
             ? "请直接发送一条纯文字命令，不要引用消息或附带语音和附件。"
             : "微信没有提供语音转写，请用文字重新发送。",
@@ -1530,9 +1614,11 @@ export class WeixinService {
 
     if (command === "/help") {
       const modeLabel =
-        state.capabilityMode === "read_only"
-          ? "read_only (workspace read/search)"
-          : "chat_only (no local tools)"
+        state.capabilityMode === "automation"
+          ? "automation (schedules with owner confirmation)"
+          : state.capabilityMode === "read_only"
+            ? "read_only (workspace read/search)"
+            : "chat_only (no local tools)"
       this.store.updateInbox(record.dedupKey, { status: "completed" })
       this.enqueueFinalReply(
         record,
@@ -1732,10 +1818,12 @@ export class WeixinService {
     const outcome = extractStoredTurnOutcome(stored, tracking.turnId)
     if (outcome.state === "completed") {
       this.store.updateInbox(tracking.inbox.dedupKey, { status: "completed" })
-      this.enqueueFinalReply(
+      this.enqueueTurnReply(
         tracking.inbox,
         creds.ownerUserId,
         outcome.text ?? "(No reply)",
+        tracking.sessionId,
+        tracking.turnId,
       )
     } else if (outcome.state === "failed") {
       this.store.updateInbox(tracking.inbox.dedupKey, { status: "failed" })
@@ -1834,13 +1922,34 @@ export class WeixinService {
       .catch(() => {})
   }
 
+  private enqueueTurnReply(
+    inbox: WeixinInboxRecord,
+    toUserId: string,
+    text: string,
+    sessionId: string,
+    turnId: string,
+  ) {
+    const owner = this.automationOwner(sessionId)
+    const plans = this.options.handlers.automations
+    const pending =
+      owner && plans ? proposalMessage(plans, owner, turnId) : undefined
+    this.enqueueFinalReply(
+      inbox,
+      toUserId,
+      pending ?? text,
+      pending !== undefined,
+    )
+  }
+
   private enqueueFinalReply(
     inbox: WeixinInboxRecord,
     toUserId: string,
     rawText: string,
+    plain = false,
   ): void {
-    const filtered =
-      filterWeixinMarkdown(rawText) || rawText.trim() || "(Empty reply)"
+    const filtered = plain
+      ? rawText
+      : filterWeixinMarkdown(rawText) || rawText.trim() || "(Empty reply)"
     const chunks = chunkWeixinText(filtered)
     this.store.enqueueOutbox(
       chunks.map((chunk, chunkIndex) => ({

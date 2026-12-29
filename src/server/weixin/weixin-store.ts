@@ -128,7 +128,11 @@ function writePrivateJsonAtomic(filePath: string, value: unknown): void {
 }
 
 function asCapabilityMode(value: unknown): WeixinCapabilityMode {
-  return value === "read_only" || value === "super_agent" ? value : "chat_only"
+  return value === "read_only" ||
+    value === "super_agent" ||
+    value === "automation"
+    ? value
+    : "chat_only"
 }
 
 export class WeixinStore {
@@ -605,6 +609,15 @@ export class WeixinStore {
       this.db.exec("ROLLBACK")
       throw error
     }
+  }
+
+  latestContext(accountId: string, owner: string) {
+    const row = this.db
+      .prepare(
+        "SELECT context_token FROM weixin_inbox WHERE account_id=? AND sender_id=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(accountId, owner)
+    return row ? String(row.context_token) : undefined
   }
 
   listInboxByStatus(

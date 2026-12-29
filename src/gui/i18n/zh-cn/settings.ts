@@ -1,4 +1,6 @@
 export const zhCNSettings = {
+  "Automation assistant": "自动化助手",
+  "Propose schedules in WeChat. Only your confirmation can enable a plan. Local tools stay disabled.": "在微信里拟定计划，需你确认后才会启用。无法使用本地工具。",
   "Computer Use": "Computer Use",
   "Computer Use settings": "Computer Use 设置",
   "macOS permissions": "macOS 权限",

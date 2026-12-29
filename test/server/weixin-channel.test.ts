@@ -115,9 +115,38 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
   let tabListSessionId: string | undefined
   let streamCallCount = 0
   let nextTool: "exec_command" | "browser_inspect" | undefined
+  let proposalHour: number | undefined
   const mockStream: StreamFn = async function* (request) {
     streamCallCount += 1
     observedToolNames.push((request.tools ?? []).map((t) => t.name))
+    if (proposalHour !== undefined) {
+      const hour = proposalHour
+      proposalHour = undefined
+      yield {
+        type: "response",
+        response: {
+          stopReason: "tool_use",
+          content: [
+            {
+              type: "tool_call",
+              name: "manage_automation",
+              id: `propose_${hour}`,
+              input: {
+                action: "propose_create",
+                name: "晨报",
+                prompt: "总结新闻",
+                trigger: {
+                  kind: "cron",
+                  expression: `0 ${hour} * * 1-5`,
+                  timezone: "Asia/Shanghai",
+                },
+              },
+            },
+          ],
+        },
+      }
+      return
+    }
     sawImage ||= request.messages.some(
       (message) =>
         message.role === "user" &&
@@ -827,7 +856,54 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
       "grep",
       "read_file",
     ])
+    // The automation grant is separate from workspace access. Only a direct
+    // text command from the linked owner may accept the most recent proposal.
+    await expect(
+      request("weixin/updateSettings", { capabilityMode: "automation" }),
+    ).rejects.toThrow()
+    await request("weixin/updateSettings", {
+      ...elevation,
+      capabilityMode: "automation",
+    })
+    const propose = async (hour: number) => {
+      proposalHour = hour
+      const prompt = await waitForMessage(
+        sendText(`工作日${hour}点总结新闻`),
+        /待确认创建/,
+      )
+      const reply = prompt.text.match(/确认创建 [a-f0-9]{8}/)?.[0]
+      if (!reply) throw new Error("Missing automation confirmation code")
+      return reply
+    }
+    const old = await propose(9)
+    expect(observedToolNames.at(-1)).toEqual(["manage_automation"])
+    const latest = await propose(10)
+    await waitForMessage(sendText(old), /不匹配/)
+    await waitForMessage(
+      sendItems([
+        { type: WeixinMessageItemType.VOICE, voice_item: { text: latest } },
+      ]),
+      /纯文字/,
+    )
+    expect((await request("automation/list", {})).plans).toHaveLength(0)
+    await waitForMessage(sendText(latest), /已创建/)
+    await waitForMessage(sendText(latest), /没有待确认/)
+    const [plan] = (await request("automation/list", {})).plans
+    if (!plan) throw new Error("Missing confirmed plan")
+    expect(plan.trigger).toMatchObject({ expression: "0 10 * * 1-5" })
+    await request("automation/change", {
+      action: "run",
+      id: plan.id,
+      revision: plan.revision,
+    })
+    await waitForCondition(
+      async () =>
+        (await request("automation/list", {})).runs[0]?.delivery === "sent",
+    )
+    expect(sentMessages.at(-1)?.text).toContain("晨报")
+    expect(observedToolNames.at(-1)).toEqual([])
     await request("weixin/updateSettings", elevation)
+    expect((await request("automation/list", {})).plans[0]?.enabled).toBe(false)
     await request("weixin/disconnect", {})
     const disconnected = new WeixinStore(join(storeDir, "weixin"))
     try {
