@@ -98,6 +98,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "codemirror": "^6.0.2",
+    "croner": "11.2.1",
     "diff": "^8.0.4",
     "dompurify": "^3.5.1",
     "fs-ext": "^2.1.1",
