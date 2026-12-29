@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  Clock3,
   ChevronRight,
   Folder,
   FolderOpen,
@@ -12,7 +13,7 @@ import {
   SquarePen,
   X,
 } from "lucide-react"
-import { useContext, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { hasActiveSessions } from "../lib/sidebar-activity.ts"
@@ -37,7 +38,10 @@ import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
+const Automations = lazy(() => import("./automations.tsx"))
+
 export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
+  const [automations, setAutomations] = useState(false)
   const { t } = useTranslation()
   const navRef = useSidebarMotion()
   const dragging = useContext(SidebarDragKind)
@@ -147,6 +151,19 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
           <span className="flex-1 text-left">{t("New session")}</span>
           <span className="text-xs text-muted-foreground">⌘ N</span>
         </button>
+        <button
+          type="button"
+          className="sidebar-row w-full"
+          onClick={() => setAutomations(true)}
+        >
+          <Clock3 size={16} />
+          <span>{t("Automations")}</span>
+        </button>
+        {automations && (
+          <Suspense fallback={null}>
+            <Automations onClose={() => setAutomations(false)} />
+          </Suspense>
+        )}
         {showPinTarget && (
           <div
             className="sidebar-row absolute inset-x-2 top-0"
