@@ -1,7 +1,3 @@
-import type {
-  ApiSessionDetail,
-  ApiSessionSummary,
-} from "../../protocol/application.ts"
 import {
   isInputAdmittedEvent,
   isTurnCompletedEvent,
@@ -36,7 +32,11 @@ import {
   executionViewKey,
   type SessionSelection,
 } from "./session-stream-cache.ts"
-import { type ProjectSessionList, withGoal } from "./sidebar-store.ts"
+import {
+  findSessionSummary,
+  withGoal,
+  withSidebarPresentation,
+} from "./sidebar-store.ts"
 export function createSessionStream(context: SessionContext) {
   const {
     authoritativeTurnRevisions,
@@ -243,6 +243,10 @@ export function createSessionStream(context: SessionContext) {
       }))
     }
     const goalAtSubscribe = goalSnapshots.get(selection.sessionId)
+    const rowAtSubscribe = findSessionSummary(
+      sidebarStore.getState(),
+      selection.sessionId,
+    )
     try {
       const source = getAppRpcClient(get().apiBase).openSessionStream(
         selection.sessionId,
@@ -263,10 +267,34 @@ export function createSessionStream(context: SessionContext) {
             const previous = parked?.execution ?? get().execution
             const execution = hydrateSessionExecution(response, previous)
             const latestGoal = goalSnapshots.get(selection.sessionId)
-            const selectedSession =
+            const detail =
               latestGoal !== undefined && latestGoal !== goalAtSubscribe
                 ? withGoal(response.session, latestGoal.goal)
                 : response.session
+            const sidebar = sidebarStore.getState()
+            const row = findSessionSummary(sidebar, detail.id)
+            // Opening or reconnecting can race a pin, approval or side-chat
+            // update. A delayed transcript must not undo that navigation.
+            const changed =
+              row &&
+              (row !== rowAtSubscribe ||
+                (row.rolloutId === detail.rolloutId && row.seq > detail.seq))
+            let selectedSession = detail
+            if (changed) {
+              const { sideChats: _oldSides, ...base } = detail
+              selectedSession = withSidebarPresentation(
+                {
+                  ...base,
+                  ...(row.title === undefined ? {} : { title: row.title }),
+                  ...(row.sideChats ? { sideChats: row.sideChats } : {}),
+                },
+                sidebar.sidebar,
+              )
+            }
+            if (row) {
+              if (changed) sidebar.applySessionProgress(detail)
+              else sidebar.applySessionSummary(detail)
+            }
             if (parked !== undefined) {
               get().streamCache.executionViews.set(viewKey, {
                 queuedItems: parked.queuedItems,
@@ -297,10 +325,6 @@ export function createSessionStream(context: SessionContext) {
               restoringModelSelectionFor = undefined
             }
             sidebarStore.setState({
-              sessionsByProject: replaceSessionSummaryInLists(
-                sidebarStore.getState().sessionsByProject,
-                selectedSession,
-              ),
               currentProject: response.session.projectId,
             })
             set({
@@ -547,12 +571,8 @@ export function createSessionStream(context: SessionContext) {
                 restoreQuestionDrafts(selection.sessionId, parked.execution)
               }
               updateParkedActivity(execution)
-              sidebarStore.setState((sidebar) => ({
-                sessionsByProject: updateSessionSummaryInLists(
-                  sidebar.sessionsByProject,
-                  selectedSession,
-                ),
-              }))
+              if (selectedSession)
+                sidebarStore.getState().applySessionProgress(selectedSession)
               return
             }
             if (event.seq <= get().execution.lastSeq) return
@@ -564,12 +584,8 @@ export function createSessionStream(context: SessionContext) {
                   type: "durable",
                   event,
                 })
-              sidebarStore.setState({
-                sessionsByProject: updateSessionSummaryInLists(
-                  sidebarStore.getState().sessionsByProject,
-                  selectedSession,
-                ),
-              })
+              if (selectedSession)
+                sidebarStore.getState().applySessionProgress(selectedSession)
               return { selectedSession, execution }
             })
             if (isTurnCompletedEvent(event)) {
@@ -884,77 +900,4 @@ export function createSessionStream(context: SessionContext) {
       runningSessionIds = active
     },
   }
-}
-
-// Both sides are Object.is-stable when no summary field would change, so
-// durable stream events do not rebuild lists the selected session is not in.
-function updateSessionSummary(
-  sessions: ProjectSessionList["sessions"],
-  selectedSession: ApiSessionDetail | undefined,
-): ProjectSessionList["sessions"] {
-  if (selectedSession === undefined) return sessions
-  const index = sessions.findIndex(
-    (session) => session.id === selectedSession.id,
-  )
-  const session = index < 0 ? undefined : sessions[index]
-  if (
-    session === undefined ||
-    "engineId" in session ||
-    selectedSession.seq < session.seq ||
-    (session.seq === selectedSession.seq &&
-      session.updatedAt === selectedSession.updatedAt)
-  ) {
-    return sessions
-  }
-  return sessions.map((entry, entryIndex) =>
-    entryIndex === index && !("engineId" in entry)
-      ? {
-          ...entry,
-          seq: selectedSession.seq,
-          updatedAt: selectedSession.updatedAt,
-          ...(selectedSession.latestCompletionSeq === undefined
-            ? {}
-            : {
-                latestCompletionSeq: Math.max(
-                  entry.latestCompletionSeq ?? 0,
-                  selectedSession.latestCompletionSeq,
-                ),
-              }),
-        }
-      : entry,
-  )
-}
-
-function updateSessionSummaryInLists(
-  lists: Record<string, ProjectSessionList>,
-  selectedSession: ApiSessionDetail | undefined,
-): Record<string, ProjectSessionList> {
-  if (selectedSession === undefined) return lists
-  let changed = false
-  const next = Object.fromEntries(
-    Object.entries(lists).map(([key, list]) => {
-      const sessions = updateSessionSummary(list.sessions, selectedSession)
-      if (sessions === list.sessions) return [key, list]
-      changed = true
-      return [key, { ...list, sessions }]
-    }),
-  )
-  return changed ? next : lists
-}
-
-export function replaceSessionSummaryInLists(
-  lists: Record<string, ProjectSessionList>,
-  summary: ApiSessionSummary,
-): Record<string, ProjectSessionList> {
-  return Object.fromEntries(
-    Object.entries(lists).map(([key, list]) => [
-      key,
-      {
-        ...list,
-        sessions: list.sessions.map((session) =>
-          session.id === summary.id ? summary : session,
-        ),
-      },
-    ]),
-  )
 }

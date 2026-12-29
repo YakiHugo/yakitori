@@ -105,23 +105,28 @@ function dropAt(
     }
   const sectionId = element.dataset.dropSection
   if (kind !== "session" || !sectionId || !id || id === source.id) return
-  const list =
-    useSidebarStore.getState().sessionsByProject[
+  const page =
+    useSidebarStore.getState().sessionPages[
       sessionListKey(undefined, { sectionId })
     ]
-  const rows = list?.sessions ?? []
-  const next = rows
-    .slice(rows.findIndex((row) => row.id === id) + 1)
-    .find((row) => row.id !== source.id)
-  // An unloaded next page is not the section's end. Keep the visible before
-  // boundary; dropping on the section header always appends to the full list.
-  const useAfter =
-    after && (next !== undefined || list?.nextCursor === undefined)
-  const beforeSessionId = useAfter ? next?.id : id
+  if (!page) return
+  const index = page.ids.indexOf(id)
+  if (index < 0 || page.ids[index + (after ? 1 : -1)] === source.id) return
+  const beforeSessionId = after ? page.ids[index + 1] : id
+  // An after-drop needs the real next row. At a page boundary only the
+  // section header can unambiguously request an append to the full list.
+  if (
+    after &&
+    (page.initialPagePending ||
+      id === page.revealedId ||
+      (page.revealedId !== undefined && beforeSessionId === page.revealedId) ||
+      (beforeSessionId === undefined && page.nextCursor !== undefined))
+  )
+    return
   return {
     element,
-    edge: useAfter ? "after" : "before",
-    label: `Move ${useAfter ? "after" : "before"} ${element.dataset.dropLabel}`,
+    edge: after ? "after" : "before",
+    label: `Move ${after ? "after" : "before"} ${element.dataset.dropLabel}`,
     change: {
       type: "move-session",
       sessionId: source.id,

@@ -17,7 +17,10 @@ import type {
   WorkbenchExternalSession,
   WorkbenchSession,
 } from "../../src/protocol/workbench.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -30,6 +33,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 
 const conversation = {
   id: "session_1",
+  projectId: "project_1",
   engineId: "acp",
   workingDirectory: "/workspace",
   createdAt: "2026-10-08T00:00:00Z",
@@ -39,6 +43,7 @@ const conversation = {
 
 const nativeConversation = {
   id: "session_native_1",
+  projectId: "project_1",
   conversationId: "session_native_1",
   rolloutId: "session_native_1",
   active: false,
@@ -55,12 +60,10 @@ beforeEach(() => {
   useEngineStore.setState(initialEngineState, true)
   useNoticeStore.getState().reset()
   setTestRendererState(
-    {
-      sessionsByProject: {
-        "": { sessions: [conversation] },
-        project_1: { sessions: [conversation] },
-      },
-    },
+    sidebarFixture({
+      "": { sessions: [conversation] },
+      project_1: { sessions: [conversation] },
+    }),
     true,
   )
 })
@@ -133,12 +136,10 @@ it.each([
   "succeeds",
 ] as const)("hides a deleting native conversation immediately without locking the dialog and settles when deletion %s", async (result) => {
   setTestRendererState(
-    {
-      sessionsByProject: {
-        "": { sessions: [nativeConversation] },
-        project_1: { sessions: [nativeConversation] },
-      },
-    },
+    sidebarFixture({
+      "": { sessions: [nativeConversation] },
+      project_1: { sessions: [nativeConversation] },
+    }),
     true,
   )
   const deletion = Promise.withResolvers<{ sessionId: string }>()

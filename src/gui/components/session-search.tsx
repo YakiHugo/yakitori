@@ -83,6 +83,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
     if (!match) return
     if ("engineId" in match.session) {
       onClose()
+      useSidebarStore.getState().revealSession(match.session)
       void selectEngineSession(match.session)
       return
     }

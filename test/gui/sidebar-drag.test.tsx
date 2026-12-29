@@ -9,7 +9,10 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 
 const move = vi.fn().mockResolvedValue(true)
 const select = vi.fn().mockResolvedValue(undefined)
@@ -22,21 +25,23 @@ beforeEach(() => {
     changeSidebar: move,
     selectSession: select,
     sidebar: { sections: [{ id: "section_work", name: "Work" }], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       "sidebar:section:pinned": { sessions: [] },
       "sidebar:section:section_work": {
-        sessions: ["a", "b"].map((id) => ({
+        nextCursor: "more-work",
+        sessions: ["a", "b"].map((id, index) => ({
           id: `session_${id}`,
           rolloutId: `rollout_${id}`,
           conversationId: `conversation_${id}`,
           seq: 1,
           title: `Task ${id}`,
           sectionId: "section_work",
+          sectionPosition: index + 1,
           createdAt: "2026-09-13T00:00:00Z",
           updatedAt: "2026-09-13T00:00:00Z",
         })),
       },
-    },
+    }),
   })
 })
 afterEach(() => {
@@ -80,6 +85,42 @@ it("commits one move on release and suppresses the click after a drag", async ()
   })
   expect(select).not.toHaveBeenCalled()
   expect(document.querySelector(".sidebar-drag-ghost")).toBeNull()
+})
+
+it("never reverses a drop after a row at a page boundary or guesses the end of the section", () => {
+  render(<App />)
+  const first = screen.getByRole("button", { name: "Task a" })
+  const last = screen.getByRole("button", { name: "Task b" })
+  const hit = vi.spyOn(document, "elementFromPoint")
+  function drop(source: HTMLElement, target: HTMLElement) {
+    hit.mockReturnValue(target)
+    const row = target.closest<HTMLElement>("[data-sidebar-drop]")
+    if (!row) throw new Error("Missing drop target")
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 40, 250, 32),
+    )
+    vi.spyOn(row, "offsetHeight", "get").mockReturnValue(32)
+    const pointer = { pointerId: 1, clientX: 40, clientY: 64 }
+    fireEvent.pointerDown(source, {
+      ...pointer,
+      pointerType: "mouse",
+      button: 0,
+      clientY: 32,
+    })
+    fireEvent.pointerMove(window, { ...pointer, buttons: 1 })
+    fireEvent.pointerUp(window, pointer)
+  }
+
+  drop(last, first) // Already directly after the target.
+  drop(first, last) // The next row is on the unloaded page.
+  expect(move).not.toHaveBeenCalled()
+
+  drop(first, screen.getByRole("button", { name: "Work" }))
+  expect(move).toHaveBeenCalledExactlyOnceWith({
+    type: "move-session",
+    sessionId: "session_a",
+    sectionId: "section_work",
+  })
 })
 
 it.each([

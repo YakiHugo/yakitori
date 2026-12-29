@@ -29,7 +29,10 @@ import type {
   ApiSessionDetail,
   ApiSessionSummary,
 } from "../../src/protocol/application.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 
 const summary: ApiSessionSummary = {
   id: "session_status",
@@ -79,13 +82,13 @@ describe("sidebar session status", () => {
     useSessionReadStore.getState().markRead(summary.id, summary.rolloutId, 99)
     setTestRendererState({
       apiBase,
-      sessionsByProject: { "": { sessions: [summary] } },
+      ...sidebarFixture({ "": { sessions: [summary] } }),
     })
     render(<SessionItems />)
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
     act(() =>
-      useSidebarStore.setState({
-        sessionsByProject: {
+      useSidebarStore.setState(
+        sidebarFixture({
           "": {
             sessions: [
               {
@@ -96,8 +99,8 @@ describe("sidebar session status", () => {
               },
             ],
           },
-        },
-      }),
+        }),
+      ),
     )
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
     act(() =>
@@ -123,8 +126,8 @@ describe("sidebar session status", () => {
     const update = (
       patch: Partial<typeof side> & { lastTurnStatus?: "failed" },
     ) =>
-      useSidebarStore.setState({
-        sessionsByProject: {
+      useSidebarStore.setState(
+        sidebarFixture({
           "": {
             sessions: [
               {
@@ -134,8 +137,8 @@ describe("sidebar session status", () => {
               },
             ],
           },
-        },
-      })
+        }),
+      )
     update({ running: true })
     render(<SessionItems />)
     expect(screen.getByTitle("Working")).toBeDefined()
@@ -157,9 +160,7 @@ describe("sidebar session status", () => {
       sectionId: "pinned",
       latestCompletionSeq: 0,
     }
-    useSidebarStore.setState({
-      sessionsByProject: { "": { sessions: [pinned] } },
-    })
+    useSidebarStore.setState(sidebarFixture({ "": { sessions: [pinned] } }))
     render(<SessionItems />)
 
     const button = screen.getByRole("button", { name: "Pinned task" })
@@ -170,11 +171,11 @@ describe("sidebar session status", () => {
     expect(button.querySelectorAll(".lucide-pin")).toHaveLength(1)
 
     act(() =>
-      useSidebarStore.setState({
-        sessionsByProject: {
+      useSidebarStore.setState(
+        sidebarFixture({
           "": { sessions: [{ ...pinned, status: "working", active: true }] },
-        },
-      }),
+        }),
+      ),
     )
     expect(gutter?.getAttribute("data-status")).toBe("working")
     expect(gutter?.getAttribute("data-idle-fallback")).toBeNull()
@@ -185,7 +186,7 @@ describe("sidebar session status", () => {
   it("clears only the acknowledged session result, preserves watermarks across apiBase port changes, and reveals later completions", () => {
     setTestRendererState({
       apiBase: "http://127.0.0.1:4141",
-      sessionsByProject: { "": { sessions: [summary] } },
+      ...sidebarFixture({ "": { sessions: [summary] } }),
     })
     const { rerender } = render(<SessionItems />)
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
@@ -201,11 +202,11 @@ describe("sidebar session status", () => {
     rerender(<SessionItems />)
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
     act(() =>
-      useSidebarStore.setState({
-        sessionsByProject: {
+      useSidebarStore.setState(
+        sidebarFixture({
           "": { sessions: [{ ...summary, latestCompletionSeq: 21 }] },
-        },
-      }),
+        }),
+      ),
     )
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
     act(() =>
@@ -254,9 +255,7 @@ describe("session read acknowledgement", () => {
     const readKey = sessionReadKey(summary.id, summary.rolloutId)
     const storageKey = `sessionReadSeq:${readKey}`
     useSessionReadStore.setState({ readSeqs: {} })
-    useSidebarStore.setState({
-      sessionsByProject: { "": { sessions: [summary] } },
-    })
+    useSidebarStore.setState(sidebarFixture({ "": { sessions: [summary] } }))
     render(<SessionItems />)
     renderHook(() => useSessionRead())
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()

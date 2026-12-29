@@ -10,6 +10,7 @@ import {
   prependExecutionState,
   reduceExecutionView,
 } from "../../shared/execution-view.ts"
+import { isSidebarInput } from "../../shared/session-order.ts"
 import {
   ApiRequestError,
   type AppRpcClient,
@@ -81,6 +82,10 @@ function applyDurableSessionDetail(
     case "input.admitted":
       return {
         ...next,
+        ...(event.data.role === "user" &&
+        isSidebarInput(event.data.inputId, event.data)
+          ? { sidebarAt: event.createdAt }
+          : {}),
         counts: { ...session.counts, inputs: session.counts.inputs + 1 },
       }
     case "turn.started":

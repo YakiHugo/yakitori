@@ -900,6 +900,9 @@ export function startNewEngineSession(
 export async function selectEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId" | "projectId">,
 ) {
+  const sidebar = useSidebarStore.getState()
+  const row = sidebar.sessionsById.get(session.id)
+  if (row) sidebar.revealSession(row)
   const reselecting = useEngineStore.getState().sessionId === session.id
   if (reselecting) {
     stream?.close()

@@ -37,6 +37,7 @@ import {
   needsInitialSessionPage,
   type ProjectSessionList,
   sessionListKey,
+  sidebarLists,
   sidebarSessionPageSize,
 } from "../store/sidebar-store.ts"
 import { sweepActivityBar } from "./activity-motion.ts"
@@ -62,7 +63,7 @@ export function SidebarActivityView() {
   const engines = useEngineStore((state) => state.engines)
   const deletingIds = useSidebarStore((state) => state.deletingSessionIds)
   const projects = useSidebarStore((state) => state.projects)
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const sessionsByProject = useSidebarStore(sidebarLists)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const readSeqs = useSessionReadStore((state) => state.readSeqs)
   const markManyRead = useSessionReadStore((state) => state.markManyRead)
@@ -116,20 +117,13 @@ export function SidebarActivityView() {
     () => collectActivitySessions(sessionsByProject, deletingIds, readSeqs),
     [sessionsByProject, deletingIds, readSeqs],
   )
-  const [activePositions, setActivePositions] = useState<
-    ReadonlyMap<string, number>
-  >(() => new Map())
   const sections = buildActivitySections({
     sessions,
-    activePositions,
     readSeqs,
     options,
     locale,
     t,
   })
-  if (sections.activePositions !== activePositions) {
-    setActivePositions(sections.activePositions)
-  }
 
   const canMarkAll =
     list !== undefined &&

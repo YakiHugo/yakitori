@@ -75,7 +75,9 @@ export function useComposerMentionSources({
 }>) {
   const workspaceTabs = useWorkspaceStore((state) => state.tabs)
   const workspaceSessionId = useWorkspaceStore((state) => state.sessionId)
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const sessionsById = useSidebarStore((state) =>
+    open ? state.sessionsById : undefined,
+  )
   const sidebarEntries = useSidebarStore((state) => state.sidebar.entries)
   const engines = useEngineStore((state) => state.engines)
   const engineSessions = useEngineStore((state) => state.sessions)
@@ -235,6 +237,7 @@ export function useComposerMentionSources({
   }, [workspaceTabs, workspaceSessionId, remoteSideChats, sessionId, query])
 
   const conversations = useMemo<readonly MentionConversationItem[]>(() => {
+    if (!sessionsById) return []
     const sideIds = new Set(sideChats.map((chat) => chat.id))
     const merged = new Map<string, WorkbenchSession>()
     const add = (session: WorkbenchSession) => {
@@ -252,9 +255,7 @@ export function useComposerMentionSources({
       for (const session of searchedConversations.items) add(session)
     }
     for (const session of remoteConversations) add(session)
-    for (const list of Object.values(sessionsByProject)) {
-      for (const session of list.sessions) add(session)
-    }
+    for (const session of sessionsById.values()) add(session)
     for (const session of engineSessions) {
       if (session.placement === "side") continue
       add(externalWorkbenchSession(session))
@@ -296,7 +297,7 @@ export function useComposerMentionSources({
     query,
     searchedConversations,
     remoteConversations,
-    sessionsByProject,
+    sessionsById,
     engineSessions,
     sidebarEntries,
     engineLabels,

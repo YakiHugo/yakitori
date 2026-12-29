@@ -14,6 +14,8 @@ export type WorkbenchExternalSession = SessionPresentation &
     projectId?: string
     createdAt: string
     updatedAt: string
+    sidebarAt?: string
+    revision?: number
     activity?: EngineSessionActivity
     placement?: EngineSessionSummary["placement"]
     latestCompletionSeq?: number
@@ -47,6 +49,8 @@ export function externalWorkbenchSession(
     workingDirectory: summary.cwd,
     createdAt: new Date(summary.createdAt).toISOString(),
     updatedAt: new Date(summary.updatedAt).toISOString(),
+    sidebarAt: new Date(summary.sidebarAt ?? summary.createdAt).toISOString(),
+    ...(summary.revision === undefined ? {} : { revision: summary.revision }),
     ...(summary.projectId === undefined
       ? {}
       : { projectId: summary.projectId }),

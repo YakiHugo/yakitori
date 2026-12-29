@@ -1,6 +1,8 @@
+import { isSidebarInput } from "../shared/session-order.ts"
 import type {
   RolloutItem,
   StoredRolloutItem,
+  ThreadMetadata,
   ThreadStatusProjection,
 } from "./rollout.ts"
 
@@ -39,14 +41,17 @@ export function* transcriptRecords(records: readonly StoredRolloutItem[]) {
 export function advanceThreadStatus(
   previous: ThreadStatusProjection,
   records: readonly StoredRolloutItem[],
+  metadata: ThreadMetadata,
 ): ThreadStatusProjection {
+  let sidebarAt = previous.sidebarAt ?? metadata.createdAt
   let activeTurnId = previous.activeTurnId
   let latestTurnOutcome = previous.latestTurnOutcome
   let latestCompletionSeq = previous.latestCompletionSeq
   const displayCounts = {
     ...(previous.displayCounts ?? { inputs: 0, turns: 0, items: 0, tools: 0 }),
   }
-  for (const { item, seq } of records) {
+  for (const { item, seq, createdAt, threadId } of records) {
+    if (metadata.placement === "side" && threadId !== metadata.id) continue
     activeTurnId = advanceActiveTurn(activeTurnId, item)
     if (item.type === "turn_started") {
       latestTurnOutcome = undefined
@@ -65,13 +70,19 @@ export function advanceThreadStatus(
     } else if (
       item.type === "response_item" &&
       item.item.item.role === "user" &&
-      item.item.id.startsWith("input_") &&
       item.item.item.context === undefined
     ) {
-      displayCounts.inputs++
+      const { id, submissionMetadata } = item.item
+      const initial = id.startsWith("input_")
+      if (initial) displayCounts.inputs++
+      // Steers are message_ records. Inherited history and automated inputs
+      // can also have a user role, but must not move this thread.
+      if (threadId === metadata.id && isSidebarInput(id, submissionMetadata))
+        sidebarAt = createdAt
     }
   }
   return {
+    sidebarAt,
     displayCounts,
     ...(activeTurnId === undefined ? {} : { activeTurnId }),
     ...(latestTurnOutcome === undefined ? {} : { latestTurnOutcome }),

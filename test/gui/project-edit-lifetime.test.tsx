@@ -9,7 +9,10 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiProject } from "../../src/server/protocol.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -38,10 +41,10 @@ beforeEach(() => {
     ...createInitialSessionState(),
     projects: [project],
     currentProject: project.id,
-    sessionsByProject: {
+    ...sidebarFixture({
       [project.id]: { sessions: [] },
       "sidebar:section:pinned": { sessions: [] },
-    },
+    }),
   })
 })
 afterEach(cleanup)

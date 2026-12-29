@@ -1,4 +1,4 @@
-import { compareRecentSessions } from "../../src/shared/session-order.ts"
+import { compareUpdatedSessions } from "../../src/shared/session-order.ts"
 import { DatabaseSync } from "node:sqlite"
 import {
   emptyVisualizationState,
@@ -460,12 +460,7 @@ export class MemoryThreadStore implements ThreadStore {
       ? undefined
       : {
           ...thread.metadata,
-          ...advanceThreadStatus(
-            {},
-            thread.metadata.placement === "side"
-              ? thread.rollout.filter((r) => r.threadId === thread.metadata.id)
-              : thread.rollout,
-          ),
+          ...advanceThreadStatus({}, thread.rollout, thread.metadata),
           seq: Math.max(0, thread.rollout.length - 1),
         }
   }
@@ -576,15 +571,10 @@ export class MemoryThreadStore implements ThreadStore {
       )
       .map((thread) => ({
         ...thread.metadata,
-        ...advanceThreadStatus(
-          {},
-          thread.metadata.placement === "side"
-            ? thread.rollout.filter((r) => r.threadId === thread.metadata.id)
-            : thread.rollout,
-        ),
+        ...advanceThreadStatus({}, thread.rollout, thread.metadata),
         seq: thread.rollout.length,
       }))
-      .sort(compareRecentSessions)
+      .sort(compareUpdatedSessions)
     const threads = summaries
     const start = startAfterThreadCursor(threads, input.cursor)
     const page = threads.slice(start, start + limit)
@@ -627,7 +617,7 @@ export class MemoryThreadStore implements ThreadStore {
     db.prepare("INSERT INTO projection_threads VALUES(?,?,?,?,?,?)").run(
       metadata.id,
       JSON.stringify(metadata),
-      JSON.stringify(advanceThreadStatus({}, rollout)),
+      JSON.stringify(advanceThreadStatus({}, rollout, metadata)),
       metadata.title ?? "",
       metadata.updatedAt,
       rollout.length - 1,
@@ -645,7 +635,7 @@ export class MemoryThreadStore implements ThreadStore {
       db.prepare("INSERT INTO projection_threads VALUES(?,?,?,?,?,?)").run(
         metadata.id,
         JSON.stringify(metadata),
-        JSON.stringify(advanceThreadStatus({}, rollout)),
+        JSON.stringify(advanceThreadStatus({}, rollout, metadata)),
         metadata.title ?? "",
         metadata.updatedAt,
         rollout.length - 1,

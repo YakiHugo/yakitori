@@ -6,13 +6,36 @@ import {
   useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import type { SessionStore } from "../../src/gui/store/session-state.ts"
-import type { SidebarStore } from "../../src/gui/store/sidebar-store.ts"
+import type {
+  ProjectSessionList,
+  SidebarStore,
+} from "../../src/gui/store/sidebar-store.ts"
 import type { UiOverlayStore } from "../../src/gui/store/ui-overlay-store.ts"
+import type { WorkbenchSession } from "../../src/protocol/workbench.ts"
 
 type RendererState = SessionStore &
   UiOverlayStore &
   ProvidersStore &
   SidebarStore
+
+export function sidebarFixture(
+  lists: Record<string, ProjectSessionList>,
+): Pick<SidebarStore, "sessionPages" | "sessionsById"> {
+  const sessionPages: SidebarStore["sessionPages"] = {}
+  const sessionsById = new Map<string, WorkbenchSession>()
+  for (const [key, { sessions, ...page }] of Object.entries(lists)) {
+    const boundary = page.nextCursor
+      ? sessions.findLast((session) => session.id !== page.revealedId)
+      : undefined
+    sessionPages[key] = {
+      ...page,
+      ids: sessions.map((session) => session.id),
+      ...(boundary && { boundary }),
+    }
+    for (const session of sessions) sessionsById.set(session.id, session)
+  }
+  return { sessionPages, sessionsById }
+}
 
 // Integration fixtures can seed multiple independent renderer stores together.
 export function setTestRendererState(
