@@ -81,7 +81,10 @@ import {
   type ExternalSessionService,
   listStoredExternalEngineIds,
 } from "./external-session-service.ts"
-import type { SessionCompletedNotification } from "../protocol/rpc-methods.ts"
+import type {
+  SessionAttentionNotification,
+  SessionCompletedNotification,
+} from "../protocol/rpc-methods.ts"
 
 export class EngineRegistryError extends Error {}
 
@@ -141,6 +144,7 @@ type RegistryOptions = Readonly<{
   activityChanged?: () => void
   changed: (sessionId?: string, listChanged?: true) => void
   completed?: (event: SessionCompletedNotification) => void
+  attention?: (event: SessionAttentionNotification) => void
   reportReloadError: (cause: unknown) => void
   discardAssets?: (id: string) => Promise<void>
   rolloutAssets?: () => RolloutAssets
@@ -418,6 +422,7 @@ export class EngineRegistry {
       changed: options.changed,
       ...(options.sessionArchived ? { archived: options.sessionArchived } : {}),
       ...(options.completed ? { completed: options.completed } : {}),
+      ...(options.attention ? { attention: options.attention } : {}),
       removed: (binding) => {
         this.#streamListeners.delete(binding.appSessionId)
         this.#entries.get(id)?.history.forget(binding.engineSessionId)

@@ -12,6 +12,7 @@ import type { StoredEventEnvelope } from "../kernel/index.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
+  SessionAttentionNotification,
   SessionCompletedNotification,
   SessionExecResponse,
   SessionInputStatusResponse,
@@ -121,6 +122,7 @@ export type ThreadServerHandlerOptions = Readonly<{
   notifyQueueChanged?: (sessionId: string) => void
   reportOperationalFailure?: OperationalFailureReporter
   onRootTurnCompleted?: (event: SessionCompletedNotification) => void
+  onSessionAttention?: (event: SessionAttentionNotification) => void
   onTurnRecorded?: (sessionId: string, turnId: string) => void
   notifySidebarChanged?: (sessionId: string) => void
   notifySessionHistoryReset?: (sessionId: string) => void

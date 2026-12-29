@@ -68,7 +68,7 @@ import type {
 import type { ComputerUseStatus } from "./connections.ts"
 import type { BrowserOwner } from "./desktop-browser.ts"
 import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
-import type { AppSessionEventEnvelope } from "./events.ts"
+import type { AppSessionEventEnvelope, TurnCompletion } from "./events.ts"
 import type { ThreadGoal } from "./goal.ts"
 import type { QueuedInput } from "./input-queue.ts"
 import type {
@@ -235,14 +235,31 @@ export type SessionEventNotification = Readonly<{
   event: AppSessionEventEnvelope
 }>
 
-export type SessionCompletedNotification = Readonly<{
-  automationStatus?: "completed" | "failed" | "interrupted"
+type SessionNotice = Readonly<{
   parentSessionId?: string
   engineId?: string
   sessionId: string
-  turnId: string
   title?: string
+  preview?: string
 }>
+
+export type SessionCompletedNotification = SessionNotice &
+  Readonly<{
+    turnId: string
+    reason?: NonNullable<TurnCompletion["reason"]>
+    automationStatus?: "completed" | "failed" | "interrupted"
+  }>
+
+export type SessionAttentionNotification = SessionNotice &
+  (
+    | Readonly<{ kind: "failed"; turnId: string }>
+    | Readonly<{
+        kind: "approval" | "question" | "resolved"
+        requestId: string
+        turnId?: string
+        action?: string
+      }>
+  )
 
 export type BrowserOwnerChangedNotification = Readonly<{
   tabId: string

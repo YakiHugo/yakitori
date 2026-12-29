@@ -29,6 +29,11 @@ import {
 } from "./external-side-context.ts"
 import { normalizeSessionTitle } from "./session-title.ts"
 import type { ApiSideChatSummary } from "../protocol/application.ts"
+import type {
+  SessionAttentionNotification,
+  SessionCompletedNotification,
+} from "../protocol/rpc-methods.ts"
+import { ExternalSessionNotifications } from "./external-session-notifications.ts"
 import {
   initializeExternalSessionTables,
   resolveApprovalProjectId,
@@ -139,14 +144,6 @@ type ExternalSideChat = Readonly<{
   forkSource: () => string | undefined
 }>
 
-type ExternalSideCompletion = Readonly<{
-  sessionId: string
-  turnId: string
-  engineId: string
-  parentSessionId: string
-  title?: string
-}>
-
 type PrepareEngineAttachments = (
   sessionId: string,
   requestId: string,
@@ -159,7 +156,7 @@ export class ExternalSessionService {
   readonly #changed:
     | ((sessionId: string, listChanged?: true) => void)
     | undefined
-  readonly #completed: ((event: ExternalSideCompletion) => void) | undefined
+  readonly #notifications: ExternalSessionNotifications | undefined
   readonly #removed: ((binding: EngineBinding) => void) | undefined
   readonly #archived: ((id: string) => void) | undefined
   readonly #publish: ((change: EngineSessionChange) => void) | undefined
@@ -200,14 +197,20 @@ export class ExternalSessionService {
     changed?: (sessionId: string, listChanged?: true) => void
     removed?: (binding: EngineBinding) => void
     archived?: (id: string) => void
-    completed?: (event: ExternalSideCompletion) => void
+    completed?: (event: SessionCompletedNotification) => void
+    attention?: (event: SessionAttentionNotification) => void
     prepareAttachments?: PrepareEngineAttachments
     openAttachment?: RolloutAssets["openRead"]
     discardAssets?: (id: string) => Promise<void>
   }) {
     this.#removed = options.removed
     this.#archived = options.archived
-    this.#completed = options.completed
+    if (options.completed || options.attention)
+      this.#notifications = new ExternalSessionNotifications(
+        options.engine.id,
+        options.completed,
+        options.attention,
+      )
     this.#publish = options.publish
     this.#changed = options.changed
     this.#engine = options.engine
@@ -1881,6 +1884,7 @@ export class ExternalSessionService {
         this.#unsubscribe.get(target.id)?.()
         this.#unsubscribe.delete(target.id)
         this.#listeners.delete(target.id)
+        this.#notifications?.forget(target.id)
         this.#queueReady.delete(target.id)
         this.#removed?.(target.binding)
         this.#changed?.(target.id, true)
@@ -1969,7 +1973,10 @@ export class ExternalSessionService {
       await this.#engine.close()
     } finally {
       await Promise.allSettled(this.#operations)
-      for (const unsubscribe of this.#unsubscribe.values()) unsubscribe()
+      for (const [id, unsubscribe] of this.#unsubscribe) {
+        unsubscribe()
+        this.#notifications?.forget(id)
+      }
       this.#listeners.clear()
       this.#closeDatabase()
       this.#closed = true
@@ -2030,15 +2037,18 @@ export class ExternalSessionService {
 
   #listen(binding: EngineBinding): void {
     this.#unsubscribe.get(binding.appSessionId)?.()
+    // Adapters can drain imported history synchronously on reconnect.
+    let live = false
     this.#unsubscribe.set(
       binding.appSessionId,
       this.#engine.subscribe(binding, (event) => {
-        this.#append(binding.appSessionId, event)
+        this.#append(binding.appSessionId, event, live)
       }),
     )
+    live = true
   }
 
-  #append(id: string, event: ObservedEngineEvent["event"]): void {
+  #append(id: string, event: ObservedEngineEvent["event"], live = true): void {
     this.#database.exec("BEGIN IMMEDIATE")
     let change: EngineSessionChange
     let parent: EngineSessionChange | undefined
@@ -2078,18 +2088,8 @@ export class ExternalSessionService {
     if (parent) {
       this.#publish?.(parent)
       if (!this.#publish) this.#changed?.(parent.sessionId, true)
-      if (event.type === "turn.status" && event.status === "completed") {
-        const title =
-          change.session?.title ?? change.session?.sideActivity?.title
-        this.#completed?.({
-          sessionId: id,
-          turnId: event.turnId,
-          engineId: this.#engine.id,
-          parentSessionId: parent.sessionId,
-          ...(title ? { title } : {}),
-        })
-      }
     }
+    if (live) this.#notifications?.observe(change)
     if (change.event)
       for (const listener of this.#listeners.get(id) ?? [])
         listener(change.event)

@@ -57,23 +57,32 @@ afterEach(() => {
 
 describe("live completion notifications", () => {
   it("consumes focused completions and only notifies about new work after losing focus", () => {
-    const stop = startCompletionNotifications(client, "http://api.test")
+    const open = vi.fn()
+    const stop = startCompletionNotifications(client, "http://api.test", open)
     client.emitCompletion(completion)
     expect(BrowserNotification.shown).toHaveLength(0)
 
     vi.mocked(document.hasFocus).mockReturnValue(false)
     client.emitCompletion(completion)
     expect(BrowserNotification.shown).toHaveLength(0)
-    client.emitCompletion({ ...completion, turnId: "turn_2" })
+    client.emitCompletion({
+      ...completion,
+      turnId: "turn_2",
+      preview: "Two tests still fail.",
+    })
     expect(BrowserNotification.shown).toHaveLength(1)
     expect(BrowserNotification.shown[0]).toMatchObject({
-      title: "Yakitori — task complete",
-      options: { body: "Finished task", silent: false },
+      title: "New reply · Finished task",
+      options: { body: "Two tests still fail.", silent: false },
     })
 
     const focus = vi.spyOn(window, "focus").mockImplementation(() => {})
     BrowserNotification.shown[0]?.onclick?.()
     expect(focus).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      apiBase: "http://api.test",
+      sessionId: completion.sessionId,
+    })
     expect(BrowserNotification.shown[0]?.close).toHaveBeenCalledOnce()
     stop()
   })
@@ -97,10 +106,85 @@ describe("live completion notifications", () => {
     client.emitCompletion({ ...completion, turnId: "turn_3", title: " " })
     expect(BrowserNotification.shown).toHaveLength(2)
     expect(BrowserNotification.shown[1]?.options).toEqual({
-      body: "Your task has finished.",
+      body: "Open Yakitori to view details.",
       silent: true,
       tag: 'yakitori:["http://api.test","background-session","turn_3"]',
     })
+    stop()
+  })
+
+  it("withdraws only the settled request and keeps an independent terminal notice for the same turn", () => {
+    usePreferencesStore.setState({ notificationMode: "always" })
+    const open = vi.fn()
+    const stop = startCompletionNotifications(client, "http://api.test", open)
+    const pending = {
+      ...completion,
+      engineId: "acp",
+      requestId: "permission",
+      kind: "approval" as const,
+      action: "file_change",
+      preview: "config.ts",
+    }
+    client.emitAttention(pending)
+    client.emitAttention({
+      ...pending,
+      kind: "question",
+      requestId: "question",
+      preview: "Which branch?",
+    })
+    client.emitAttention({ ...pending, kind: "resolved" })
+    client.emitAttention(pending)
+    client.emitCompletion({ ...completion, reason: "truncated" })
+    const [approval, question, reply] = BrowserNotification.shown
+    expect(BrowserNotification.shown).toHaveLength(3)
+    expect(approval?.close).toHaveBeenCalledOnce()
+    expect(question?.close).not.toHaveBeenCalled()
+    expect(reply?.title).toContain("Response truncated")
+    vi.spyOn(window, "focus").mockImplementation(() => {})
+    question?.onclick?.()
+    expect(open).toHaveBeenCalledWith({
+      apiBase: "http://api.test",
+      sessionId: completion.sessionId,
+      engineId: "acp",
+    })
+    stop()
+  })
+
+  it("keeps hidden titles and details off the OS surface and respects each notification category", () => {
+    usePreferencesStore.setState({
+      notificationMode: "always",
+      notificationPreviews: false,
+      notificationReplies: false,
+      notificationRequests: false,
+    })
+    const stop = startCompletionNotifications(client, "http://api.test")
+    const event = { ...completion, title: "Private", preview: "secret" }
+    client.emitCompletion(event)
+    client.emitAttention({ ...event, kind: "question", requestId: "a" })
+    client.emitAttention({ ...event, kind: "failed", turnId: "failed" })
+    usePreferencesStore.setState({
+      notificationFailures: false,
+      notificationRequests: true,
+    })
+    client.emitAttention({ ...event, kind: "failed", turnId: "ignored" })
+    client.emitAttention({
+      ...event,
+      kind: "approval",
+      requestId: "b",
+      action: "file_change",
+    })
+    expect(BrowserNotification.shown.map(({ title }) => title)).toEqual([
+      "Execution failed",
+      "Approval needed",
+    ])
+    expect(
+      BrowserNotification.shown.map(({ options }) => options.body),
+    ).toEqual([
+      "Open Yakitori to view details.",
+      "Open Yakitori to view details.",
+    ])
+    client.emitAttention(undefined)
+    expect(BrowserNotification.shown[1]?.close).toHaveBeenCalledOnce()
     stop()
   })
 

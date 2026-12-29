@@ -172,6 +172,17 @@ export class SessionSidebarStore {
   async read(): Promise<SessionSidebar> {
     return this.snapshot()
   }
+  title(id: string): string | undefined {
+    if (!this.#db)
+      return (this.#staged.get(id) ?? this.#memory.entries[id])?.title
+    const row = this.#db
+      .prepare(
+        `SELECT title FROM staged_sidebar WHERE thread_id=?
+         UNION ALL SELECT title FROM sidebar_entries WHERE thread_id=?`,
+      )
+      .get(id, id)
+    return typeof row?.title === "string" ? row.title : undefined
+  }
   async presentation(id: string) {
     if (
       this.#db

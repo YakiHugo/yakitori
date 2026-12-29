@@ -5,8 +5,14 @@ import {
   selectEngineSession,
   useEngineStore,
 } from "./store/engine-store.ts"
-import { useSessionStore } from "./store/renderer-stores.ts"
+import { useSessionStore, useUiOverlayStore } from "./store/renderer-stores.ts"
 import { useWorkspaceStore } from "./store/workspace-store.ts"
+
+function revealMainChat(workspaceId: string) {
+  const workspace = useWorkspaceStore.getState()
+  workspace.setSession(workspaceId)
+  workspace.setExpanded(false)
+}
 
 export async function openCompletion(target: CompletionNotificationTarget) {
   const { apiBase, selectSession } = useSessionStore.getState()
@@ -23,6 +29,8 @@ export async function openCompletion(target: CompletionNotificationTarget) {
       !session.sideActivity
     ) {
       await selectEngineSession(session)
+      if (useEngineStore.getState().sessionId === session.id)
+        revealMainChat(session.id)
       return
     }
     const parentId = session.parentSessionId
@@ -42,8 +50,13 @@ export async function openCompletion(target: CompletionNotificationTarget) {
   })
   if (useSessionStore.getState().apiBase !== apiBase) return
   clearEngineSelection()
+  // Selecting the already active chat is a no-op, even behind Settings.
+  useUiOverlayStore.getState().closeSettings()
   if (session.placement !== "side" || !session.parentSessionId) {
     await selectSession(session.id, session)
+    const selected = useSessionStore.getState()
+    if (selected.selection.sessionId === session.id)
+      revealMainChat(selected.threadId)
     return
   }
   await selectSession(session.parentSessionId)

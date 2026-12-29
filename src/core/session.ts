@@ -1089,6 +1089,7 @@ export class Session {
       type: "turn.completed",
       threadId: this.id,
       input: active.input,
+      completedText,
       ...(outcome.completion === undefined ? {} : { completion: answer }),
     })
     this.#setAgentStatus({
