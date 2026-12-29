@@ -1209,10 +1209,14 @@ async function executeTurnModelLoop(
 
       const stablePrefix = input.session.executionSnapshot(input.execution)
         .context.history
-      const messages = completeToolCallHistory(
-        stablePrefix.map(historyMessageForRequest),
-        toolPlan.exposes,
-      )
+      // Compare before projecting again. A revised tool result can keep its
+      // ID, so matching IDs alone would risk reusing stale observations.
+      const messages = isDeepStrictEqual(stablePrefix, compactionHistory)
+        ? preflightSource
+        : completeToolCallHistory(
+            stablePrefix.map(historyMessageForRequest),
+            toolPlan.exposes,
+          )
       let visibleFileObservations =
         createVisibleFileObservationsFromMessages(messages)
       let requestHistoryAnchorItemId = stablePrefix.at(-1)?.id
@@ -1258,7 +1262,7 @@ async function executeTurnModelLoop(
             ? []
             : [input.options.additionalInstructions]),
         ],
-        messages: isDeepStrictEqual(messages, preflightSource)
+        messages: messages === preflightSource
           ? preparedMessages
           : await prepareModelMedia(messages, mediaOptions),
         tools: toolPlan.modelDefinitions,
@@ -1544,51 +1548,58 @@ async function executeTurnModelLoop(
       lengthToolStreak =
         lengthStopped && calls.length > 0 ? lengthToolStreak + 1 : 0
       startCalls(remainingCalls)
-      // Predict one more step of similar growth. A prediction never admits a
-      // checkpoint. Only the next real preflight can do that.
-      const afterResponse = input.session.executionSnapshot(
-        input.execution,
-      ).context
-      const pressure = assessModelRequest({
-        history: afterResponse.history,
-        messages: [
-          ...rawRequest.messages,
-          ...afterResponse.history
-            .slice(stablePrefix.length)
-            .map(historyMessageForRequest),
-        ],
-        activeContextTokens:
-          afterResponse.contextTokenHistoryAnchorTokens ??
-          afterResponse.activeContextTokens,
-        autoCompactPrefillTokens: afterResponse.autoCompactPrefillTokens,
-        historyAnchorItemId: afterResponse.contextTokenHistoryAnchorItemId,
-        baselineProvider: afterResponse.contextTokenProvider,
-        baselineModel: afterResponse.contextTokenModel,
-        step,
-      })
-      // Include the previous tool batch. Preflight alone already counted
-      // these images, so subtracting it would predict only model output.
-      const previousTokens =
-        beforeStep.context.contextTokenProvider === step.target.provider &&
-        beforeStep.context.contextTokenModel === step.target.model
-          ? beforeStep.context.contextTokenHistoryAnchorTokens
-          : undefined
-      const growth = Math.max(
-        0,
-        pressure.activeTokens - (previousTokens ?? admission.activeTokens),
-      )
-      if (
+      // Only a pending or eligible background summary needs another history
+      // snapshot. Checkpoint admission still runs at the next real preflight.
+      const canPrepareSummary =
         calls.length > 0 &&
         tools.pending &&
         !preparedThisCycle &&
         background.current === undefined &&
         compactionStrategy === undefined &&
         input.options.hookRunner === undefined &&
-        !lengthStopped &&
-        (pressure.shouldCompact ||
-          (!budget?.limited && pressure.remainingTokens <= growth)) &&
-        canCompactPrefix(stablePrefix)
-      ) {
+        !lengthStopped
+      let shouldCompact = false
+      let prepareSummary = false
+      if (canPrepareSummary || background.current !== undefined) {
+        const afterResponse = input.session.executionSnapshot(
+          input.execution,
+        ).context
+        const pressure = assessModelRequest({
+          history: afterResponse.history,
+          messages: [
+            ...rawRequest.messages,
+            ...afterResponse.history
+              .slice(stablePrefix.length)
+              .map(historyMessageForRequest),
+          ],
+          activeContextTokens:
+            afterResponse.contextTokenHistoryAnchorTokens ??
+            afterResponse.activeContextTokens,
+          autoCompactPrefillTokens: afterResponse.autoCompactPrefillTokens,
+          historyAnchorItemId: afterResponse.contextTokenHistoryAnchorItemId,
+          baselineProvider: afterResponse.contextTokenProvider,
+          baselineModel: afterResponse.contextTokenModel,
+          step,
+        })
+        // Include the previous tool batch. Preflight alone already counted
+        // these images, so subtracting it would predict only model output.
+        const previousTokens =
+          beforeStep.context.contextTokenProvider === step.target.provider &&
+          beforeStep.context.contextTokenModel === step.target.model
+            ? beforeStep.context.contextTokenHistoryAnchorTokens
+            : undefined
+        const growth = Math.max(
+          0,
+          pressure.activeTokens - (previousTokens ?? admission.activeTokens),
+        )
+        shouldCompact = pressure.shouldCompact
+        prepareSummary =
+          canPrepareSummary &&
+          (shouldCompact ||
+            (!budget?.limited && pressure.remainingTokens <= growth)) &&
+          canCompactPrefix(stablePrefix)
+      }
+      if (prepareSummary) {
         preparedThisCycle = true
         background.current = new CompactionPreparation(compactionEpoch(), stablePrefix, {
           session: input.session,
@@ -1639,7 +1650,7 @@ async function executeTurnModelLoop(
       }
       await tools.drain()
       const toolsDrainedAt = Date.now()
-      if (background.current && pressure.shouldCompact)
+      if (background.current && shouldCompact)
         background.current.toolsDrainedAt ??= toolsDrainedAt
       // A speculative preparation must never delay the next request. Abort
       // pending I/O immediately; completed warmups retain their cached prefix.
