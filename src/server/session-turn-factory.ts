@@ -30,6 +30,8 @@ import {
 import type { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
 import type { McpCatalog } from "../runtime/extensions/mcp-catalog.ts"
 import type { SkillsSource } from "../runtime/extensions/skills.ts"
+import { createWebSearchProvider } from "../runtime/tools/web-search.ts"
+import { createClaudeWebSearchProvider } from "./claude-web-search.ts"
 import type { ThreadCollaboration } from "../runtime/thread-collaboration.ts"
 import { rolloutAssetUrl } from "../protocol/asset-url.ts"
 import { createBrowserActTool } from "./browser-act-tool.ts"
@@ -61,6 +63,7 @@ import { createXSearchPlugin } from "./x-search-plugin.ts"
 
 export function createSessionTurnFactory({
   options,
+  defaultUserShellEnv,
   workspace,
   projectStore,
   threadStore,
@@ -92,6 +95,7 @@ export function createSessionTurnFactory({
   resolveSessionCapabilityPolicy,
 }: {
   options: YakitoriApplicationOptions
+  defaultUserShellEnv: UserShellEnv
   workspace: string
   projectStore: ProjectStore
   threadStore: ThreadStore
@@ -125,6 +129,30 @@ export function createSessionTurnFactory({
   ) => WeixinCapabilityMode | undefined
 }) {
   const log = options.log ?? ((message: string) => console.error(message))
+  // Search runs with user credentials. Project shell overrides must not
+  // select the executable or change the destinations receiving a query.
+  const userConfig = createSessionUserConfig(workspace)
+  const webSearch = createWebSearchProvider({
+    readConfiguration: async () =>
+      (await userConfig.readConfiguration()).plugins?.webSearch,
+    async claude(query, signal) {
+      const path =
+        (await defaultUserShellEnv.discoveryPath?.(false))?.path ??
+        process.env.PATH ??
+        ""
+      const executable = await findExecutable(
+        path.split(delimiter).filter(isAbsolute),
+        process.platform === "win32" ? "claude.exe" : "claude",
+      )
+      if (!executable)
+        return {
+          ok: false,
+          code: "search_error",
+          message: "Claude Code is not installed on PATH.",
+        }
+      return createClaudeWebSearchProvider(executable)(query, signal)
+    },
+  })
   const createTrustedTools = (
     userShellEnv: UserShellEnv,
     includeMultiAgent = true,
@@ -132,6 +160,7 @@ export function createSessionTurnFactory({
     ...createDefaultTools({
       userShellEnv,
       includeMultiAgent,
+      webSearch,
       execCommandLog: log,
     }),
     createModelSourceTool(providerConfiguration),
