@@ -811,13 +811,20 @@ async function writeOnce(
   }
 }
 
+export function rolloutAssetDirectory(
+  storageRoot: string,
+  rolloutId: string,
+): string {
+  requireRolloutId(rolloutId)
+  return join(storageRoot, "files", rolloutId)
+}
+
 export async function ensureRolloutAssetDirectory(
   storageRoot: string,
   rolloutId: string,
   tools = false,
 ) {
-  requireRolloutId(rolloutId)
-  const directory = join(storageRoot, "files", rolloutId)
+  const directory = rolloutAssetDirectory(storageRoot, rolloutId)
   await ensureDirectoryChain(
     storageRoot,
     tools ? join(directory, "tools") : directory,

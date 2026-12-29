@@ -6,7 +6,10 @@ import {
   ThreadManager,
   type ThreadStore,
 } from "../core/index.ts"
-import type { createRolloutAssets } from "../core/rollout-assets.ts"
+import {
+  type createRolloutAssets,
+  rolloutAssetDirectory,
+} from "../core/rollout-assets.ts"
 import { SessionDatabase } from "../core/session-database.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import { resolveYakitoriHome } from "../kernel/env-file.ts"
@@ -252,7 +255,6 @@ export async function createYakitoriApplication(
       join(userConfigDir, "subscription-accounts"),
       join(userConfigDir, "chatgpt-connections"),
     ]
-    const assetAccess = createAssetAccess({ internalRoots })
     sessionDatabase = await SessionDatabase.open(sessionStoreRoot, {
       ...(options.lockMode === undefined ? {} : { lockMode: options.lockMode }),
     })
@@ -582,6 +584,15 @@ export async function createYakitoriApplication(
       sessionStoreRoot,
       options.attachmentUploadOrigins,
     )
+    const assetAccess = createAssetAccess({
+      internalRoots,
+      async resolveSessionFilesRoot(sessionId) {
+        const rolloutId = await resolveSessionRolloutId(sessionId)
+        return rolloutId === undefined
+          ? undefined
+          : rolloutAssetDirectory(sessionStoreRoot, rolloutId)
+      },
+    })
     const agentGraphStore = createSqliteAgentGraphStore(database)
     const goalRuntime = new GoalRuntime({
       store: new SqliteGoalStore(database),
