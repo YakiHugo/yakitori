@@ -8,6 +8,18 @@ import type { UsageSourceId } from "./usage.ts"
 // their shared wire types without exposing native services or validators.
 export type AgentConfiguration = Readonly<{ exposeModelOverrides?: boolean }>
 
+export const webSearchProviders = [
+  "exa",
+  "parallel",
+  "tavily",
+  "claude",
+] as const
+export type WebSearchProviderId = (typeof webSearchProviders)[number]
+export type WebSearchConfiguration = Readonly<{
+  providers: readonly WebSearchProviderId[]
+  useEnvironmentKeys?: boolean
+}>
+
 // Models supported by Yakitori's X search integration.
 export const xSearchModels = ["grok-4.7", "grok-4.6"] as const
 export const defaultXSearchModel = xSearchModels[0]
@@ -21,7 +33,10 @@ export type ApplicationConfiguration = Readonly<{
   preferences?: Preferences
   usage?: Readonly<{ disabledSources?: readonly UsageSourceId[] }>
   agents?: AgentConfiguration
-  plugins?: Readonly<{ xSearch?: XSearchConfiguration }>
+  plugins?: Readonly<{
+    webSearch?: WebSearchConfiguration
+    xSearch?: XSearchConfiguration
+  }>
   engines?: Readonly<Record<string, AcpEngineSettings>>
   modelProviders?: Readonly<
     Record<string, ProviderConfiguration & { credentialRef?: string }>

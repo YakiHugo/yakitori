@@ -242,7 +242,34 @@ describe("user config", () => {
     })
   })
 
-  it("prevents even trusted projects from enabling X search or changing the selected account", async () => {
+  it("persists only the selected search destinations in order and requires explicit key use", async () => {
+    await withConfigPath(async (configPath) => {
+      const store = createUserConfigStore({ configPath })
+      const keyPath = ["plugins", "web_search"]
+      const providers = ["tavily", "parallel", "claude"]
+      await store.writeValue({ keyPath, value: { providers } })
+      for (const value of [
+        { providers: [] },
+        { providers: ["exa", "exa"] },
+        { providers: ["unknown"] },
+        { providers, use_environment_keys: "false" },
+        { providers, api_key: "invalid" },
+      ]) {
+        await expect(
+          store.writeValue({ keyPath, value }),
+        ).rejects.toBeInstanceOf(ConfigurationError)
+      }
+      const config = await createUserConfigStore({
+        configPath,
+      }).readConfiguration()
+      expect(config.plugins?.webSearch).toEqual({
+        providers,
+        useEnvironmentKeys: false,
+      })
+    })
+  })
+
+  it("prevents even trusted projects from changing search destinations or accounts", async () => {
     await withConfigPath(async (configPath) => {
       const workspace = join(dirname(configPath), "workspace")
       const projectConfig = join(workspace, ".yakitori", "config.toml")
@@ -255,8 +282,12 @@ describe("user config", () => {
         configPath,
         workspaceRoot: workspace,
       })
-      for (const change of ["enabled = true", 'account_id = "other"']) {
-        await writeFile(projectConfig, `[plugins.x_search]\n${change}\n`)
+      for (const change of [
+        "[plugins.x_search]\nenabled = true",
+        '[plugins.x_search]\naccount_id = "other"',
+        '[plugins.web_search]\nproviders = ["claude"]',
+      ]) {
+        await writeFile(projectConfig, `${change}\n`)
         await expect(
           store.readConfiguration({ cwd: workspace }),
         ).rejects.toMatchObject({

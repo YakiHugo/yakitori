@@ -12,6 +12,9 @@ import {
   type ConfigLayerSource,
   type ConfigOrigin,
   type McpSettingsEntry,
+  type WebSearchConfiguration,
+  type WebSearchProviderId,
+  webSearchProviders,
   xSearchModels,
 } from "../protocol/configuration.ts"
 import { isUsageSourceId } from "../protocol/usage.ts"
@@ -1240,13 +1243,20 @@ function pluginsFromConfig(
   if (value === undefined) return undefined
   if (
     !isTomlTable(value) ||
-    Object.keys(value).some((key) => key !== "x_search")
+    Object.keys(value).some((key) => key !== "x_search" && key !== "web_search")
   )
-    throw new ConfigurationError("plugins accepts only x_search.", {
-      keyPath: "plugins",
-    })
+    throw new ConfigurationError(
+      "plugins accepts only web_search and x_search.",
+      {
+        keyPath: "plugins",
+      },
+    )
+  const plugins =
+    value.web_search === undefined
+      ? {}
+      : { webSearch: webSearchFromConfig(value.web_search) }
   const search = value.x_search
-  if (search === undefined) return {}
+  if (search === undefined) return plugins
   if (!isTomlTable(search))
     throw new ConfigurationError("plugins.x_search must be a table.", {
       keyPath: "plugins.x_search",
@@ -1279,6 +1289,7 @@ function pluginsFromConfig(
       { keyPath: "plugins.x_search.model" },
     )
   return {
+    ...plugins,
     xSearch: {
       enabled,
       ...(account_id === undefined
@@ -1287,6 +1298,38 @@ function pluginsFromConfig(
       ...(model === undefined ? {} : { model }),
     },
   }
+}
+
+function webSearchFromConfig(value: TomlValue): WebSearchConfiguration {
+  if (
+    !isTomlTable(value) ||
+    Object.keys(value).some(
+      (key) => key !== "providers" && key !== "use_environment_keys",
+    )
+  )
+    throw new ConfigurationError(
+      "plugins.web_search accepts only providers and use_environment_keys.",
+      { keyPath: "plugins.web_search" },
+    )
+  const { providers, use_environment_keys = false } = value
+  if (
+    !Array.isArray(providers) ||
+    providers.length === 0 ||
+    !providers.every((id): id is WebSearchProviderId =>
+      webSearchProviders.some((provider) => provider === id),
+    ) ||
+    new Set(providers).size !== providers.length
+  )
+    throw new ConfigurationError(
+      `Select one or more distinct providers from ${webSearchProviders.join(", ")}.`,
+      { keyPath: "plugins.web_search.providers" },
+    )
+  if (typeof use_environment_keys !== "boolean")
+    throw new ConfigurationError(
+      "plugins.web_search.use_environment_keys must be a boolean.",
+      { keyPath: "plugins.web_search.use_environment_keys" },
+    )
+  return { providers, useEnvironmentKeys: use_environment_keys }
 }
 
 function agentsFromConfig(
