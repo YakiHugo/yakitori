@@ -98,6 +98,7 @@ await withBuildCacheLock(desktopCacheDirectory, async () => {
   )
   const staging = resolve("build/desktop-package")
   const application = resolve("release/mac-arm64/Yakitori.app")
+  const notificationSound = "assets/sounds/yakitori-serve.wav"
   await cachedBuild(desktopCacheDirectory, {
     name: "package",
     inputs: [
@@ -107,6 +108,7 @@ await withBuildCacheLock(desktopCacheDirectory, async () => {
         "dist/native",
         "electron-builder.yml",
         "assets/app-icon",
+        notificationSound,
         "package.json",
         "pnpm-lock.yaml",
         "scripts/lib",
@@ -151,6 +153,7 @@ await withBuildCacheLock(desktopCacheDirectory, async () => {
         JSON.stringify(manifest, null, 2),
       )
       await cp("dist", join(staging, "dist"), { recursive: true })
+      await cp(notificationSound, join(staging, notificationSound))
       await stagePackages(staging, packages)
       await runBuild("pnpm", [
         "exec",
