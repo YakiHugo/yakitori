@@ -552,7 +552,7 @@ export function createThreadServerHandlers(
       }
     },
 
-    async admitInput(input) {
+    async admitInput(input, admission) {
       try {
         const request = requireAdmitInputRequest(
           input,
@@ -566,8 +566,8 @@ export function createThreadServerHandlers(
             },
           )
         }
-        return await admitTurnInput(request, (thread, content) =>
-          startOrSteerInput(thread.id, {
+        return await admitTurnInput(request, (thread, content) => {
+          const submission = {
             submissionId: request.requestId,
             content,
             ...(request.modelSelection === undefined
@@ -579,14 +579,17 @@ export function createThreadServerHandlers(
             ...(request.parentInputId === undefined
               ? {}
               : { parentInputId: request.parentInputId }),
-          }),
-        )
+          }
+          return admission === "start_if_idle"
+            ? thread.startIfIdle(submission)
+            : startOrSteerInput(thread.id, submission)
+        })
       } catch (error) {
         return fail(error, reporter, "admit-input")
       }
     },
 
-    async execSession(input) {
+    async execSession(input, automationAccess) {
       try {
         await options.prepareModelRouting?.()
         const record = requireRecord(input, "session/exec")
@@ -665,6 +668,9 @@ export function createThreadServerHandlers(
                 : undefined)
             const submitted = await thread.startIfIdle({
               submissionId: request.requestId,
+              ...(automationAccess
+                ? { source: "runtime" as const, purpose: "task" as const }
+                : {}),
               content: request.content,
               ...(resolvedModelSelection === undefined
                 ? {}
@@ -674,6 +680,7 @@ export function createThreadServerHandlers(
                 : { metadata: request.metadata }),
               executionPolicy: {
                 approvalMode,
+                ...(automationAccess && { automationAccess }),
                 ...(timeoutMs === undefined ? {} : { timeoutMs }),
               },
             })

@@ -1,13 +1,24 @@
-import { Check, Copy, ExternalLink, Info, QrCode, RefreshCw } from "lucide-react"
-import { useState } from "react"
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Info,
+  QrCode,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react"
+import { useId, useState } from "react"
 import type {
+  WeixinAccountState,
   WeixinCapabilityMode,
   WeixinConnectionStatus,
+  WeixinRpcParams,
 } from "../../protocol/weixin.ts"
 import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
 import { QrCodeSvg } from "./qr-code.tsx"
+import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { Input } from "./ui/field.tsx"
@@ -23,6 +34,16 @@ const statusLabels: Record<WeixinConnectionStatus, Message> = {
   disconnected: "Disconnected",
 }
 
+const modeDescriptions: Record<WeixinCapabilityMode, Message> = {
+  chat_only: "All tools are disabled for WeChat.",
+  read_only:
+    "WeChat can only read and search workspace files (read_file, grep, glob).",
+  automation:
+    "Propose schedules in WeChat. Only your confirmation can enable a plan. Local tools stay disabled.",
+  super_agent:
+    "WeChat uses the same tools and approval policy as the desktop app. Some actions may run automatically.",
+}
+
 function maskIdentity(value: string): string {
   if (value.length <= 12) return value
   return `${value.slice(0, 6)}…${value.slice(-6)}`
@@ -33,6 +54,109 @@ function formatTimestamp(iso: string | undefined): string {
   const parsed = Date.parse(iso)
   if (Number.isNaN(parsed)) return iso
   return new Date(parsed).toLocaleString()
+}
+
+function WeixinToolAccess({
+  account,
+  pending,
+  updateSettings,
+}: Readonly<{
+  account: WeixinAccountState
+  pending: boolean
+  updateSettings(patch: WeixinRpcParams["weixin/updateSettings"]): Promise<void>
+}>) {
+  const { t } = useTranslation()
+  const descriptionId = useId()
+  const [confirmSuperAgent, setConfirmSuperAgent] = useState(false)
+  const sessionNotice = t(
+    "After a mode change, your next message starts a new WeChat session.",
+  )
+
+  return (
+    <div className="settings-row">
+      <div>
+        <h4>{t("Tool access for WeChat")}</h4>
+        <div id={descriptionId}>
+          <p>{t(modeDescriptions[account.capabilityMode])}</p>
+          <p>{sessionNotice}</p>
+        </div>
+      </div>
+      <Select<WeixinCapabilityMode>
+        aria-label={t("Tool access for WeChat")}
+        aria-describedby={descriptionId}
+        value={account.capabilityMode}
+        disabled={pending}
+        onValueChange={(capabilityMode) => {
+          if (capabilityMode === account.capabilityMode) return
+          if (capabilityMode === "super_agent") {
+            setConfirmSuperAgent(true)
+            return
+          }
+          void updateSettings({
+            capabilityMode,
+            ...(capabilityMode === "automation"
+              ? {
+                  expectedAccountId: account.accountId,
+                  expectedOwnerUserId: account.ownerUserId,
+                }
+              : {}),
+          })
+        }}
+        options={[
+          { value: "chat_only", label: t("Chat only") },
+          { value: "read_only", label: t("Read-only workspace") },
+          { value: "automation", label: t("Automation assistant") },
+          { value: "super_agent", label: t("Super Agent") },
+        ]}
+      />
+      {confirmSuperAgent ? (
+        <SidebarDialog
+          title={t("Enable Super Agent for WeChat?")}
+          onClose={() => setConfirmSuperAgent(false)}
+        >
+          <p className="weixin-super-agent-warning">
+            <TriangleAlert size={16} aria-hidden="true" />
+            {t(
+              "Yakitori may act on messages from {0} without asking first. It can edit files, run shell commands, control your browser and computer, and use MCP tools.",
+              maskIdentity(account.ownerUserId),
+            )}
+          </p>
+          <div className="mt-3 space-y-2 text-sm text-muted-foreground">
+            <p>
+              {t(
+                "WeChat uses the desktop app’s tools and approval policy. Browser control needs the desktop app. Computer control needs a connected Mac and system permissions.",
+              )}
+            </p>
+            <p>{sessionNotice}</p>
+          </div>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              data-autofocus
+              onClick={() => setConfirmSuperAgent(false)}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setConfirmSuperAgent(false)
+                void updateSettings({
+                  capabilityMode: "super_agent",
+                  expectedAccountId: account.accountId,
+                  expectedOwnerUserId: account.ownerUserId,
+                })
+              }}
+            >
+              {t("Enable Super Agent")}
+            </Button>
+          </div>
+        </SidebarDialog>
+      ) : null}
+    </div>
+  )
 }
 
 export function WeixinSettings() {
@@ -89,7 +213,7 @@ function WeixinSettingsContent({ apiBase }: Readonly<{ apiBase: string }>) {
         <Info size={15} />
         <span>
           {t(
-            "Connect your personal WeChat via Tencent's official ClawBot plugin (Me → Settings → Plugins → WeChat ClawBot). Only messages from your own scanned WeChat account are accepted, and local tools stay restricted.",
+            "Connect via Tencent's official ClawBot plugin (WeChat → Me → Settings → Plugins → WeChat ClawBot). Only messages from the account that scanned the QR code are accepted.",
           )}
         </span>
       </div>
@@ -287,34 +411,17 @@ function WeixinSettingsContent({ apiBase }: Readonly<{ apiBase: string }>) {
               />
             </div>
 
-            <div className="settings-row">
-              <div>
-                <h4>{t("Tool access for WeChat")}</h4>
-                <p>
-                  {account.capabilityMode === "read_only"
-                    ? t(
-                        "Allows read-only workspace inspection (read_file, grep, glob). Shell, file edits, browser, computer use, and MCP stay disabled.",
-                      )
-                    : t(
-                        "Chat only. All local tools, shell commands, browser automation, and MCP servers are disabled for WeChat sessions.",
-                      )}
-                </p>
-              </div>
-              <Select
-                aria-label={t("Tool access for WeChat")}
-                value={account.capabilityMode}
-                disabled={pending}
-                onValueChange={(value) =>
-                  void updateSettings({
-                    capabilityMode: value as WeixinCapabilityMode,
-                  })
-                }
-                options={[
-                  { value: "chat_only", label: t("Chat only") },
-                  { value: "read_only", label: t("Read-only workspace") },
-                ]}
-              />
-            </div>
+            {/* Discard open confirmations if a refresh changes the binding or mode. */}
+            <WeixinToolAccess
+              key={JSON.stringify([
+                account.accountId,
+                account.ownerUserId,
+                account.capabilityMode,
+              ])}
+              account={account}
+              pending={pending}
+              updateSettings={updateSettings}
+            />
 
             {account.boundSessionId ? (
               <div className="settings-row">

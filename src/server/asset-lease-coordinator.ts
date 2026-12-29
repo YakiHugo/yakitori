@@ -12,7 +12,7 @@ import {
 import type { EngineRegistry } from "./engine-registry.ts"
 
 export async function createAssetLeaseCoordinator(
-  threadStore: RolloutAssetStore & Pick<ThreadStore, "readThread">,
+  threadStore: RolloutAssetStore & Pick<ThreadStore, "readThreadMetadata">,
   engineRegistry: EngineRegistry,
   sessionStoreRoot: string,
   allowedOrigins: readonly string[] | undefined,
@@ -81,7 +81,7 @@ export async function createAssetLeaseCoordinator(
     attachmentUploads,
     async resolveSessionRolloutId(sessionId: string) {
       if (engineRegistry.hasSession(sessionId)) return sessionId
-      return (await threadStore.readThread(sessionId))?.metadata.rolloutId
+      return (await threadStore.readThreadMetadata(sessionId))?.rolloutId
     },
     async discardEngineAssets(id: string) {
       const release = engineAssetOwners.get(id)

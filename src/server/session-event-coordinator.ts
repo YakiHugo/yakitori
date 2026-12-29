@@ -188,6 +188,7 @@ export function createSessionEventCoordinator(
       }
       if (record.item.type === "turn_completed") {
         const requestId = record.item.turnId
+        options.onTurnRecorded?.(threadId, requestId)
         const key = `${threadId}\0${requestId}`
         const draft = pendingInitialDrafts.get(key)
         pendingInitialDrafts.delete(key)
@@ -369,7 +370,10 @@ export function createSessionEventCoordinator(
             event.type === "turn.interrupted"
           ) {
             publication.activeDisplay.finish(event.input.submissionId)
-            if (event.type === "turn.completed") {
+            if (
+              event.type === "turn.completed" &&
+              !event.input.executionPolicy?.automationAccess
+            ) {
               const snapshot = thread.snapshot()
               if (
                 isUserSession(snapshot.metadata) &&

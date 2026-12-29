@@ -78,6 +78,7 @@ import type {
 import type { AssetRpcParams, AssetRpcResponses } from "./asset-access.ts"
 import type { ChatGPTRpcParams, ChatGPTRpcResponses } from "./rpc-chatgpt.ts"
 import type { WeixinRpcParams, WeixinRpcResponses } from "./weixin.ts"
+import type { AutomationCommand, AutomationState } from "./automation.ts"
 import type {
   InteractionRpcParams,
   InteractionRpcResponses,
@@ -235,6 +236,7 @@ export type SessionEventNotification = Readonly<{
 }>
 
 export type SessionCompletedNotification = Readonly<{
+  automationStatus?: "completed" | "failed" | "interrupted"
   parentSessionId?: string
   engineId?: string
   sessionId: string
@@ -290,6 +292,8 @@ export type RpcMethodParams = Readonly<
     WorkspaceRpcParams &
     InteractionRpcParams &
     McpRpcParams & {
+      "automation/list": Record<string, never>
+      "automation/change": AutomationCommand
       "computer/status": Readonly<Record<string, never>>
       "computer/connect": Readonly<Record<string, never>>
       "computer/disconnect": Readonly<Record<string, never>>
@@ -396,6 +400,8 @@ export type RpcMethodResponses = Readonly<
     WorkspaceRpcResponses &
     InteractionRpcResponses &
     McpRpcResponses & {
+      "automation/list": AutomationState
+      "automation/change": AutomationState
       "computer/status": ComputerUseStatus
       "computer/connect": ComputerUseStatus
       "computer/disconnect": ComputerUseStatus

@@ -49,6 +49,9 @@ export type TurnLoopOptions = Readonly<{
   stream?: StreamFn
   waitForConnection?: boolean
   toolRegistry: ToolRegistry
+  // An unattended processor has a narrower registry than the conversation.
+  // Preserve interactive defaults if it happens to run the first turn.
+  sessionToolDefaults?: readonly string[]
   permissionGate?: PermissionGate
   onActiveToolCount?: (count: number) => void
   provider?: string

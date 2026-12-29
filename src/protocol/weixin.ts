@@ -1,4 +1,8 @@
-export type WeixinCapabilityMode = "chat_only" | "read_only"
+export type WeixinCapabilityMode =
+  | "chat_only"
+  | "read_only"
+  | "automation"
+  | "super_agent"
 
 export type WeixinConnectionStatus =
   | "disconnected"
@@ -54,6 +58,8 @@ export type WeixinRpcParams = Readonly<{
   "weixin/updateSettings": Readonly<{
     enabled?: boolean
     capabilityMode?: WeixinCapabilityMode
+    expectedAccountId?: string
+    expectedOwnerUserId?: string
   }>
   "weixin/disconnect": Record<string, never>
 }>
