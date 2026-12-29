@@ -9,6 +9,12 @@ type YakitoriDesktopBridge = {
     resolvedDark: boolean,
   ): void
   dock?: import("../protocol/completion-notifications.ts").DockAttentionBridge
+  computer?: {
+    openPrivacySettings(
+      permission: "accessibility" | "screenRecording",
+    ): Promise<void>
+    revealHelper(): Promise<void>
+  }
   voice?: import("../protocol/voice-dictation.ts").VoiceDictationBridge
   updates: import("../protocol/desktop-update.ts").DesktopUpdateBridge
   focusWindow(): Promise<void>
@@ -49,7 +55,11 @@ type YakitoriDesktopBridge = {
 
 interface Window {
   readonly documentPictureInPicture?: {
-    requestWindow(size: { width: number; height: number }): Promise<Window>
+    requestWindow(options: {
+      width: number
+      height: number
+      preferInitialWindowPlacement: boolean
+    }): Promise<Window>
   }
   readonly yakitoriDesktop?: YakitoriDesktopBridge
   readonly __YAKITORI_INITIAL_PREFERENCES__?: unknown

@@ -24,6 +24,12 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
           setAttention: (input) =>
             ipcRenderer.send("yakitori:dock-attention", input),
         },
+        computer: {
+          openPrivacySettings: (permission) =>
+            ipcRenderer.invoke("yakitori:computer-privacy", permission),
+          revealHelper: () =>
+            ipcRenderer.invoke("yakitori:computer-reveal-helper"),
+        },
         voice: {
           start: (input) => ipcRenderer.invoke("yakitori:voice-start", input),
           stop: (sessionId) =>

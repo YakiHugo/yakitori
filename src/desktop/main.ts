@@ -18,6 +18,7 @@ import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
 import { registerComputerPicture } from "./computer-picture.ts"
+import { registerComputerPrivacy } from "./computer-privacy.ts"
 import { registerCompletionNotifications } from "./completion-notifications.ts"
 import { registerDockAttention } from "./dock-attention.ts"
 import {
@@ -50,6 +51,12 @@ const appRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
+)
+const computerBundle = path.join(
+  app.isPackaged
+    ? path.join(process.resourcesPath, "computer")
+    : path.join(appRoot, "dist", "native"),
+  "Yakitori Computer.app",
 )
 
 const maxLoadAttempts = 20
@@ -255,9 +262,7 @@ async function start(): Promise<void> {
           ELECTRON_RUN_AS_NODE: "1",
           YAKITORI_DESKTOP_BROWSER: "1",
           YAKITORI_COMPUTER_EXECUTABLE: path.join(
-            process.resourcesPath,
-            "computer",
-            "Yakitori Computer.app",
+            computerBundle,
             "Contents",
             "MacOS",
             "yakitori-computer",
@@ -513,6 +518,7 @@ async function openMainWindow(
   registerVisualizations(window, allowedOrigin)
   if (process.platform === "darwin") {
     registerDockAttention(window)
+    registerComputerPrivacy(window, computerBundle, allowedOrigin)
     const speechDirectory = app.isPackaged
       ? path.join(process.resourcesPath, "speech")
       : path.join(appRoot, "dist", "native")
