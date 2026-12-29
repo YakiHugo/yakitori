@@ -81,6 +81,54 @@ function cardLayout(
   }
 }
 
+// The transcript extends behind the composer. Account for its opaque area
+// when deciding whether a card can receive input, never for positioning it.
+function observeCard(
+  element: HTMLElement,
+  viewport: HTMLElement,
+  visible: (value: boolean) => void,
+  release: () => void,
+) {
+  const dock = viewport
+    .closest("[data-conversation-pane]")
+    ?.querySelector<HTMLElement>(".conversation-dock")
+  let observer: IntersectionObserver | undefined
+  let nearby: IntersectionObserver | undefined
+  let height: number | undefined
+  let inset: number | undefined
+  const resize = () => {
+    if (inset !== (dock?.offsetHeight ?? 0)) {
+      inset = dock?.offsetHeight ?? 0
+      observer?.disconnect()
+      observer = new IntersectionObserver(
+        (entries) => visible(!!entries.at(-1)?.isIntersecting),
+        { root: viewport, rootMargin: `0px 0px -${inset}px` },
+      )
+      observer.observe(element)
+    }
+    if (height !== viewport.clientHeight) {
+      height = viewport.clientHeight
+      nearby?.disconnect()
+      nearby = new IntersectionObserver(
+        (entries) => {
+          if (!entries.at(-1)?.isIntersecting) release()
+        },
+        { root: viewport, rootMargin: `${height}px 0px` },
+      )
+      nearby.observe(element)
+    }
+  }
+  const sizes = new ResizeObserver(resize)
+  sizes.observe(viewport)
+  if (dock) sizes.observe(dock)
+  resize()
+  return () => {
+    sizes.disconnect()
+    observer?.disconnect()
+    nearby?.disconnect()
+  }
+}
+
 type Status = "loading" | "ready" | "failed" | "stopped"
 
 export function InlineVisualization({
@@ -120,6 +168,7 @@ export function InlineVisualization({
     const request = { sessionId, rolloutId, turnId, id: source.id }
     const scope = { apiBase, threadId, sessionId, rolloutId }
     let release: (() => void) | undefined
+    let intersecting = false
     let disposed = false
     const open = () => {
       const id = crypto.randomUUID()
@@ -165,13 +214,6 @@ export function InlineVisualization({
       const update = () => {
         if (!current) return
         const box = cardLayout(element, viewport, pane)
-        // Keep one screen on either side so a short scroll back restores
-        // the controls and a focused view can hand focus to the transcript.
-        if (box.y + box.height < -innerHeight || box.y > 2 * innerHeight) {
-          release?.()
-          release = undefined
-          return
-        }
         const serialized = JSON.stringify(box)
         if (serialized !== previous) {
           previous = serialized
@@ -230,16 +272,30 @@ export function InlineVisualization({
         if (mounted) bridge.close(id)
       }
     }
-    // A long history should not start a renderer or fetch the HTML of every
-    // turn. Keep the measured slot height when a document is released.
-    const observer = new IntersectionObserver((entries) => {
+    // Only fetch visible cards. Retain one viewport on either side for
+    // short scroll reversals, keeping the measured slot height on release.
+    const visibility = () => {
       if (disposed) return
-      if (entries.at(-1)?.isIntersecting) release ??= open()
-    })
-    observer.observe(element)
+      if (intersecting && !document.hidden) release ??= open()
+    }
+    const disconnect = observeCard(
+      element,
+      viewport,
+      (value) => {
+        intersecting = value
+        visibility()
+      },
+      () => {
+        intersecting = false
+        release?.()
+        release = undefined
+      },
+    )
+    document.addEventListener("visibilitychange", visibility)
     return () => {
       disposed = true
-      observer.disconnect()
+      document.removeEventListener("visibilitychange", visibility)
+      disconnect()
       release?.()
     }
   }, [

@@ -181,14 +181,20 @@ it("loads by pane only on visibility and ignores old reads and events after swit
     },
   }
   vi.stubGlobal("yakitoriDesktop", { visualization: bridge })
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600)
   let intersect: (visible: boolean) => void
+  let nearby: (visible: boolean) => void
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(
         callback: (entries: Partial<IntersectionObserverEntry>[]) => void,
+        options?: IntersectionObserverInit,
       ) {
-        intersect = (isIntersecting) => callback([{ isIntersecting }])
+        const report = (isIntersecting: boolean) =>
+          callback([{ isIntersecting }])
+        if (Number.parseFloat(options?.rootMargin ?? "0") > 0) nearby = report
+        else intersect = report
       }
       observe() {}
       disconnect() {}
@@ -225,14 +231,24 @@ it("loads by pane only on visibility and ignores old reads and events after swit
     act(() => {
       for (const listener of listeners) listener(event)
     })
-  notify({ id, kind: "failed" })
+  notify({ id, kind: "height", value: 410 })
+  const slot = screen.getByRole("region", { name: "Layout" }).lastElementChild
+  await act(async () => intersect(false))
+  expect(close).not.toHaveBeenCalledWith(id)
+  await act(async () => nearby(false))
+  expect(slot?.getAttribute("style")).toContain("410px")
   expect(close).toHaveBeenCalledWith(id)
+  await act(async () => intersect(true))
+  const next = mount.mock.calls[1]?.[0]
+  if (!next) throw new Error("No remounted visualization")
+  notify({ id: next, kind: "failed" })
+  expect(close).toHaveBeenCalledWith(next)
   expect(screen.getByText("Visualization unavailable.")).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Restart visualization" }))
   await act(async () => intersect(true))
   notify({ id, kind: "failed" })
-  expect(mount).toHaveBeenCalledTimes(2)
+  expect(mount).toHaveBeenCalledTimes(3)
   fireEvent.click(screen.getByRole("button", { name: "Stop visualization" }))
-  expect(close).toHaveBeenCalledWith(mount.mock.calls[1]?.[0])
+  expect(close).toHaveBeenCalledWith(mount.mock.calls[2]?.[0])
   expect(listeners.size).toBe(0)
 })
