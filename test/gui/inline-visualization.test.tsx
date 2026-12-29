@@ -159,22 +159,20 @@ it("copies literal titles in reading order and keeps unrelated Markdown intact",
 it("loads by pane only on visibility and ignores old reads and events after switching, stopping and retrying", async () => {
   const request = vi.spyOn(getAppRpcClient(apiBase), "request")
   const pending = Promise.withResolvers<VisualizationDocument>()
-  request
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue({
-      html: "<button>Side</button>",
-      state: emptyVisualizationState,
-    })
+  request.mockReturnValueOnce(pending.promise).mockResolvedValue({
+    html: "<button>Side</button>",
+    state: emptyVisualizationState,
+  })
   const mount = vi
     .fn<VisualizationBridge["mount"]>()
-    .mockResolvedValue(undefined)
+    .mockImplementation(async (id) => ({ partition: id, src: "about:blank" }))
   const close = vi.fn()
   const listeners = new Set<(event: VisualizationEvent) => void>()
   const bridge: VisualizationBridge = {
     mount,
     restore: vi.fn(),
     close,
-    layout: vi.fn(),
+    update: vi.fn(),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -232,11 +230,15 @@ it("loads by pane only on visibility and ignores old reads and events after swit
       for (const listener of listeners) listener(event)
     })
   notify({ id, kind: "height", value: 410 })
-  const slot = screen.getByRole("region", { name: "Layout" }).lastElementChild
+  const guest = view.container.querySelector("webview")
+  const slot = guest?.parentElement
+  expect(guest?.getAttribute("partition")).toBe(id)
   await act(async () => intersect(false))
-  expect(close).not.toHaveBeenCalledWith(id)
+  expect(bridge.update).toHaveBeenLastCalledWith(id, false, false)
+  expect(guest?.isConnected).toBe(true)
   await act(async () => nearby(false))
-  expect(slot?.getAttribute("style")).toContain("410px")
+  expect(guest?.isConnected).toBe(false)
+  expect(slot?.style.height).toBe("410px")
   expect(close).toHaveBeenCalledWith(id)
   await act(async () => intersect(true))
   const next = mount.mock.calls[1]?.[0]

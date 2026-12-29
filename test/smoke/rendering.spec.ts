@@ -1761,6 +1761,7 @@ function installVisualizationProbe() {
   const visualization: VisualizationBridge = {
     async mount(id) {
       current = id
+      return { partition: id, src: "about:blank" }
     },
     restore(id, snapshot) {
       if (id === current) state = snapshot
@@ -1771,7 +1772,7 @@ function installVisualizationProbe() {
         state = undefined
       }
     },
-    layout() {},
+    update() {},
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)

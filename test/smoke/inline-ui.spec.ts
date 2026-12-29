@@ -9,7 +9,7 @@ import { createSmokeEnvironment } from "./fixtures.ts"
 
 test("inline views isolate scripts, follow their own transcript and survive a stalled peer", async () => {
   const info = test.info()
-  test.skip(process.platform !== "darwin", "Native view experiment for macOS")
+  test.skip(process.platform !== "darwin", "Electron webviews on macOS")
   const { root, env, cleanup } = await createSmokeEnvironment()
   const fixture = "test/fixtures/inline-ui"
   try {

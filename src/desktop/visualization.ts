@@ -6,13 +6,13 @@ import {
   type Session,
   session,
   type WebContents,
-  WebContentsView,
 } from "electron"
 import {
   isVisualizationContent,
   isVisualizationRestore,
   type VisualizationEvent,
-  type VisualizationLayout,
+  type VisualizationMount,
+  type VisualizationRestore,
   visualizationHtmlBytes,
 } from "../protocol/visualization.ts"
 import { requireTrustedSender } from "./resource-opener.ts"
@@ -91,200 +91,149 @@ async function denyPickers(wc: WebContents, fail: () => void) {
   })
 }
 
-function isLayout(value: unknown): value is VisualizationLayout {
-  if (!value || typeof value !== "object") return false
-  const box = value as Record<string, unknown>
-  return (
-    typeof box.visible === "boolean" &&
-    typeof box.dark === "boolean" &&
-    ["x", "y", "width", "height", "left", "right", "top", "bottom"].every(
-      (field) => Number.isFinite(box[field]),
-    )
-  )
+function closeGuest(wc: WebContents) {
+  // Never destroy a WebContents reentrantly from its own navigation event.
+  setImmediate(() => {
+    if (!wc.isDestroyed()) wc.close({ waitForBeforeUnload: false })
+  })
 }
 
 function createInstance(
   window: BrowserWindow,
   id: string,
-  profile: Session,
+  html: string,
   release: () => void,
-  recycle: () => void,
 ) {
   const host = window.webContents
-  const view = new WebContentsView({
-    webPreferences: {
-      session: profile,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      disableDialogs: true,
-      navigateOnDragDrop: false,
-      spellcheck: false,
-      focusOnNavigation: false,
-      webgl: false,
-      preload: join(import.meta.dirname, "visualization-preload.cjs"),
-    },
-  })
-  const wc = view.webContents
+  let guest: WebContents | undefined
   let ready = false
-  let revision = -1
   let closed = false
-  let box: VisualizationLayout | undefined
+  let visible = false
+  let dark = false
+  let state: VisualizationRestore | undefined
   function send(event: VisualizationEvent) {
     if (!closed && !host.isDestroyed() && !window.isDestroyed())
       host.send("yakitori:visualization-event", event)
   }
-  function hide() {
-    if (!view.getVisible()) return
-    const restore = !wc.isDestroyed() && wc.isFocused()
-    view.setVisible(false)
-    // Hiding the focused native view can clear the first responder on macOS.
-    if (restore && !window.isDestroyed() && !host.isDestroyed()) {
-      host.focus()
-      send({ id, kind: "focus" })
-    }
-  }
   function close() {
     if (closed) return
-    hide()
     closed = true
     release()
-    if (!window.isDestroyed()) window.contentView.removeChildView(view)
-    // Never destroy a WebContents reentrantly from its own navigation event.
-    setImmediate(() => {
-      if (!wc.isDestroyed()) wc.close({ waitForBeforeUnload: false })
-    })
+    if (guest) closeGuest(guest)
   }
   function fail() {
     send({ id, kind: "failed" })
     close()
   }
-  function place() {
-    if (closed || wc.isDestroyed()) return
-    if (!ready || !box?.visible) return hide()
-    const zoom = host.getZoomFactor()
-    const bounds = window.getContentBounds()
-    const x = Math.ceil(Math.max(0, box.left, box.x) * zoom)
-    const y = Math.ceil(Math.max(0, box.top, box.y) * zoom)
-    const right = Math.min(
-      bounds.width,
-      Math.floor(Math.min(box.right, box.x + box.width) * zoom),
-    )
-    const bottom = Math.min(
-      bounds.height,
-      Math.floor(Math.min(box.bottom, box.y + box.height) * zoom),
-    )
-    if (right <= x || bottom <= y) return hide()
-    if (wc.getZoomFactor() !== zoom) wc.setZoomFactor(zoom)
-    view.setBounds({ x, y, width: right - x, height: bottom - y })
-    // Keep the full iframe size. Shift its origin when the native surface
-    // clips the document, so content and pointer coordinates stay aligned.
-    wc.send("layout", {
-      x: box.x - x / zoom,
-      y: box.y - y / zoom,
-      width: box.width,
-      height: box.height,
-      dark: box.dark,
+  function attach(wc: WebContents) {
+    if (closed) return closeGuest(wc)
+    guest = wc
+    wc.setAudioMuted(true)
+    wc.setIgnoreMenuShortcuts(true)
+    wc.on("before-input-event", (event, input) => {
+      if (input.meta || input.control) event.preventDefault()
     })
-    if (!view.getVisible()) view.setVisible(true)
-  }
-  view.setVisible(false)
-  view.setBackgroundColor("#00000000")
-  window.contentView.addChildView(view)
-  wc.setAudioMuted(true)
-  wc.setIgnoreMenuShortcuts(true)
-  wc.on("before-input-event", (event, input) => {
-    if (input.meta || input.control) event.preventDefault()
-  })
-  wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp")
-  wc.setWindowOpenHandler(() => ({ action: "deny" }))
-  wc.on("will-frame-navigate", (event) => {
-    if (event.isMainFrame || event.url !== "about:srcdoc" || ready) {
-      event.preventDefault()
-      fail()
-    }
-  })
-  wc.on("frame-created", (_event, { frame }) => {
-    if (frame?.parent?.parent) fail()
-  })
-  wc.on("will-redirect", (event) => event.preventDefault())
-  wc.on("did-fail-load", fail)
-  wc.on("preload-error", fail)
-  wc.on("render-process-gone", fail)
-  wc.on("unresponsive", fail)
-  wc.once("destroyed", () => {
-    if (!closed) fail()
-    recycle()
-  })
-  wc.ipc.on("metric", (event, kind: unknown, value: unknown) => {
-    if (closed || event.senderFrame !== wc.mainFrame) return
-    if (kind === "failed") return fail()
-    if (kind === "ready" && !ready) {
-      ready = true
-      place()
-      send({ id, kind })
-      return
-    }
-    if (kind === "interaction") {
-      if (
-        !ready ||
-        !view.getVisible() ||
-        revision < 0 ||
-        !value ||
-        typeof value !== "object"
-      )
+    wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp")
+    wc.setWindowOpenHandler(() => ({ action: "deny" }))
+    wc.on("will-frame-navigate", (event) => {
+      if (event.isMainFrame || event.url !== "about:srcdoc" || ready) {
+        event.preventDefault()
+        fail()
+      }
+    })
+    wc.on("frame-created", (_event, { frame }) => {
+      if (frame?.parent?.parent) fail()
+    })
+    // Embedder-initiated navigations can bypass will-frame-navigate.
+    wc.on("did-navigate", (_event, url) => {
+      if (url !== shell || ready) fail()
+    })
+    wc.on("will-redirect", (event) => event.preventDefault())
+    wc.on("did-fail-load", fail)
+    wc.on("preload-error", fail)
+    wc.on("render-process-gone", fail)
+    wc.on("unresponsive", fail)
+    wc.once("destroyed", () => {
+      if (!closed) fail()
+    })
+    wc.ipc.on("metric", (event, kind: unknown, value: unknown) => {
+      if (closed || event.senderFrame !== wc.mainFrame) return
+      if (kind === "failed") return fail()
+      if (kind === "ready" && !ready) {
+        ready = true
+        wc.send("theme", dark)
+        if (state) wc.send("restore", state)
+        send({ id, kind })
         return
-      const input = value as Record<string, unknown>
-      if (input.revision !== revision) return
-      if (
-        typeof input.selection !== "boolean" ||
-        !isVisualizationContent(input.content)
-      )
-        return fail()
-      send({
-        id,
-        kind,
-        revision,
-        selection: input.selection,
-        content: input.content,
-      })
-      return
-    }
-    if (!ready || typeof value !== "number" || !Number.isFinite(value)) return
-    const viewport = window.getContentBounds().height / host.getZoomFactor()
-    if (kind === "height") {
-      // Bound a generated surface to two window heights, enough for an
-      // expanded chart and detail table without allocating an unbounded frame.
-      if (value <= 0 || value > 2 * viewport) return fail()
-      send({ id, kind, value })
-    } else if (kind === "wheel" && view.getVisible()) {
-      send({ id, kind, value: Math.max(-viewport, Math.min(value, viewport)) })
-    }
-  })
-  return {
-    async mount(html: string) {
+      }
+      if (kind === "interaction") {
+        if (!ready || !visible || !state || !value || typeof value !== "object")
+          return
+        const input = value as Record<string, unknown>
+        if (input.revision !== state.revision) return
+        if (
+          typeof input.selection !== "boolean" ||
+          !isVisualizationContent(input.content)
+        )
+          return fail()
+        send({
+          id,
+          kind,
+          revision: state.revision,
+          selection: input.selection,
+          content: input.content,
+        })
+        return
+      }
+      if (!ready || typeof value !== "number" || !Number.isFinite(value)) return
+      const viewport = window.getContentBounds().height / host.getZoomFactor()
+      if (kind === "height") {
+        // Bound a generated surface to two window heights, enough for an
+        // expanded chart and detail table without allocating an unbounded frame.
+        if (value <= 0 || value > 2 * viewport) return fail()
+        send({ id, kind, value })
+      } else if (kind === "wheel" && visible) {
+        send({
+          id,
+          kind,
+          value: Math.max(-viewport, Math.min(value, viewport)),
+        })
+      }
+    })
+    wc.once("did-finish-load", async () => {
+      if (closed) return
+      if (wc.getURL() !== shell) return fail()
       try {
-        await wc.loadURL(shell)
-        if (closed) return
         await denyPickers(wc, fail)
         if (closed) return
         const chart = await chartSource(html)
         if (!closed) wc.send("mount", html, chart)
-      } catch (error) {
-        if (closed) return
-        close()
-        throw error
+      } catch {
+        fail()
       }
-    },
+    })
+  }
+  return {
+    attach,
     restore(value: unknown) {
-      if (!isVisualizationRestore(value) || value.revision < revision) return
-      revision = value.revision
-      wc.send("restore", value)
+      if (
+        !isVisualizationRestore(value) ||
+        (state && value.revision < state.revision)
+      )
+        return
+      state = value
+      if (ready) guest?.send("restore", value)
     },
-    layout(value: unknown) {
-      if (!isLayout(value)) return fail()
-      box = value
-      place()
+    update(active: unknown, theme: unknown) {
+      if (typeof active !== "boolean" || typeof theme !== "boolean")
+        return fail()
+      visible = active
+      if (guest && !guest.isDestroyed()) {
+        const zoom = host.getZoomFactor()
+        if (guest.getZoomFactor() !== zoom) guest.setZoomFactor(zoom)
+        if (ready && theme !== dark) guest.send("theme", theme)
+      }
+      dark = theme
     },
     close,
   }
@@ -295,21 +244,84 @@ export function registerVisualizations(
   origin: string,
 ): void {
   const host = window.webContents
-  const views = new Map<string, ReturnType<typeof createInstance>>()
+  type Instance = ReturnType<typeof createInstance>
+  const views = new Map<string, Instance>()
+  const pending = new Map<string, Instance>()
+  const attaching = new Map<Session, Instance>()
   // Electron retains named partitions. Lease one per live view, and return
   // it only once its WebContents is gone and its storage has been cleared.
   const idle: Session[] = []
-  const trusted = (
-    event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
-  ) =>
+  const trustedHost = () =>
     !window.isDestroyed() &&
     !host.isDestroyed() &&
-    event.senderFrame === host.mainFrame &&
-    URL.canParse(event.senderFrame.url) &&
-    new URL(event.senderFrame.url).origin === origin
+    URL.canParse(host.mainFrame.url) &&
+    new URL(host.mainFrame.url).origin === origin
+  const trusted = (
+    event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
+  ) => trustedHost() && event.senderFrame === host.mainFrame
+
+  // The DOM partition is a one-use ticket. Only the main process chooses
+  // the actual session and preload, before Electron creates the guest.
+  host.on("will-attach-webview", (event, preferences, params) => {
+    const { partition } = params
+    const view = partition && pending.get(partition)
+    if (
+      !view ||
+      !trustedHost() ||
+      params.src !== shell ||
+      params.preload ||
+      params.webpreferences ||
+      params.allowpopups ||
+      params.nodeintegration ||
+      params.nodeintegrationinsubframes ||
+      params.disablewebsecurity ||
+      params.plugins ||
+      params.httpreferrer ||
+      params.useragent
+    )
+      return event.preventDefault()
+    pending.delete(partition)
+    const profile = idle.pop() ?? createSession()
+    attaching.set(profile, view)
+    for (const key of Object.keys(preferences))
+      Reflect.deleteProperty(preferences, key)
+    Object.assign(preferences, {
+      session: profile,
+      zoomFactor: host.getZoomFactor(),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      nodeIntegrationInWorker: false,
+      webSecurity: true,
+      webviewTag: false,
+      disableDialogs: true,
+      disablePopups: true,
+      navigateOnDragDrop: false,
+      spellcheck: false,
+      focusOnNavigation: false,
+      webgl: false,
+      preload: join(import.meta.dirname, "visualization-preload.cjs"),
+    })
+  })
+  host.on("did-attach-webview", (_event, wc) => {
+    const profile = wc.session
+    const view = attaching.get(profile)
+    if (!view) return closeGuest(wc)
+    attaching.delete(profile)
+    wc.once("destroyed", () => {
+      void profile.clearData().then(
+        () => idle.push(profile),
+        (error) =>
+          console.error("Failed to clear visualization session", error),
+      )
+    })
+    view.attach(wc)
+  })
+
   host.ipc.handle(
     "yakitori:visualization-mount",
-    (event, id: unknown, html: unknown) => {
+    (event, id: unknown, html: unknown): VisualizationMount => {
       requireTrustedSender(event.sender, event.senderFrame, window)
       if (!trusted(event)) throw new Error("Untrusted visualization origin.")
       if (
@@ -324,22 +336,17 @@ export function registerVisualizations(
       ) {
         throw new TypeError("Invalid visualization mount.")
       }
-      const profile = idle.pop() ?? createSession()
-      const view = createInstance(
-        window,
-        id,
-        profile,
-        () => views.delete(id),
-        () => {
-          void profile.clearData().then(
-            () => idle.push(profile),
-            (error) =>
-              console.error("Failed to clear visualization session", error),
-          )
-        },
-      )
+      const partition = `visualization-${randomUUID()}`
+      const view = createInstance(window, id, html, () => {
+        pending.delete(partition)
+        for (const [profile, entry] of attaching) {
+          if (entry === view) attaching.delete(profile)
+        }
+        views.delete(id)
+      })
       views.set(id, view)
-      return view.mount(html)
+      pending.set(partition, view)
+      return { partition, src: shell }
     },
   )
   host.ipc.on(
@@ -350,9 +357,10 @@ export function registerVisualizations(
     },
   )
   host.ipc.on(
-    "yakitori:visualization-layout",
-    (event, id: unknown, box: unknown) => {
-      if (trusted(event) && typeof id === "string") views.get(id)?.layout(box)
+    "yakitori:visualization-update",
+    (event, id: unknown, visible: unknown, dark: unknown) => {
+      if (trusted(event) && typeof id === "string")
+        views.get(id)?.update(visible, dark)
     },
   )
   host.ipc.on("yakitori:visualization-close", (event, id: unknown) => {

@@ -1,10 +1,6 @@
 import { ChartNoAxesCombined, RotateCw, Square } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
-import type {
-  VisualizationLayout,
-  VisualizationReference,
-  VisualizationRestore,
-} from "../../protocol/visualization.ts"
+import type { VisualizationReference } from "../../protocol/visualization.ts"
 import type { visualizationText } from "../../shared/markdown-visible-text.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
@@ -21,65 +17,6 @@ export type VisualizationPlacement = Readonly<{
   multiple: boolean
 }> &
   ReturnType<typeof visualizationText>
-
-const overlays =
-  'dialog[open],[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],.conversation-find,[data-radix-popper-content-wrapper]'
-
-// Composer tooltips stay in the DOM while hidden. Only painted overlays
-// may displace a view or keep focus when it scrolls away.
-function visibleOverlays() {
-  return Array.from(document.querySelectorAll(overlays)).filter((element) =>
-    element.checkVisibility({
-      visibilityProperty: true,
-      opacityProperty: true,
-    }),
-  )
-}
-
-function cardLayout(
-  slot: HTMLElement,
-  viewport: HTMLElement,
-  pane: HTMLElement,
-): VisualizationLayout {
-  const box = slot.getBoundingClientRect()
-  const bounds = viewport.getBoundingClientRect()
-  const dock = pane.querySelector(".conversation-dock")?.getBoundingClientRect()
-  const jump = pane
-    .querySelector('.conversation-jump[data-visible="true"]')
-    ?.getBoundingClientRect()
-  const top = Math.max(0, box.top, bounds.top)
-  const left = Math.max(0, box.left, bounds.left)
-  const bottom = Math.min(
-    innerHeight,
-    box.bottom,
-    bounds.bottom,
-    dock?.top ?? Infinity,
-    jump?.top ?? Infinity,
-  )
-  const right = Math.min(innerWidth, box.right, bounds.right)
-  // Native views sit above all DOM layers, including portal menus.
-  const covered = visibleOverlays().some((element) => {
-    const rect = element.getBoundingClientRect()
-    return (
-      rect.top < bottom &&
-      rect.bottom > top &&
-      rect.left < right &&
-      rect.right > left
-    )
-  })
-  return {
-    top,
-    left,
-    right,
-    bottom,
-    x: box.x,
-    y: box.y,
-    width: box.width,
-    height: box.height,
-    dark: document.documentElement.classList.contains("dark"),
-    visible: !covered && right > left && bottom > top && !document.hidden,
-  }
-}
 
 // The transcript extends behind the composer. Account for its opaque area
 // when deciding whether a card can receive input, never for positioning it.
@@ -154,35 +91,29 @@ export function InlineVisualization({
     const viewport = element?.closest<HTMLElement>(
       ".conversation-transcript-viewport",
     )
-    const pane = viewport?.closest<HTMLElement>("[data-conversation-pane]")
-    if (
-      !bridge ||
-      !sessionId ||
-      !rolloutId ||
-      !element ||
-      !viewport ||
-      !pane ||
-      paused
-    )
+    if (!bridge || !sessionId || !rolloutId || !element || !viewport || paused)
       return
     const request = { sessionId, rolloutId, turnId, id: source.id }
     const scope = { apiBase, threadId, sessionId, rolloutId }
-    let release: (() => void) | undefined
+    let active: ReturnType<typeof open> | undefined
     let intersecting = false
     let disposed = false
     const open = () => {
       const id = crypto.randomUUID()
       let current = true
-      let frame = 0
-      let mounted = false
+      let requested = false
+      const guest = document.createElement("webview")
+      guest.className = "absolute inset-0 h-full w-full min-h-0 min-w-0"
+      guest.style.visibility = "hidden"
       let connection: ReturnType<typeof connectVisualization> | undefined
-      let previous = ""
       const fail = () => {
         if (!current) return
         connection?.disconnect()
         reconcileVisualizationSelection(scope, source.id)
         setStatus("failed")
       }
+      // A rejected attachment has no guest to report failure over IPC.
+      guest.addEventListener("destroyed", fail)
       const unsubscribe = bridge.subscribe((event) => {
         if (!current || event.id !== id) return
         switch (event.kind) {
@@ -197,6 +128,7 @@ export function InlineVisualization({
             break
           case "height":
             element.style.height = `${event.value}px`
+            guest.style.visibility = "visible"
             break
           case "wheel":
             viewport.dispatchEvent(
@@ -204,30 +136,37 @@ export function InlineVisualization({
             )
             viewport.scrollBy(0, event.value)
             break
-          case "focus":
-            if (!visibleOverlays().length) {
-              if (!viewport.hasAttribute("tabindex")) viewport.tabIndex = -1
-              viewport.focus({ preventScroll: true })
-            }
         }
       })
       const update = () => {
-        if (!current) return
-        const box = cardLayout(element, viewport, pane)
-        const serialized = JSON.stringify(box)
-        if (serialized !== previous) {
-          previous = serialized
-          bridge.layout(id, box)
+        if (!current || !guest.isConnected) return
+        const visible = intersecting && !document.hidden
+        if (!visible && document.activeElement === guest) {
+          if (!viewport.hasAttribute("tabindex")) viewport.tabIndex = -1
+          viewport.focus({ preventScroll: true })
         }
-        frame = requestAnimationFrame(update)
+        guest.inert = !visible
+        bridge.update(
+          id,
+          visible,
+          document.documentElement.classList.contains("dark"),
+        )
       }
+      const theme = new MutationObserver(update)
+      theme.observe(document.documentElement, { attributeFilter: ["class"] })
+      window.addEventListener("resize", update)
       setStatus("loading")
       void getAppRpcClient(apiBase)
         .request("session/visualization/read", request)
         .then(async ({ html, state }) => {
           if (!current) return
-          let pending: VisualizationRestore | undefined
-          let ready = false
+          requested = true
+          const { partition, src } = await bridge.mount(id, html)
+          if (!current) return
+          guest.setAttribute("partition", partition)
+          guest.setAttribute("src", src)
+          element.append(guest)
+          update()
           connection = connectVisualization(
             apiBase,
             request,
@@ -237,8 +176,7 @@ export function InlineVisualization({
                 revision: snapshot.revision,
                 modelContent: summary,
               })
-              if (ready) bridge.restore(id, snapshot)
-              else pending = snapshot
+              bridge.restore(id, snapshot)
             },
             (modelContent, revision) =>
               offerVisualizationSelection({
@@ -253,30 +191,27 @@ export function InlineVisualization({
               }),
             fail,
           )
-          mounted = true
-          await bridge.mount(id, html)
-          if (!current) {
-            bridge.close(id)
-            return
-          }
-          ready = true
-          if (pending) bridge.restore(id, pending)
-          update()
         })
         .catch(fail)
-      return () => {
-        current = false
-        connection?.disconnect()
-        unsubscribe()
-        cancelAnimationFrame(frame)
-        if (mounted) bridge.close(id)
+      return {
+        update,
+        close() {
+          current = false
+          theme.disconnect()
+          window.removeEventListener("resize", update)
+          connection?.disconnect()
+          unsubscribe()
+          if (requested) bridge.close(id)
+          guest.remove()
+        },
       }
     }
     // Only fetch visible cards. Retain one viewport on either side for
     // short scroll reversals, keeping the measured slot height on release.
     const visibility = () => {
       if (disposed) return
-      if (intersecting && !document.hidden) release ??= open()
+      if (intersecting && !document.hidden) active ??= open()
+      active?.update()
     }
     const disconnect = observeCard(
       element,
@@ -287,8 +222,8 @@ export function InlineVisualization({
       },
       () => {
         intersecting = false
-        release?.()
-        release = undefined
+        active?.close()
+        active = undefined
       },
     )
     document.addEventListener("visibilitychange", visibility)
@@ -296,7 +231,7 @@ export function InlineVisualization({
       disposed = true
       document.removeEventListener("visibilitychange", visibility)
       disconnect()
-      release?.()
+      active?.close()
     }
   }, [
     bridge,
@@ -346,7 +281,7 @@ export function InlineVisualization({
       {bridge && !paused ? (
         <div
           ref={slot}
-          className="grid h-64 place-items-center text-detail text-muted-foreground"
+          className="relative grid h-64 place-items-center text-detail text-muted-foreground"
         >
           {status === "loading" ? (
             <span role="status">{t("Loading visualization…")}</span>
