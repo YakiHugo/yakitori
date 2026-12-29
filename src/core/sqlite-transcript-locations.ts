@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import type { StoredRolloutItem } from "./rollout.ts"
 
 type IndexedLocation = Readonly<{
@@ -27,14 +27,15 @@ export function indexTranscriptLocations(
   threadId: string,
   records: readonly StoredRolloutItem[],
 ): void {
-  const insert = database.prepare(`
-    INSERT INTO transcript_locations (thread_id, seq, rollout_id, turn_id, item_id)
-    VALUES (?, ?, ?, COALESCE(
-      (SELECT turn_id FROM thread_items WHERE thread_id = ? AND seq = ?), ?
-    ), ?)
-  `)
+  let insert: StatementSync | undefined
   for (const { item, rolloutId, seq } of records) {
     if (item.type !== "response_item" && item.type !== "agent_message") continue
+    insert ??= database.prepare(`
+      INSERT INTO transcript_locations (thread_id, seq, rollout_id, turn_id, item_id)
+      VALUES (?, ?, ?, COALESCE(
+        (SELECT turn_id FROM thread_items WHERE thread_id = ? AND seq = ?), ?
+      ), ?)
+    `)
     insert.run(
       threadId,
       seq,
