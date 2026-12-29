@@ -59,6 +59,16 @@
   margin-right: 7px;
 }
 
+@media (max-width: 340px) {
+  .computer-picture[data-floating="true"] {
+    grid-template-rows: 28px minmax(0, 1fr);
+  }
+
+  .computer-picture[data-floating="true"] small {
+    display: none;
+  }
+}
+
 .computer-picture button {
   -webkit-app-region: no-drag;
   display: grid;

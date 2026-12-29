@@ -1,4 +1,10 @@
-import { PanelRightOpen, PictureInPicture2, X } from "lucide-react"
+import {
+  Maximize2,
+  Minimize2,
+  PanelRightOpen,
+  PictureInPicture2,
+  X,
+} from "lucide-react"
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { create } from "zustand"
@@ -7,8 +13,10 @@ import type {
   ComputerPreviewTurn,
   ComputerPreviewWindow,
 } from "../../protocol/computer-preview.ts"
+import { computerPictureSizes } from "../../protocol/preferences.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -54,14 +62,22 @@ export function supportsComputerPicture() {
   return Boolean(window.yakitoriDesktop || window.documentPictureInPicture)
 }
 
+const { small: smallPicture, large: largePicture } = computerPictureSizes
+// Browsers can clamp the requested size to the display's work area.
+const largeThreshold = (smallPicture.width + largePicture.width) / 2
+
 async function openPictureWindow(): Promise<Window> {
+  const large = usePreferencesStore.getState().computerPictureSize === "large"
   if (!window.yakitoriDesktop && window.documentPictureInPicture)
     return window.documentPictureInPicture.requestWindow({
-      width: 420,
-      height: 300,
+      ...(large ? largePicture : smallPicture),
+      preferInitialWindowPlacement: true,
     })
   const url = new URL("/computer-picture.html", location.origin).href
-  const popup = window.open(url, "yakitori-computer-picture")
+  const popup = window.open(
+    url,
+    large ? "yakitori-computer-picture-large" : "yakitori-computer-picture",
+  )
   if (!popup) throw new Error("Computer picture window was blocked.")
   // window.open initially returns an about:blank document, which navigation
   // replaces. Mount only into the final, same-origin, script-free document.
@@ -133,6 +149,7 @@ export function ComputerPictureViewer({ picture }: { picture: Picture }) {
   const { source, destination } = picture
   const floating = typeof destination !== "string"
   const owner = floating ? destination : window
+  const [large, setLarge] = useState(owner.innerWidth >= largeThreshold)
   const [visible, setVisible] = useState(
     owner.document.visibilityState === "visible",
   )
@@ -148,6 +165,9 @@ export function ComputerPictureViewer({ picture }: { picture: Picture }) {
     if (floating) {
       owner.document.title = title
       owner.document.documentElement.lang = locale
+      const resize = () => setLarge(owner.innerWidth >= largeThreshold)
+      owner.addEventListener("resize", resize)
+      return () => owner.removeEventListener("resize", resize)
     }
   }, [owner, floating, locale, title])
   useEffect(() => {
@@ -217,6 +237,9 @@ export function ComputerPictureViewer({ picture }: { picture: Picture }) {
     ? t("Show in computer panel")
     : t("Open picture-in-picture")
   const close = t("Hide preview")
+  const resizeLabel = large
+    ? t("Shrink picture-in-picture")
+    : t("Enlarge picture-in-picture")
   const live = frame?.state === "ready"
   return (
     <section
@@ -230,6 +253,23 @@ export function ComputerPictureViewer({ picture }: { picture: Picture }) {
         <strong>{(live && frame.app) || title}</strong>
         {live && "turnId" in source.subject && (
           <small>{t("Following Mate")}</small>
+        )}
+        {floating && (
+          <button
+            type="button"
+            aria-label={resizeLabel}
+            title={resizeLabel}
+            onClick={() => {
+              const size = large ? smallPicture : largePicture
+              // A browser may add a title bar outside the preview viewport.
+              owner.resizeBy(
+                size.width - owner.innerWidth,
+                size.height - owner.innerHeight,
+              )
+            }}
+          >
+            {large ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
         )}
         {(floating || supportsComputerPicture()) && (
           <button

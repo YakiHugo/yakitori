@@ -3,6 +3,7 @@ import { create } from "zustand"
 export type SettingsSection =
   | "general"
   | "runtime"
+  | "computer"
   | "engines"
   | "notifications"
   | "providers"

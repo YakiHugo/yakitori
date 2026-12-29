@@ -1,4 +1,46 @@
 export const zhCNSettings = {
+  "Computer Use": "Computer Use",
+  "Computer Use settings": "Computer Use 设置",
+  "macOS permissions": "macOS 权限",
+  "Screen & System Audio Recording": "录屏与系统录音",
+  Accessibility: "辅助功能",
+  "Take screenshots and preview windows in picture-in-picture.":
+    "截取屏幕画面，用画中画预览窗口。",
+  "Read app controls, click and type.": "读取应用控件、点击和输入文字。",
+  "Allow computer access": "为电脑操作开启权限",
+  "Screen Recording required": "需要录屏权限",
+  "Accessibility required": "需要辅助功能权限",
+  "Turn on Yakitori Computer in System Settings, then return here.":
+    "在系统设置中开启 Yakitori Computer，返回后会自动检查。",
+  "In System Settings → Privacy & Security, allow Yakitori Computer for each missing permission.":
+    "前往「系统设置」→「隐私与安全性」，为 Yakitori Computer 开启缺少的权限。",
+  "Unlock this Mac before connecting.": "请先解锁这台 Mac 再连接。",
+  "Open settings": "打开设置",
+  Allowed: "已开启",
+  "Not allowed": "未开启",
+  "Not checked": "未检查",
+  "Can’t find Yakitori Computer?": "列表里没有 Yakitori Computer？",
+  "Use + below the list in System Settings to add Yakitori Computer.app.":
+    "点按系统设置列表下方的「＋」，添加 Yakitori Computer.app。",
+  "Show in Finder": "在访达中显示",
+  "Could not open the shortcut. Open Privacy & Security in System Settings manually.":
+    "无法打开快捷入口，请手动前往「系统设置」→「隐私与安全性」。",
+  "Disconnecting stops computer use across all conversations.":
+    "断开连接会停止所有对话中的电脑操作。",
+  "Connect this Mac to check permissions and let Mate work with apps.":
+    "连接这台 Mac 以检查权限，让 Mate 操作应用。",
+  "Yakitori Computer requires macOS and the bundled native helper.":
+    "请使用包含 Yakitori Computer 助手的 macOS 版本。",
+  "The computer helper could not be reached. Connect again to refresh it.":
+    "无法连接 Yakitori Computer，请重新连接。",
+  "Preview and recording": "预览与录制",
+  "Picture-in-picture size": "画中画大小",
+  "Applies the next time you open the floating window.": "下次打开浮窗时生效。",
+  "Small · 240 × 150": "小 · 240 × 150",
+  "Large · 420 × 300": "大 · 420 × 300",
+  "Include pointer in recordings": "录制时显示指针",
+  "Show the pointer in new preview recordings. Audio is never recorded.":
+    "在新录制的预览视频中显示指针位置。录制不包含音频。",
   "Yakitori computer use": "Yakitori 电脑控制",
   "Always offer": "始终提供",
   "Automatic leaves computer use off for direct connections. Choose Always offer and start a new session after connecting your Mac. Desktop access requires approval.":

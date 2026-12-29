@@ -2,6 +2,7 @@ import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
   Circle,
   Maximize2,
+  PanelRightOpen,
   Pause,
   PictureInPicture2,
   Play,
@@ -62,6 +63,7 @@ export function ComputerLivePreview({
   const available = active && visible && enabled && !suspended
   const selection = targets.find((entry) => entry.id === selectedId)
   const target = selection?.target
+  const canFloat = target?.scope === "window" && supportsComputerPicture()
   const image =
     available && frame?.targetId === selectedId && frame.viewerId === viewerId
       ? frame.value
@@ -114,7 +116,10 @@ export function ComputerLivePreview({
             ),
           )
         } else {
-          const next = previous || catalog.targets[0]?.id || ""
+          const window = catalog.targets.find(
+            (entry) => entry.target.scope === "window",
+          )
+          const next = previous || window?.id || catalog.targets[0]?.id || ""
           selected.current = next
           setSelectedId(next)
         }
@@ -180,7 +185,7 @@ export function ComputerLivePreview({
     }
   }, [apiBase, available, running, loading, viewerId, target, selectedId])
 
-  if (suspended) return null
+  if (!enabled || suspended) return null
   const pointer = image?.pointer
   const pointerVisible =
     image &&
@@ -194,83 +199,80 @@ export function ComputerLivePreview({
       aria-label={t("Live computer preview")}
       className="flex flex-col gap-3"
     >
-      <p className="text-xs font-medium">{t("Live preview")}</p>
-      {enabled ? (
-        <FieldGroup>
-          <Field data-invalid={error !== undefined}>
-            <FieldLabel htmlFor={labelId}>{t("Preview target")}</FieldLabel>
-            <Select
-              id={labelId}
-              aria-invalid={error !== undefined}
-              value={selectedId}
-              disabled={loading || pending}
-              options={targets.map((entry) => ({
-                value: entry.id,
-                label: entry.label,
-              }))}
-              placeholder={
-                loading ? t("Finding windows…") : t("Choose a target")
-              }
-              onValueChange={(id) => {
-                generation.current++
-                selected.current = id
-                setSelectedId(id)
-                setFrame(undefined)
-                setError(undefined)
-              }}
-            />
-            {error && (
-              <p role="alert" className="text-xs text-destructive">
-                {error}
-              </p>
-            )}
-          </Field>
-          <div className="flex items-center gap-2">
+      <FieldGroup>
+        <Field data-invalid={error !== undefined}>
+          <FieldLabel htmlFor={labelId}>{t("Preview target")}</FieldLabel>
+          <Select
+            id={labelId}
+            aria-invalid={error !== undefined}
+            value={selectedId}
+            disabled={loading || pending}
+            options={targets.map((entry) => ({
+              value: entry.id,
+              label: entry.label,
+            }))}
+            placeholder={loading ? t("Finding windows…") : t("Choose a target")}
+            onValueChange={(id) => {
+              generation.current++
+              selected.current = id
+              setSelectedId(id)
+              setFrame(undefined)
+              setError(undefined)
+            }}
+          />
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          {canFloat && selection && (
             <Button
-              variant="outline"
               size="sm"
-              disabled={loading || !target || !available}
-              onClick={() => {
-                generation.current++
-                setPending(false)
-                setRunning((value) => !value)
-              }}
+              disabled={loading || !available}
+              onClick={() =>
+                void floatPicture({
+                  apiBase,
+                  subject: { target, app: selection.label },
+                })
+              }
             >
-              {running ? (
-                <Pause data-icon="inline-start" />
-              ) : (
-                <Play data-icon="inline-start" />
-              )}
-              {running ? t("Stop preview") : t("Start preview")}
+              <PictureInPicture2 />
+              {t("Open picture-in-picture")}
             </Button>
-            {selection &&
-              target?.scope === "window" &&
-              supportsComputerPicture() && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("Open picture-in-picture")}
-                  title={t("Open picture-in-picture")}
-                  disabled={loading || !available}
-                  onClick={() =>
-                    void floatPicture({
-                      apiBase,
-                      subject: { target, app: selection.label },
-                    })
-                  }
-                >
-                  <PictureInPicture2 />
-                </Button>
-              )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("Refresh preview targets")}
-              disabled={running || loading}
-              onClick={() => setRefresh((value) => value + 1)}
-            >
-              <RefreshCw />
-            </Button>
+          )}
+          <Button
+            variant={canFloat && !running ? "ghost" : "outline"}
+            size={canFloat && !running ? "icon-sm" : "sm"}
+            aria-label={running ? t("Stop preview") : t("Start preview")}
+            title={running ? t("Stop preview") : t("Preview in panel")}
+            disabled={loading || !target || !available}
+            onClick={() => {
+              generation.current++
+              setPending(false)
+              setRunning((value) => !value)
+            }}
+          >
+            {running ? (
+              <Pause data-icon="inline-start" />
+            ) : canFloat ? (
+              <PanelRightOpen />
+            ) : (
+              <Play data-icon="inline-start" />
+            )}
+            {running ? t("Stop preview") : !canFloat && t("Start preview")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("Refresh preview targets")}
+            disabled={running || loading}
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            <RefreshCw />
+          </Button>
+          {(running || image) && (
             <span role="status" className="text-xs text-muted-foreground">
               {running && available
                 ? pending
@@ -280,13 +282,9 @@ export function ComputerLivePreview({
                   ? t("Paused")
                   : t("Stopped")}
             </span>
-          </div>
-        </FieldGroup>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          {t("Allow Screen Recording to preview apps.")}
-        </p>
-      )}
+          )}
+        </div>
+      </FieldGroup>
       {image && (
         <>
           <div
@@ -336,53 +334,57 @@ export function ComputerLivePreview({
           onClose={() => setEnlarged(false)}
         />
       )}
-      <div className="space-y-3 border-t pt-3">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!recording.recording && (!image || !running || !available)}
-          onClick={recording.recording ? recording.stop : recording.start}
-        >
-          {recording.recording ? (
-            <Square data-icon="inline-start" />
-          ) : (
-            <Circle data-icon="inline-start" />
-          )}
-          {recording.recording ? t("Stop recording") : t("Record preview")}
-        </Button>
-        <p className="text-xs text-muted-foreground">
-          {t(
-            "Record received preview frames and pointer positions without audio. Recording stops when this preview stops, hides, or changes target.",
-          )}
-        </p>
-        {recording.error && (
-          <p role="alert" className="text-xs text-destructive">
-            {recording.error}
+      {(image || recording.recording || recording.clip || recording.error) && (
+        <div className="space-y-3 border-t pt-3">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={
+              !recording.recording && (!image || !running || !available)
+            }
+            onClick={recording.recording ? recording.stop : recording.start}
+          >
+            {recording.recording ? (
+              <Square data-icon="inline-start" />
+            ) : (
+              <Circle data-icon="inline-start" />
+            )}
+            {recording.recording ? t("Stop recording") : t("Record preview")}
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "Recording stops when this preview stops, hides, or changes target.",
+            )}
           </p>
-        )}
-        {recording.notice && (
-          <p role="status" className="text-xs text-muted-foreground">
-            {recording.notice}
-          </p>
-        )}
-        {recording.clip && (
-          <>
-            <video
-              aria-label={t("Recorded computer preview")}
-              src={recording.clip.url}
-              controls
-              muted
-              preload="auto"
-              className="w-full rounded border"
-            />
-            <Button variant="outline" size="sm" asChild>
-              <a href={recording.clip.url} download={recording.clip.name}>
-                {t("Save recording")}
-              </a>
-            </Button>
-          </>
-        )}
-      </div>
+          {recording.error && (
+            <p role="alert" className="text-xs text-destructive">
+              {recording.error}
+            </p>
+          )}
+          {recording.notice && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {recording.notice}
+            </p>
+          )}
+          {recording.clip && (
+            <>
+              <video
+                aria-label={t("Recorded computer preview")}
+                src={recording.clip.url}
+                controls
+                muted
+                preload="auto"
+                className="w-full rounded border"
+              />
+              <Button variant="outline" size="sm" asChild>
+                <a href={recording.clip.url} download={recording.clip.name}>
+                  {t("Save recording")}
+                </a>
+              </Button>
+            </>
+          )}
+        </div>
+      )}
     </section>
   )
 }

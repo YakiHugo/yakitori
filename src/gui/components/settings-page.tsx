@@ -8,6 +8,7 @@ import {
   Layers,
   MessageCircle,
   Monitor,
+  MonitorCog,
   Plug,
   Server,
 } from "lucide-react"
@@ -17,6 +18,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { ConfigFileButton } from "./config-file-button.tsx"
+import { ComputerSettings } from "./computer-settings.tsx"
 import { EngineSettings } from "./engine-settings.tsx"
 import { McpSettings } from "./mcp-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
@@ -54,6 +56,7 @@ const sectionGroups: readonly SectionGroup[] = [
     items: [
       { id: "runtime", label: "Runtime", icon: Cpu },
       { id: "engines", label: "Engines", icon: Layers },
+      { id: "computer", label: "Computer Use", icon: MonitorCog },
       { id: "mcp", label: "MCP servers", icon: Plug },
       { id: "weixin", label: "WeChat", icon: MessageCircle },
     ],
@@ -78,6 +81,7 @@ const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
   runtime: "Runtime settings",
   engines: "Engine settings",
+  computer: "Computer Use settings",
   notifications: "Notification settings",
   providers: "Provider settings",
   subscriptions: "Subscription settings",
@@ -184,6 +188,8 @@ export function SettingsPage() {
                 <RuntimeSettings key={configRevision} />
               ) : section === "engines" ? (
                 <EngineSettings />
+              ) : section === "computer" ? (
+                <ComputerSettings />
               ) : section === "notifications" ? (
                 <NotificationSettingsSection />
               ) : section === "subscriptions" ? (
