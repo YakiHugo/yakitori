@@ -12,6 +12,7 @@ import {
 } from "../store/preferences-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { useSessionReadStore } from "../store/session-read-store.ts"
+import { sidebarLists } from "../store/sidebar-store.ts"
 import { useNoticeStore } from "../store/notice-store.ts"
 
 export function applyAppearance(
@@ -54,7 +55,7 @@ export function PreferencesEffects() {
   const dockBadge = usePreferencesStore((state) => state.dockBadge)
   const dockBounce = usePreferencesStore((state) => state.dockBounce)
   const apiBase = useSessionStore((state) => state.apiBase)
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const lists = useSidebarStore(sidebarLists)
   const deletingSessionIds = useSidebarStore(
     (state) => state.deletingSessionIds,
   )
@@ -83,11 +84,7 @@ export function PreferencesEffects() {
   useEffect(() => {
     const dock = window.yakitoriDesktop?.dock
     if (!dock) return
-    const summary = summarizeDockAttention(
-      sessionsByProject,
-      deletingSessionIds,
-      readSeqs,
-    )
+    const summary = summarizeDockAttention(lists, deletingSessionIds, readSeqs)
     const update = {
       badgeCount: dockBadge ? summary.attentionCount : 0,
       waitingSessionIds: dockBounce ? summary.waitingSessionIds : [],
@@ -96,7 +93,7 @@ export function PreferencesEffects() {
     if (key === lastDockKeyRef.current) return
     lastDockKeyRef.current = key
     dock.setAttention(update)
-  }, [deletingSessionIds, dockBadge, dockBounce, readSeqs, sessionsByProject])
+  }, [deletingSessionIds, dockBadge, dockBounce, readSeqs, lists])
   useEffect(() => {
     return () => {
       if (lastDockKeyRef.current === undefined) return

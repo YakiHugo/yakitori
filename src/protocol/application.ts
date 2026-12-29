@@ -484,6 +484,8 @@ export type ApiSessionSummary = Readonly<{
   seq: number
   createdAt: string
   updatedAt: string
+  // Orders the sidebar independently of model output and metadata changes.
+  sidebarAt?: string
   title?: string
   goal?: ThreadGoal
   // True while a Turn is running in this Session.

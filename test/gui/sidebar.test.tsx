@@ -25,7 +25,10 @@ import type {
   ApiSessionSummary,
   ApiSubscriptionSummary,
 } from "../../src/server/protocol.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 function project(
@@ -207,9 +210,9 @@ describe("sidebar", () => {
     setTestRendererState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
-      sessionsByProject: {
+      ...sidebarFixture({
         project_1: { sessions: [session("session_1", "fix the thing")] },
-      },
+      }),
       deleteSession,
     })
     const user = userEvent.setup()
@@ -237,7 +240,7 @@ describe("sidebar", () => {
     setTestRendererState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
-      sessionsByProject: {
+      ...sidebarFixture({
         project_1: {
           sessions: [
             session("idle", "Idle"),
@@ -256,7 +259,7 @@ describe("sidebar", () => {
             session("draft", "Draft"),
           ],
         },
-      },
+      }),
       deleteSession,
       changeSidebar,
     })
@@ -331,11 +334,11 @@ it("moves a conversation through a keyboard-accessible section submenu", async (
     projects: [project("project_1", "yakitori")],
     currentProject: "project_1",
     sidebar: { sections: [{ id: "section_work", name: "Work" }], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       project_1: { sessions: [session("session_1", "My conversation")] },
       "sidebar:section:pinned": { sessions: [] },
       "sidebar:section:section_work": { sessions: [] },
-    },
+    }),
     changeSidebar,
   })
   const user = userEvent.setup()

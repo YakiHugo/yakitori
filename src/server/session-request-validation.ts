@@ -29,7 +29,7 @@ import {
   invalidInput,
 } from "./thread-handler-errors.ts"
 import type { SessionCreateDefaults } from "./session-handler-contract.ts"
-const sessionListOrder = "updated_at_desc"
+const sessionListOrder = "sidebar_at_desc"
 const maxCancelReasonLength = 512
 
 export function requireCreateSessionRequest(input: unknown) {
@@ -606,7 +606,7 @@ export function encodeSessionListCursor(
       sectionId,
       order:
         typeof sectionId === "string"
-          ? "section_position_asc"
+          ? "section_position_asc_sidebar_at_desc"
           : sessionListOrder,
       limit,
       anchor,
@@ -662,7 +662,7 @@ export function decodeSessionListCursor(
     payload.resource === "sessions" &&
     payload.order ===
       (typeof sectionId === "string"
-        ? "section_position_asc"
+        ? "section_position_asc_sidebar_at_desc"
         : sessionListOrder) &&
     payload.limit === limit &&
     payload.workingDirectory === workingDirectory &&

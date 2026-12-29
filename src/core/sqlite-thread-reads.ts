@@ -74,7 +74,7 @@ export abstract class SqliteThreadReads {
     if (!stored) return this.indexes.history.readSummary(id)
     return {
       ...stored.metadata,
-      ...advanceThreadStatus({}, stored.rollout),
+      ...advanceThreadStatus({}, stored.rollout, stored.metadata),
       seq: stored.rollout.at(-1)?.seq ?? 0,
     }
   }
@@ -82,7 +82,7 @@ export abstract class SqliteThreadReads {
     const draft = this.staged.get(id)
     if (draft) {
       const metadata = await this.readThreadMetadata(id)
-      return metadata && { ...metadata, seq: 0 }
+      return metadata && { ...metadata, sidebarAt: metadata.createdAt, seq: 0 }
     }
     return this.readThreadSummary(id)
   }

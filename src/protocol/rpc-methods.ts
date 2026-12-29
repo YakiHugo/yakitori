@@ -77,6 +77,7 @@ import type {
 } from "./model-routing.ts"
 import type { AssetRpcParams, AssetRpcResponses } from "./asset-access.ts"
 import type { ChatGPTRpcParams, ChatGPTRpcResponses } from "./rpc-chatgpt.ts"
+import type { WeixinRpcParams, WeixinRpcResponses } from "./weixin.ts"
 import type {
   InteractionRpcParams,
   InteractionRpcResponses,
@@ -284,6 +285,7 @@ export type RpcMethodParams = Readonly<
   AssetRpcParams &
     EngineRpcParams &
     ChatGPTRpcParams &
+    WeixinRpcParams &
     ProviderRpcParams &
     WorkspaceRpcParams &
     InteractionRpcParams &
@@ -389,6 +391,7 @@ export type RpcMethodResponses = Readonly<
   AssetRpcResponses &
     EngineRpcResponses &
     ChatGPTRpcResponses &
+    WeixinRpcResponses &
     ProviderRpcResponses &
     WorkspaceRpcResponses &
     InteractionRpcResponses &

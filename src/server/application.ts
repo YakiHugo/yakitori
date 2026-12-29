@@ -34,7 +34,9 @@ import {
   sessionQueueChangedMethod,
   sessionsActivityMethod,
   sidebarChangedMethod,
+  weixinChangedMethod,
 } from "../protocol/rpc-wire.ts"
+import type { WeixinCapabilityMode } from "../protocol/weixin.ts"
 import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
 import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
 import { createLocalSkillsSource } from "../runtime/extensions/skills.ts"
@@ -110,6 +112,10 @@ import {
   createElicitationBroker,
   createSessionInteractions,
 } from "./user-interactions.ts"
+import {
+  createWeixinService,
+  type WeixinService,
+} from "./weixin/weixin-service.ts"
 
 const defaultMateProfile = {
   instructions:
@@ -134,6 +140,7 @@ export type YakitoriApplication = {
   setRuntimeLockMode(mode: RuntimeLockMode): Promise<void>
   readonly goals: SessionGoalService
   readonly handlers: ServerHandlers
+  readonly weixin: WeixinService
   readonly mateKernel: MateKernel
   readonly appStateDatabasePath: string
   readonly projectStore: ProjectStore
@@ -198,6 +205,10 @@ export async function createYakitoriApplication(
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let computerPreview: ComputerPreviewService | undefined
+  let weixinServiceForCleanup: WeixinService | undefined
+  let resolveWeixinCapabilityPolicy:
+    | ((sessionId: string) => WeixinCapabilityMode | undefined)
+    | undefined
   let publishActivity: (() => void) | undefined
   const elicitations = createElicitationBroker((sessionId) => {
     publishActivity?.()
@@ -697,6 +708,8 @@ export async function createYakitoriApplication(
       mcpCatalog,
       sessionConfigurationPublishers,
       sessionTitle,
+      resolveSessionCapabilityPolicy: (sessionId) =>
+        resolveWeixinCapabilityPolicy?.(sessionId),
     })
     threadManager = new ThreadManager({
       store: threadStore,
@@ -841,6 +854,22 @@ export async function createYakitoriApplication(
       handlers,
       elicitations,
     )
+    const weixin = createWeixinService({
+      directory: join(rootDir, "weixin"),
+      handlers,
+      threadStore,
+      eventHub,
+      onCapabilityPolicyChanged: async (sessionId) => {
+        await threadManager.closeThread(sessionId)
+      },
+      notifyChanged: () => broadcastNotification(weixinChangedMethod, {}),
+      log,
+      botAgent: serverUserAgent,
+      ...(options.weixin === undefined ? {} : options.weixin),
+    })
+    weixinServiceForCleanup = weixin
+    resolveWeixinCapabilityPolicy = (sessionId) =>
+      weixin.resolveSessionCapabilityPolicy(sessionId)
     const mcp = createMcpService({
       oauth: mcpOAuth,
       managers: mcpManagers,
@@ -982,6 +1011,7 @@ export async function createYakitoriApplication(
     return {
       desktopActivity: readActivity,
       async beginDesktopShutdown() {
+        weixin.beginShutdown()
         threadManager.beginShutdown()
         await Promise.all([coordinator.queuedItems.close(), goalRuntime.stop()])
       },
@@ -993,6 +1023,7 @@ export async function createYakitoriApplication(
       },
       goals: sessionGoals,
       handlers,
+      weixin,
       mateKernel,
       appStateDatabasePath: join(sessionStoreRoot, "sessions.sqlite"),
       projectStore,
@@ -1023,6 +1054,7 @@ export async function createYakitoriApplication(
           previewModel,
           providerConfiguration,
           chatgpt: chatGPTConnections,
+          weixin,
           subscriptionUsage,
           userConfig: routedUserConfig,
           clientState: clientStateStore,
@@ -1062,6 +1094,7 @@ export async function createYakitoriApplication(
           previewModel,
           providerConfiguration,
           chatgpt: chatGPTConnections,
+          weixin,
           subscriptionUsage,
           userConfig: routedUserConfig,
           clientState: clientStateStore,
@@ -1104,6 +1137,7 @@ export async function createYakitoriApplication(
           goals,
           engines,
           providerRegistry,
+          weixinServiceForCleanup,
         )
         await closePromise
       },
@@ -1121,6 +1155,7 @@ export async function createYakitoriApplication(
         goals,
         engines,
         providerRuntime?.providerRegistry,
+        weixinServiceForCleanup,
       )
     } catch (cleanupError) {
       throw new AggregateError(
@@ -1151,8 +1186,14 @@ async function closeApplicationResources(
   goals?: GoalRuntime,
   engines?: EngineRegistry,
   providers?: ProviderRegistry,
+  weixin?: WeixinService,
 ): Promise<void> {
   const errors: unknown[] = []
+  try {
+    await weixin?.close()
+  } catch (error) {
+    errors.push(error)
+  }
   try {
     await engines?.close()
   } catch (error) {

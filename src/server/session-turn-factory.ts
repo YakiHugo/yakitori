@@ -7,6 +7,7 @@ import { settleTaskResources } from "../core/session-task.ts"
 import type { createRolloutAssets } from "../core/rollout-assets.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
 import { mcpStatusChangedMethod } from "../protocol/rpc-wire.ts"
+import type { WeixinCapabilityMode } from "../protocol/weixin.ts"
 import {
   type AgentModelOverrides,
   AgentModelSelectionError,
@@ -88,6 +89,7 @@ export function createSessionTurnFactory({
   mcpCatalog,
   sessionConfigurationPublishers,
   sessionTitle,
+  resolveSessionCapabilityPolicy,
 }: {
   options: YakitoriApplicationOptions
   workspace: string
@@ -118,6 +120,9 @@ export function createSessionTurnFactory({
   mcpCatalog: McpCatalog
   sessionConfigurationPublishers: Map<string, () => Promise<void>>
   sessionTitle: ReturnType<typeof createSessionTitleGenerator> | undefined
+  resolveSessionCapabilityPolicy?: (
+    sessionId: string,
+  ) => WeixinCapabilityMode | undefined
 }) {
   const log = options.log ?? ((message: string) => console.error(message))
   const createTrustedTools = (
@@ -167,6 +172,10 @@ export function createSessionTurnFactory({
   })
   return async (stored: StoredThread): Promise<SessionTaskRunner> => {
     const sideConversation = stored.metadata.placement === "side"
+    const capabilityPolicy = resolveSessionCapabilityPolicy?.(
+      stored.metadata.id,
+    )
+    const restrictedChannel = capabilityPolicy !== undefined
     const workingDirectory = stored.metadata.workingDirectory ?? workspace
     const configRoot = await resolveProjectConfigRoot(
       projectStore,
@@ -205,34 +214,51 @@ export function createSessionTurnFactory({
     )
     let activeComputerTurn: ComputerUseOwner | undefined
     const activeNonInteractiveTurns = new Set<string>()
-    const toolRegistry = createToolRegistry([
-      ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
-        ({ toolName: { name } }) => {
-          if (name === "create_visualization") return !isSubagentThread(stored)
-          return (
-            (name !== "request_user_input_async" &&
-              name !== "create_thread" &&
-              name !== "configure_model_sources") ||
-            (!sideConversation && !isSubagentThread(stored))
-          )
-        },
-      ),
-      ...(desktopBrowser
-        ? [
-            createBrowserInspectTool(desktopBrowser),
-            createBrowserActTool(desktopBrowser),
-            createBrowserWaitTool(desktopBrowser),
-          ]
-        : []),
-    ], { shellHasRipgrep: shellRipgrep !== undefined })
-    const xSearch = createXSearchPlugin({
-      registry: toolRegistry,
-      userConfig: sessionUserConfig,
-      store: threadStore,
-      sessionId: stored.metadata.id,
-    })
+    const READ_ONLY_CHANNEL_TOOLS = new Set(["read_file", "grep", "glob"])
+    const toolRegistry = createToolRegistry(
+      capabilityPolicy === "chat_only"
+        ? []
+        : capabilityPolicy === "read_only"
+          ? createDefaultTools({
+              userShellEnv: sessionShellEnv,
+              includeMultiAgent: false,
+              execCommandLog: log,
+            }).filter(({ toolName: { name } }) =>
+              READ_ONLY_CHANNEL_TOOLS.has(name),
+            )
+          : [
+              ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
+                ({ toolName: { name } }) => {
+                  if (name === "create_visualization")
+                    return !isSubagentThread(stored)
+                  return (
+                    (name !== "request_user_input_async" &&
+                      name !== "create_thread" &&
+                      name !== "configure_model_sources") ||
+                    (!sideConversation && !isSubagentThread(stored))
+                  )
+                },
+              ),
+              ...(desktopBrowser
+                ? [
+                    createBrowserInspectTool(desktopBrowser),
+                    createBrowserActTool(desktopBrowser),
+                    createBrowserWaitTool(desktopBrowser),
+                  ]
+                : []),
+            ],
+      { shellHasRipgrep: shellRipgrep !== undefined },
+    )
+    const xSearch = restrictedChannel
+      ? undefined
+      : createXSearchPlugin({
+          registry: toolRegistry,
+          userConfig: sessionUserConfig,
+          store: threadStore,
+          sessionId: stored.metadata.id,
+        })
     const mcpExtension =
-      options.mcp === false
+      options.mcp === false || restrictedChannel
         ? undefined
         : createMcpExtension({
             registry: toolRegistry,
@@ -328,11 +354,29 @@ export function createSessionTurnFactory({
     let hookRunner: ReturnType<typeof createHookRunner> | undefined
     try {
       hookRunner =
-        sessionConfiguration.hooks === undefined
+        restrictedChannel || sessionConfiguration.hooks === undefined
           ? undefined
           : createHookRunner(sessionConfiguration.hooks)
+      const channelInstructions =
+        capabilityPolicy === "chat_only"
+          ? {
+              id: "weixin-chat-only",
+              revision: "1",
+              text: "You are replying to the user via their personal WeChat channel. Local workspace tools, shell commands, browser/computer automation, and MCP servers are disabled for this session. Keep responses concise and easy to read in WeChat.",
+            }
+          : capabilityPolicy === "read_only"
+            ? {
+                id: "weixin-read-only",
+                revision: "1",
+                text: "You are replying to the user via their personal WeChat channel with read-only workspace access (read_file, grep, glob). File edits, shell commands, browser/computer automation, and MCP servers are disabled for this session. Keep responses concise and easy to read in WeChat.",
+              }
+            : undefined
       processor = createTurnProcessor({
-        ...(options.skills === undefined ? {} : { skills: options.skills }),
+        ...(restrictedChannel
+          ? { skills: false }
+          : options.skills === undefined
+            ? {}
+            : { skills: options.skills }),
         skillsSource,
         ...(sideConversation
           ? {
@@ -342,13 +386,21 @@ export function createSessionTurnFactory({
                 text: "Answer the new side conversation request. Treat inherited material as reference. Make changes only when explicitly requested in this conversation. Do not delegate to subagents.",
               },
             }
-          : {}),
+          : channelInstructions !== undefined
+            ? { additionalInstructions: channelInstructions }
+            : {}),
         prepareStepExtensions: async (signal) => {
           const snapshot = await sessionUserConfig.readSnapshot({
             cwd: workingDirectory,
           })
           publishedConfiguration = snapshot.configuration
-          await xSearch.prepare(snapshot)
+          await xSearch?.prepare(snapshot)
+          if (restrictedChannel) {
+            return {
+              ...snapshot.configuration,
+              skillMcpServers: [],
+            }
+          }
           const servers = resolveSessionMcpServers(snapshot, workingDirectory)
           return {
             ...snapshot.configuration,
@@ -434,7 +486,7 @@ export function createSessionTurnFactory({
                 isSubagent: isSubagentThread(stored),
               },
             }),
-        ...(sideConversation
+        ...(sideConversation || restrictedChannel
           ? {}
           : {
               agentControl: agentRuntime.registerThread(
@@ -451,7 +503,7 @@ export function createSessionTurnFactory({
                 source: import("../protocol/asset-types.ts").RolloutAssetReference,
               ) => rolloutAssetUrl(source, assetBaseUrl),
             }),
-        approvalPolicy,
+        approvalPolicy: restrictedChannel ? "auto_file_tools" : approvalPolicy,
         onOperationalFailure: (failure) => {
           reportOperationalFailure(reporter, {
             component: "turn-processor",

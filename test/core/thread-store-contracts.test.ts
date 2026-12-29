@@ -966,7 +966,7 @@ describe("SqliteThreadStore", () => {
     })
   })
 
-  it("serializes asset creation with deletion and cannot revive a bundle", async () => {
+  it("publishes independent tool logs while deletion waits for all admitted writes", async () => {
     const root = await createRoot()
     const store = await openTestSqliteThreadStore(root)
     const rolloutId = "thread_asset_race"
@@ -974,13 +974,21 @@ describe("SqliteThreadStore", () => {
     await store.shutdownThread(rolloutId)
     const entered = deferred<void>()
     const release = deferred<void>()
+    let blockFirst = true
     const assets = createRolloutAssets(root, {
-      withMutationLease: (candidate, mutate) =>
-        store.withRolloutAssetMutation(candidate, async () => {
-          entered.resolve()
-          await release.promise
-          return mutate()
-        }),
+      withMutationLease: (candidate, mutate, toolDirectory) =>
+        store.withRolloutAssetMutation(
+          candidate,
+          async () => {
+            if (blockFirst) {
+              blockFirst = false
+              entered.resolve()
+              await release.promise
+            }
+            return mutate()
+          },
+          toolDirectory,
+        ),
     })
 
     const preparing = assets.saveToolFile(
@@ -990,9 +998,35 @@ describe("SqliteThreadStore", () => {
       new Uint8Array(),
     )
     await entered.promise
+    const sibling = assets.saveToolFile(
+      rolloutId,
+      "call_sibling",
+      "stdout.log",
+      Buffer.from("sibling"),
+    )
+    const conflict = assets
+      .saveToolFile(
+        rolloutId,
+        "call_race",
+        "stdout.log",
+        Buffer.from("collision"),
+      )
+      .catch((cause: unknown) => cause)
     const deleting = store.deleteThread(rolloutId)
-    release.resolve()
+    try {
+      await expect
+        .poll(() => readdir(join(root, "files", rolloutId, "tools")))
+        .toContain("call_sibling")
+      expect(await assets.read((await sibling).reference)).toEqual(
+        Buffer.from("sibling"),
+      )
+    } finally {
+      release.resolve()
+    }
     const prepared = await preparing
+    expect(await conflict).toMatchObject({
+      message: "A different rollout asset already exists at this path.",
+    })
     await deleting
 
     await expect(assets.read(prepared.reference)).rejects.toMatchObject({

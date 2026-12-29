@@ -159,6 +159,7 @@ export type EngineSessionSummary = Readonly<{
   sideChats?: readonly ApiSideChatSummary[]
   createdAt: number
   updatedAt: number
+  sidebarAt?: number
   revision?: number
   activity?: EngineSessionActivity
 }>

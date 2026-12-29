@@ -1,9 +1,10 @@
+import { create } from "zustand"
 import {
   compareRecentSessions,
   compareSectionSessions,
+  sidebarTime,
   type SessionOrderKey,
 } from "../../shared/session-order.ts"
-import { create } from "zustand"
 import type {
   ApiProject,
   ApiSessionDetail,
@@ -12,6 +13,7 @@ import type {
 import type { EngineSessionSummary } from "../../protocol/engine.ts"
 import {
   getClientState,
+  readActiveSessionRecord,
   setClientState,
   subscribeClientState,
 } from "./client-state-store.ts"
@@ -53,19 +55,70 @@ export function sessionListKey(
       : `sidebar:section:${filter.sectionId}`
 }
 
-export type ProjectSessionList = Readonly<{
-  sessions: WorkbenchSession[]
+type PageStatus = Readonly<{
   // Set on a list created by selection, creation or an initial read, until
   // the first accepted workbench/list response supplies its page and cursor.
   initialPagePending?: true
   nextCursor?: string
+  revealedId?: string
   loading?: boolean
   error?: string
 }>
+export type ProjectSessionList = PageStatus &
+  Readonly<{ sessions: WorkbenchSession[] }>
+export type SidebarPage = PageStatus &
+  Readonly<{
+    ids: readonly string[]
+    // The cursor's slot stays fixed even when that row moves or disappears.
+    boundary?: SessionOrderKey
+  }>
+type SidebarCatalog = {
+  sessionsById: ReadonlyMap<string, WorkbenchSession>
+  sessionPages: Record<string, SidebarPage>
+}
 
-export function needsInitialSessionPage(
-  list: ProjectSessionList | undefined,
-): boolean {
+function requireRow(
+  rows: SidebarCatalog["sessionsById"],
+  id: string,
+): WorkbenchSession {
+  const row = rows.get(id)
+  if (!row) throw new Error(`Missing sidebar session ${id}`)
+  return row
+}
+
+// Rendered lists share immutable row references. Selectors must also return a
+// stable array when only unrelated state (e.g. a disclosure) changed.
+const listViews = new WeakMap<
+  SidebarCatalog["sessionPages"],
+  {
+    rows: SidebarCatalog["sessionsById"]
+    lists: Record<string, ProjectSessionList>
+  }
+>()
+export function sidebarLists({
+  sessionPages,
+  sessionsById,
+}: SidebarCatalog): Record<string, ProjectSessionList> {
+  const previous = listViews.get(sessionPages)
+  if (previous?.rows === sessionsById) return previous.lists
+  const lists = Object.fromEntries(
+    Object.entries(sessionPages).map(([key, { ids, ...page }]) => {
+      const sessions = ids.map((id) => requireRow(sessionsById, id))
+      const old = previous?.lists[key]
+      if (
+        old &&
+        old.sessions.length === sessions.length &&
+        sessions.every((row, index) => old.sessions[index] === row)
+      )
+        return [key, old]
+      return [key, { ...page, sessions }]
+    }),
+  )
+  listViews.set(sessionPages, { rows: sessionsById, lists })
+  return lists
+}
+
+export function needsInitialSessionPage(list: PageStatus | undefined): boolean {
   return (
     list === undefined ||
     (list.initialPagePending === true &&
@@ -74,14 +127,13 @@ export function needsInitialSessionPage(
   )
 }
 
-type SidebarData = {
+type SidebarData = SidebarCatalog & {
   sidebar: SessionSidebar
   collapsedSections: Record<string, boolean>
   projects: ApiProject[]
   // Last project-list load failure; the sidebar keeps the last good list and
   // shows a retry note while this is set.
   projectsError: string | undefined
-  sessionsByProject: Record<string, ProjectSessionList>
   // The Project new sessions are created in (entity-based since the C8-D2
   // cutover); follows the last clicked project or selected session.
   currentProject: string | undefined
@@ -99,6 +151,11 @@ export type SidebarStore = SidebarData & {
   setActivityView(open: boolean): void
   toggleActivityView(): void
   applyEngineSummary(summary: EngineSessionSummary): void
+  applySessionSummary(summary: ApiSessionSummary): void
+  applySessionProgress(session: ApiSessionSummary): void
+  applySessionActivity(active: ReadonlySet<string>): void
+  resetSessionRow(id: string): void
+  revealSession(session: WorkbenchSession, created?: boolean): void
   removeSessionFromLists(sessionId: string): void
   runSessionDelete(
     sessionId: string,
@@ -143,16 +200,18 @@ export function createInitialSidebarState(): SidebarData {
     collapsedSections: initialCollapsedFlags("collapsedSections"),
     projects: [],
     projectsError: undefined,
-    sessionsByProject: {},
+    sessionPages: {},
+    sessionsById: new Map(),
     currentProject: undefined,
     collapsedProjects: initialCollapsedFlags("collapsedProjects"),
     activityView: getClientState("sidebarActivityView") === "true",
     deletingSessionIds: new Set(),
   }
 }
-type NavigationSnapshot = Pick<SidebarData, "sidebar" | "sessionsByProject"> & {
-  selectedSession: ApiSessionDetail | undefined
-}
+type NavigationSnapshot = SidebarCatalog &
+  Pick<SidebarData, "sidebar"> & {
+    selectedSession: ApiSessionDetail | undefined
+  }
 function replaceProject(
   projects: readonly ApiProject[],
   updated: ApiProject,
@@ -217,55 +276,35 @@ function projectSidebarSession(
   sidebar: SessionSidebar,
   sessionId: string,
   cachedSession?: WorkbenchSession,
-): Pick<SidebarData, "sidebar"> &
-  Partial<Pick<SidebarData, "sessionsByProject">> {
+): Pick<SidebarData, "sidebar"> & Partial<SidebarCatalog> {
   const session = findCachedSession(state, sessionId) ?? cachedSession
   if (session === undefined) return { sidebar }
-  const projected = withSidebarPresentation(session, sidebar)
-  const sessionsByProject = Object.fromEntries(
-    Object.entries(state.sessionsByProject).map(([key, list]) => [
-      key,
-      insertWorkbenchRow(list, key, projected, sidebar),
-    ]),
-  )
-  return { sidebar, sessionsByProject }
-}
-
-function insertWorkbenchRow(
-  list: ProjectSessionList,
-  key: string,
-  row: WorkbenchSession,
-  sidebar?: SessionSidebar,
-): ProjectSessionList {
-  const sessions = list.sessions
-    .filter((other) => other.id !== row.id)
-    .map((other) => (sidebar ? withSidebarPresentation(other, sidebar) : other))
-  // The opaque cursor belongs to the last row as originally displayed.
-  const anchor = list.sessions.at(-1)
-  if (
-    sessionMatchesList(row, key) &&
-    (!list.nextCursor ||
-      !anchor ||
-      compareSidebarSessions(key, row, anchor) <= 0)
-  )
-    sessions.push(row)
-  sessions.sort((left, right) => compareSidebarSessions(key, left, right))
-  return { ...list, sessions }
+  const changed = [withSidebarPresentation(session, sidebar)]
+  // Moving one item may renumber other members of a sparse section.
+  for (const row of state.sessionsById.values()) {
+    if (row.id === sessionId) continue
+    const entry = sidebar.entries[row.id]
+    if (
+      (row.archived ?? false) !== (entry?.archived ?? false) ||
+      row.sectionId !== entry?.sectionId ||
+      row.sectionPosition !== entry?.sectionPosition ||
+      (entry?.title !== undefined && row.title !== entry.title)
+    )
+      changed.push(withSidebarPresentation(row, sidebar))
+  }
+  return { sidebar, ...projectRows(state, changed) }
 }
 
 export function findCachedSession(
   state: NavigationSnapshot,
   sessionId: string,
 ): WorkbenchSession | undefined {
-  for (const list of Object.values(state.sessionsByProject)) {
-    const session = list.sessions.find(
-      (candidate) => candidate.id === sessionId,
-    )
-    if (session !== undefined) return session
-  }
-  return state.selectedSession?.id === sessionId
-    ? state.selectedSession
-    : undefined
+  return (
+    state.sessionsById.get(sessionId) ??
+    (state.selectedSession?.id === sessionId
+      ? state.selectedSession
+      : undefined)
+  )
 }
 
 export function withSidebarPresentation<T extends WorkbenchSession>(
@@ -288,27 +327,16 @@ export function projectGoal(
   state: NavigationSnapshot,
   sessionId: string,
   goal: ThreadGoal | null,
-): Pick<NavigationSnapshot, "selectedSession" | "sessionsByProject"> {
-  const update = <T extends ApiSessionSummary>(session: T): T => {
-    if (session.id !== sessionId) return session
-    return withGoal(session, goal)
-  }
+): Pick<NavigationSnapshot, "selectedSession" | "sessionsById"> {
+  const row = findSessionSummary(state, sessionId)
   return {
     selectedSession:
-      state.selectedSession === undefined
-        ? undefined
-        : update(state.selectedSession),
-    sessionsByProject: Object.fromEntries(
-      Object.entries(state.sessionsByProject).map(([key, list]) => [
-        key,
-        {
-          ...list,
-          sessions: list.sessions.map((session) =>
-            "engineId" in session ? session : update(session),
-          ),
-        },
-      ]),
-    ),
+      state.selectedSession?.id === sessionId
+        ? withGoal(state.selectedSession, goal)
+        : state.selectedSession,
+    sessionsById: row
+      ? new Map(state.sessionsById).set(sessionId, withGoal(row, goal))
+      : state.sessionsById,
   }
 }
 
@@ -328,70 +356,61 @@ function newerTimestamp(current: string, incoming: string): string {
   return incomingMs > currentMs ? incoming : current
 }
 
-function withSidebarStatus(
+function withProgress(
   session: ApiSessionSummary,
   status: ApiSessionSummary,
 ): ApiSessionSummary {
-  if (session.rolloutId !== status.rolloutId) return status
-  const { sideChats: _sideChats, ...base } = session
   const latestCompletionSeq = Math.max(
     session.latestCompletionSeq ?? 0,
     status.latestCompletionSeq ?? 0,
   )
   return {
-    ...base,
+    ...session,
     updatedAt: newerTimestamp(session.updatedAt, status.updatedAt),
-    ...(status.title === undefined ? {} : { title: status.title }),
-    ...(status.sideChats ? { sideChats: status.sideChats } : {}),
+    ...(status.sidebarAt === undefined
+      ? {}
+      : { sidebarAt: newerTimestamp(sidebarTime(session), status.sidebarAt) }),
     seq: Math.max(session.seq, status.seq),
-    active: status.active === true,
-    ...(status.status === undefined ? {} : { status: status.status }),
     ...(latestCompletionSeq > 0 ? { latestCompletionSeq } : {}),
   }
 }
 
-function projectSessionSummary(
-  list: ProjectSessionList,
-  key: string,
-  summary: ApiSessionSummary,
-): ProjectSessionList {
-  if (summary.placement === "side") return list
-  if (list.sessions.some((session) => session.id === summary.id)) {
-    let reordered = false
-    const sessions = list.sessions.map((session) => {
-      if (session.id !== summary.id || "engineId" in session) return session
-      const next = withSidebarStatus(session, summary)
-      if (next.updatedAt !== session.updatedAt) reordered = true
-      return next
-    })
-    if (reordered && !key.startsWith("sidebar:section:")) {
-      sessions.sort((left, right) => compareSidebarSessions(key, left, right))
-    }
-    return { ...list, sessions }
+function withSidebarStatus(
+  session: ApiSessionSummary,
+  status: ApiSessionSummary,
+): ApiSessionSummary {
+  if (session.rolloutId !== status.rolloutId) return status
+  const { sideChats: _sideChats, ...base } = withProgress(session, status)
+  return {
+    ...base,
+    ...(status.title === undefined ? {} : { title: status.title }),
+    ...(status.sideChats ? { sideChats: status.sideChats } : {}),
+    active: status.active === true,
+    ...(status.status === undefined ? {} : { status: status.status }),
   }
-  const agent = summary.metadata?.agent
-  if (
-    typeof agent === "object" &&
-    agent !== null &&
-    !Array.isArray(agent) &&
-    "kind" in agent &&
-    agent.kind === "subagent"
-  )
-    return list
-  const sessions = [...list.sessions]
-  const anchor = list.sessions.at(-1)
-  if (
-    sessionMatchesList(summary, key) &&
-    (list.nextCursor === undefined ||
-      anchor === undefined ||
-      compareSidebarSessions(key, summary, anchor) <= 0)
+}
+
+function reconcilePageRow(
+  incoming: WorkbenchSession,
+  current: WorkbenchSession | undefined,
+  atRequest: WorkbenchSession | undefined,
+): WorkbenchSession {
+  if (!current) return incoming
+  if ("engineId" in current && "engineId" in incoming) {
+    const delta = (incoming.revision ?? 0) - (current.revision ?? 0)
+    if (delta !== 0) return delta > 0 ? incoming : current
+  } else if (
+    !("engineId" in current) &&
+    !("engineId" in incoming) &&
+    current.rolloutId === incoming.rolloutId
   ) {
-    sessions.push(summary)
+    // Another page or a live event can advance the row while reading.
+    // Accept newer watermarks without reverting an approval or activity.
+    if (current.seq > incoming.seq) return current
+    if (current !== atRequest && current.seq < incoming.seq)
+      return withProgress(current, incoming)
   }
-  if (sessions.length === list.sessions.length && !sessions.includes(summary))
-    return list
-  sessions.sort((left, right) => compareSidebarSessions(key, left, right))
-  return { ...list, sessions }
+  return current === atRequest ? incoming : current
 }
 
 function sessionMatchesList(session: WorkbenchSession, key: string): boolean {
@@ -405,25 +424,108 @@ function sessionMatchesList(session: WorkbenchSession, key: string): boolean {
   return session.projectId === key && session.sectionId === undefined
 }
 
-function compareSidebarSessions(
-  key: string,
-  left: SessionOrderKey,
-  right: SessionOrderKey,
-): number {
+function listOrder(key: string) {
   return key.startsWith("sidebar:section:")
-    ? compareSectionSessions(left, right)
-    : compareRecentSessions(left, right)
+    ? compareSectionSessions
+    : compareRecentSessions
+}
+
+function orderedIds(
+  key: string,
+  rows: SidebarCatalog["sessionsById"],
+  ids: Set<string>,
+) {
+  const compare = listOrder(key)
+  return [...ids].sort((a, b) =>
+    compare(requireRow(rows, a), requireRow(rows, b)),
+  )
+}
+
+// A search result or a refreshed row can still be visible in another list.
+// Release it only when the last page lets go of it.
+function replacePages(
+  previous: SidebarCatalog,
+  sessionPages: SidebarCatalog["sessionPages"],
+  sessionsById = previous.sessionsById,
+): SidebarCatalog {
+  const removed = new Set<string>()
+  for (const [key, page] of Object.entries(previous.sessionPages)) {
+    const next = sessionPages[key]
+    if (page.ids === next?.ids) continue
+    for (const id of page.ids) removed.add(id)
+  }
+  if (removed.size) {
+    for (const page of Object.values(sessionPages))
+      for (const id of page.ids) removed.delete(id)
+  }
+  if (!removed.size) return { sessionPages, sessionsById }
+  const rows = new Map(sessionsById)
+  for (const id of removed) rows.delete(id)
+  return { sessionPages, sessionsById: rows }
+}
+
+// Pages own membership and cursors. Progress only replaces a shared row.
+function projectRows(
+  state: SidebarCatalog,
+  changes: readonly WorkbenchSession[],
+  loadingKey?: string,
+): SidebarCatalog {
+  const sessionsById = new Map(state.sessionsById)
+  const moves = changes.filter((row) => {
+    sessionsById.set(row.id, row)
+    const old = state.sessionsById.get(row.id)
+    return (
+      !old ||
+      old.projectId !== row.projectId ||
+      old.archived !== row.archived ||
+      old.sectionId !== row.sectionId ||
+      old.sectionPosition !== row.sectionPosition ||
+      sidebarTime(old) !== sidebarTime(row)
+    )
+  })
+  let sessionPages = state.sessionPages
+  if (moves.length) {
+    for (const [key, page] of Object.entries(state.sessionPages)) {
+      if (key === loadingKey) continue
+      const compare = listOrder(key)
+      const boundary = page.boundary
+      let ids: Set<string> | undefined
+      let revealedId = page.revealedId
+      for (const row of moves) {
+        const old = state.sessionsById.get(row.id)
+        const matches = sessionMatchesList(row, key)
+        const present = page.ids.includes(row.id)
+        if (!matches && !present) continue
+        if (present && matches && old && compare(old, row) === 0) continue
+        const withinPage =
+          !page.nextCursor || !boundary || compare(row, boundary) <= 0
+        if (!present && !withinPage) continue
+        ids ??= new Set(page.ids)
+        if (matches && (withinPage || row.id === revealedId)) ids.add(row.id)
+        else ids.delete(row.id)
+        if (row.id === revealedId && (withinPage || !matches))
+          revealedId = undefined
+      }
+      if (!ids) continue
+      if (sessionPages === state.sessionPages)
+        sessionPages = { ...sessionPages }
+      const { revealedId: _previous, ...rest } = page
+      sessionPages[key] = {
+        ...rest,
+        ids: orderedIds(key, sessionsById, ids),
+        ...(revealedId ? { revealedId } : {}),
+      }
+    }
+  }
+  return { sessionsById, sessionPages }
 }
 
 export function findSessionSummary(
-  state: Pick<SidebarData, "sessionsByProject">,
+  state: Pick<SidebarData, "sessionsById">,
   sessionId: string,
 ): ApiSessionSummary | undefined {
-  for (const list of Object.values(state.sessionsByProject)) {
-    const found = list.sessions.find((session) => session.id === sessionId)
-    if (found !== undefined && !("engineId" in found)) return found
-  }
-  return undefined
+  const found = state.sessionsById.get(sessionId)
+  return found && !("engineId" in found) ? found : undefined
 }
 
 function initialCollapsedFlags(storageKey: string): Record<string, boolean> {
@@ -456,14 +558,12 @@ export function createSidebarRevisions() {
   const sessionListRevisions: Record<string, number> = {}
   // Snapshot identity distinguishes a later clear from an earlier null goal.
   const goalSnapshots = new Map<string, Readonly<{ goal: ThreadGoal | null }>>()
-  const summarySnapshots = new Map<string, ApiSessionSummary>()
   const summaryReadRevisions = new Map<string, number>()
 
   const unpublishedSessionIds = new Set<string>()
   return {
     sessionListRevisions,
     goalSnapshots,
-    summarySnapshots,
     summaryReadRevisions,
     unpublishedSessionIds,
     sidebarReadRevision: 0,
@@ -499,11 +599,9 @@ export function createSidebarStore(
     sessionListRevisions,
     goalSnapshots,
     unpublishedSessionIds,
-    summarySnapshots,
     summaryReadRevisions,
   } = revisions
   const { runTask } = host
-  const engineSummaries = new Map<string, EngineSessionSummary>()
   const store = create<SidebarStore>()((set, get) => {
     const snapshot = () => ({
       ...get(),
@@ -541,17 +639,17 @@ export function createSidebarStore(
     const confirmedProjectPins: Record<string, boolean> = {}
     const pendingProjectPins: Record<string, number> = {}
     const invalidateSessionListReads = (): void => {
-      const sessionsByProject = { ...get().sessionsByProject }
+      const sessionPages = { ...get().sessionPages }
       let changed = false
-      for (const [key, list] of Object.entries(sessionsByProject)) {
+      for (const [key, list] of Object.entries(sessionPages)) {
         sessionListRevisions[key] = (sessionListRevisions[key] ?? 0) + 1
         if (list.loading) {
           const { loading: _loading, ...settled } = list
-          sessionsByProject[key] = settled
+          sessionPages[key] = settled
           changed = true
         }
       }
-      if (changed) set({ sessionsByProject })
+      if (changed) set({ sessionPages })
     }
 
     const enqueueSidebarChange = (
@@ -698,23 +796,22 @@ export function createSidebarStore(
       },
       invalidateSessionListReads,
       removeSessionFromLists(sessionId) {
-        summarySnapshots.delete(sessionId)
         goalSnapshots.delete(sessionId)
-        engineSummaries.delete(sessionId)
+        summaryReadRevisions.delete(sessionId)
         invalidateSessionListReads()
-        set((state) => ({
-          sessionsByProject: Object.fromEntries(
-            Object.entries(state.sessionsByProject).map(([key, list]) => [
-              key,
-              {
-                ...list,
-                sessions: list.sessions.filter(
-                  (session) => session.id !== sessionId,
-                ),
-              },
-            ]),
-          ),
-        }))
+        const sessionsById = new Map(get().sessionsById)
+        sessionsById.delete(sessionId)
+        const sessionPages = { ...get().sessionPages }
+        for (const [key, page] of Object.entries(sessionPages)) {
+          if (!page.ids.includes(sessionId)) continue
+          const { revealedId, ...rest } = page
+          sessionPages[key] = {
+            ...rest,
+            ids: page.ids.filter((id) => id !== sessionId),
+            ...(revealedId && revealedId !== sessionId ? { revealedId } : {}),
+          }
+        }
+        set({ sessionsById, sessionPages })
       },
       async runSessionDelete(sessionId, perform) {
         if (get().deletingSessionIds.has(sessionId)) return false
@@ -743,31 +840,118 @@ export function createSidebarStore(
         return removed
       },
       applyEngineSummary(summary) {
-        const previous = engineSummaries.get(summary.id)
+        if (summary.placement === "side") return
+        const previous = get().sessionsById.get(summary.id)
         if (
-          previous?.revision !== undefined &&
+          previous &&
+          "engineId" in previous &&
+          previous.revision !== undefined &&
           summary.revision !== undefined &&
           previous.revision > summary.revision
         )
           return
-        engineSummaries.set(summary.id, summary)
-        set((state) => {
-          const row = withSidebarPresentation(
-            externalWorkbenchSession(summary),
-            state.sidebar,
+        const row = withSidebarPresentation(
+          externalWorkbenchSession(summary),
+          get().sidebar,
+        )
+        set(projectRows(get(), [row]))
+      },
+      applySessionSummary(summary) {
+        const agent = summary.metadata?.agent
+        if (
+          summary.placement === "side" ||
+          (typeof agent === "object" &&
+            agent !== null &&
+            !Array.isArray(agent) &&
+            "kind" in agent &&
+            agent.kind === "subagent")
+        )
+          return
+        const current = findSessionSummary(get(), summary.id)
+        const row = current ? withSidebarStatus(current, summary) : summary
+        set(projectRows(get(), [row]))
+      },
+      applySessionProgress(detail) {
+        const row = findSessionSummary(get(), detail.id)
+        if (!row || row.rolloutId !== detail.rolloutId || detail.seq <= row.seq)
+          return
+        // The stream advances watermarks. Activity and permission transitions
+        // come from the navigation feed, even for parked streams.
+        set(projectRows(get(), [withProgress(row, detail)]))
+      },
+      applySessionActivity(active) {
+        const changes: ApiSessionSummary[] = []
+        for (const row of get().sessionsById.values()) {
+          if ("engineId" in row) continue
+          const next = active.has(row.id)
+          if ((row.active ?? false) === next) continue
+          changes.push({
+            ...row,
+            active: next,
+            ...(next && row.status !== "waiting"
+              ? { status: "working" }
+              : row.status === "working"
+                ? { status: "idle" }
+                : {}),
+          })
+        }
+        if (changes.length) set(projectRows(get(), changes))
+      },
+      resetSessionRow(id) {
+        const row = findSessionSummary(get(), id)
+        if (!row) return
+        const {
+          active: _active,
+          status: _status,
+          latestCompletionSeq: _completion,
+          ...retained
+        } = row
+        set(projectRows(get(), [{ ...retained, seq: 0 }]))
+      },
+      revealSession(summary, created = false) {
+        const state = get()
+        const row = state.sessionsById.get(summary.id) ?? summary
+        if (row.placement === "side") return
+        const owner = sessionListKey(row.projectId, row)
+        const sessionsById = state.sessionsById.has(row.id)
+          ? state.sessionsById
+          : new Map(state.sessionsById).set(row.id, row)
+        const sessionPages = { ...state.sessionPages }
+        sessionPages[owner] ??= { initialPagePending: true, ids: [] }
+        let changed = false
+        for (const [key, page] of Object.entries(sessionPages)) {
+          const matches = sessionMatchesList(row, key)
+          const { revealedId, ...rest } = page
+          if (!matches && !revealedId) continue
+          if (
+            !created &&
+            (!revealedId || revealedId === row.id) &&
+            page.ids.includes(row.id)
           )
-          return {
-            sessionsByProject: Object.fromEntries(
-              Object.entries(state.sessionsByProject).map(([key, list]) => [
-                key,
-                insertWorkbenchRow(list, key, row),
-              ]),
-            ),
+            continue
+          changed = true
+          const ids = new Set(page.ids)
+          if (revealedId) ids.delete(revealedId)
+          const reveal =
+            matches &&
+            !created &&
+            !ids.has(row.id) &&
+            (page.initialPagePending ||
+              (page.nextCursor &&
+                (!page.boundary || listOrder(key)(row, page.boundary) > 0)))
+          if (matches) ids.add(row.id)
+          if (matches && created)
+            sessionListRevisions[key] = (sessionListRevisions[key] ?? 0) + 1
+          sessionPages[key] = {
+            ...rest,
+            ids: orderedIds(key, sessionsById, ids),
+            ...(reveal ? { revealedId: row.id } : {}),
+            ...(matches && created ? { loading: false } : {}),
           }
-        })
+        }
+        if (changed) set(replacePages(state, sessionPages, sessionsById))
       },
       subscribeToNavigation(client) {
-        engineSummaries.clear()
         client.subscribeToEngineSummaries((summary) => {
           if (getAppRpcClient(host.read().apiBase) === client)
             get().applyEngineSummary(summary)
@@ -802,17 +986,7 @@ export function createSidebarStore(
                 const summary =
                   goal === undefined ? response : withGoal(response, goal.goal)
                 host.confirmBackgroundRollout(summary)
-                summarySnapshots.set(sessionId, summary)
-                set((state) => ({
-                  sessionsByProject: Object.fromEntries(
-                    Object.entries(state.sessionsByProject).map(
-                      ([key, list]) => [
-                        key,
-                        projectSessionSummary(list, key, summary),
-                      ],
-                    ),
-                  ),
-                }))
+                get().applySessionSummary(summary)
                 if (summary.active && summary.placement !== "side")
                   host.activeSessionDiscovered(sessionId)
               },
@@ -855,25 +1029,34 @@ export function createSidebarStore(
       loadSessions: async (projectId, input = {}) => {
         const apiBase = host.read().apiBase
         const goalsAtRequest = new Map(goalSnapshots)
-        const summariesAtRequest = new Map(summarySnapshots)
-        const engineSummariesAtRequest = new Map(engineSummaries)
+        const rowsAtRequest = get().sessionsById
         const key = sessionListKey(projectId, input)
         const requestRevision = (sessionListRevisions[key] ?? 0) + 1
         sessionListRevisions[key] = requestRevision
         const isCurrent = () =>
           sessionListRevisions[key] === requestRevision &&
+          get().sessionPages[key] !== undefined &&
           host.read().apiBase === apiBase
-        const cursor = input.append
-          ? get().sessionsByProject[key]?.nextCursor
-          : undefined
+        const page = get().sessionPages[key]
+        let cursor = input.append ? page?.nextCursor : undefined
+        // A refresh replaces the visible range, not just its first page.
+        const pageCount = input.append
+          ? 1
+          : Math.max(
+              1,
+              Math.ceil(
+                ((page?.ids.length ?? 0) - (page?.revealedId ? 1 : 0)) /
+                  sidebarSessionPageSize,
+              ),
+            )
         set((state) => {
-          const { error: _error, ...list } = state.sessionsByProject[key] ?? {
+          const { error: _error, ...list } = state.sessionPages[key] ?? {
             initialPagePending: true,
-            sessions: [],
+            ids: [],
           }
           return {
-            sessionsByProject: {
-              ...state.sessionsByProject,
+            sessionPages: {
+              ...state.sessionPages,
               [key]: { ...list, loading: true },
             },
           }
@@ -881,22 +1064,34 @@ export function createSidebarStore(
         let applied = false
         const completed = await runTask(
           async () => {
-            const response = await getAppRpcClient(apiBase).request(
-              "workbench/list",
-              {
-                limit: sidebarSessionPageSize,
-                ...(input.archived ? { archived: true } : {}),
-                ...(input.sectionId === undefined
-                  ? projectId === undefined
-                    ? {}
-                    : { sectionId: null }
-                  : { sectionId: input.sectionId }),
-                ...(cursor === undefined ? {} : { cursor }),
-                ...(projectId === undefined ? {} : { projectId }),
-              },
-            )
-            if (!isCurrent()) return
-            const sessions = response.sessions.map((session) => {
+            const incoming: WorkbenchSession[] = []
+            for (let index = 0; index < pageCount; index++) {
+              const response = await getAppRpcClient(apiBase).request(
+                "workbench/list",
+                {
+                  limit: sidebarSessionPageSize,
+                  ...(input.archived ? { archived: true } : {}),
+                  ...(input.sectionId === undefined
+                    ? projectId === undefined
+                      ? {}
+                      : { sectionId: null }
+                    : { sectionId: input.sectionId }),
+                  ...(cursor === undefined ? {} : { cursor }),
+                  ...(projectId === undefined ? {} : { projectId }),
+                },
+              )
+              if (!isCurrent()) return
+              incoming.push(...response.sessions)
+              cursor = response.nextCursor
+              if (!cursor) break
+            }
+            const state = get()
+            const sessions = incoming.map((raw) => {
+              const session = reconcilePageRow(
+                raw,
+                state.sessionsById.get(raw.id),
+                rowsAtRequest.get(raw.id),
+              )
               const latestGoal = goalSnapshots.get(session.id)
               return !("engineId" in session) &&
                 latestGoal !== undefined &&
@@ -910,55 +1105,55 @@ export function createSidebarStore(
               unpublishedSessionIds.delete(session.id)
             }
             set((state) => {
-              const current = state.sessionsByProject[key]
+              const current = state.sessionPages[key]
               const { unsentSessionByProject, selection } = host.read()
               const unsentIds = new Set(Object.values(unsentSessionByProject))
-              const pageIds = new Set(sessions.map((session) => session.id))
-              const appending = input.append && !current?.initialPagePending
-              // Search can reveal a selected row beyond the first page. Keep
-              // that row visible as the seeded list receives its actual page.
-              const revealedId =
-                current?.initialPagePending && response.nextCursor !== undefined
-                  ? selection.sessionId
-                  : undefined
-              const preserved = (current?.sessions ?? []).filter(
-                (session) =>
-                  !pageIds.has(session.id) &&
-                  (appending ||
-                    unsentIds.has(session.id) ||
-                    unpublishedSessionIds.has(session.id) ||
-                    revealedId === session.id),
+              const catalog = projectRows(state, sessions, key)
+              const ids = new Set(
+                sessions
+                  .filter((row) => sessionMatchesList(row, key))
+                  .map((row) => row.id),
               )
-              let list: ProjectSessionList = {
-                sessions: [...preserved, ...sessions],
-                ...(response.nextCursor === undefined
-                  ? {}
-                  : { nextCursor: response.nextCursor }),
+              const appending = input.append && !current?.initialPagePending
+              const selectedId =
+                selection.sessionId ?? readActiveSessionRecord()?.sessionId
+              const boundary = incoming.at(-1)
+              let revealedId: string | undefined
+              for (const id of current?.ids ?? []) {
+                if (ids.has(id)) continue
+                const row = requireRow(catalog.sessionsById, id)
+                if (!sessionMatchesList(row, key)) continue
+                if (
+                  unsentIds.has(id) ||
+                  unpublishedSessionIds.has(id) ||
+                  (appending && current?.revealedId !== id) ||
+                  (row !== rowsAtRequest.get(id) &&
+                    (!cursor ||
+                      !boundary ||
+                      listOrder(key)(row, boundary) <= 0))
+                )
+                  ids.add(id)
+                else if (id === selectedId && cursor) {
+                  ids.add(id)
+                  revealedId = id
+                }
               }
-              for (const [sessionId, summary] of summarySnapshots) {
-                if (summary !== summariesAtRequest.get(sessionId))
-                  list = projectSessionSummary(list, key, summary)
-              }
-              for (const [id, summary] of engineSummaries) {
-                if (summary !== engineSummariesAtRequest.get(id))
-                  list = insertWorkbenchRow(
-                    list,
-                    key,
-                    withSidebarPresentation(
-                      externalWorkbenchSession(summary),
-                      state.sidebar,
-                    ),
-                  )
-              }
-              return {
-                sessionsByProject: {
-                  ...state.sessionsByProject,
-                  [key]: list,
+              return replacePages(
+                state,
+                {
+                  ...catalog.sessionPages,
+                  [key]: {
+                    ids: orderedIds(key, catalog.sessionsById, ids),
+                    ...(revealedId ? { revealedId } : {}),
+                    ...(cursor ? { nextCursor: cursor } : {}),
+                    ...(cursor && boundary ? { boundary } : {}),
+                  },
                 },
-              }
+                catalog.sessionsById,
+              )
             })
             const selectedId = host.read().selection.sessionId
-            const loaded = get().sessionsByProject[key]?.sessions ?? []
+            const loaded = sidebarLists(get())[key]?.sessions ?? []
             for (const session of loaded) {
               if (
                 !("engineId" in session) &&
@@ -976,11 +1171,11 @@ export function createSidebarStore(
         )
         if (!completed && isCurrent()) {
           set((state) => ({
-            sessionsByProject: {
-              ...state.sessionsByProject,
+            sessionPages: {
+              ...state.sessionPages,
               [key]: {
-                ...state.sessionsByProject[key],
-                sessions: state.sessionsByProject[key]?.sessions ?? [],
+                ...state.sessionPages[key],
+                ids: state.sessionPages[key]?.ids ?? [],
                 loading: false,
                 error: "Could not load sessions.",
               },
@@ -1022,7 +1217,7 @@ export function createSidebarStore(
           [
             ...new Set([
               sessionListKey(get().currentProject),
-              ...Object.keys(get().sessionsByProject),
+              ...Object.keys(get().sessionPages),
             ]),
           ].map((key) =>
             key === "sidebar:archived"
@@ -1068,8 +1263,8 @@ export function createSidebarStore(
           }
           set((state) => {
             const liveIds = new Set(projects.map((project) => project.id))
-            const sessionsByProject = Object.fromEntries(
-              Object.entries(state.sessionsByProject).filter(
+            const sessionPages = Object.fromEntries(
+              Object.entries(state.sessionPages).filter(
                 ([key]) =>
                   key === allSessionsListKey ||
                   key.startsWith("sidebar:") ||
@@ -1099,7 +1294,7 @@ export function createSidebarStore(
               projects,
               projectsError: undefined,
               currentProject,
-              sessionsByProject,
+              ...replacePages(state, sessionPages),
               collapsedProjects,
             }
           })
@@ -1126,9 +1321,7 @@ export function createSidebarStore(
         persistCollapsedProjects(collapsedProjects)
         if (
           expanding &&
-          needsInitialSessionPage(
-            get().sessionsByProject[sessionListKey(projectId)],
-          )
+          needsInitialSessionPage(get().sessionPages[sessionListKey(projectId)])
         ) {
           await get().loadSessions(projectId)
         }

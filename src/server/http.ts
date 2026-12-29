@@ -39,6 +39,7 @@ import type { ServerHandlers } from "./session-handler-contract.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
 import type { SessionInteractions } from "./user-interactions.ts"
+import type { WeixinService } from "./weixin/weixin-service.ts"
 
 export type YakitoriStaticAssets = {
   readonly directory: string
@@ -47,6 +48,7 @@ export type YakitoriStaticAssets = {
 type YakitoriHttpServerCommonOptions = {
   readonly providerConfiguration?: ProviderService
   readonly chatgpt?: ChatGPTConnections
+  readonly weixin?: WeixinService
   readonly mcp?: McpService
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
@@ -165,6 +167,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
     options.messageProcessor ??
     new MessageProcessor({
       ...(options.chatgpt === undefined ? {} : { chatgpt: options.chatgpt }),
+      ...(options.weixin === undefined ? {} : { weixin: options.weixin }),
       ...(options.providerConfiguration === undefined
         ? {}
         : { providerConfiguration: options.providerConfiguration }),

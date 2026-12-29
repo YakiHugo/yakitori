@@ -18,7 +18,7 @@ import {
   type ProjectedThreadRow,
 } from "./sqlite-rollout-projection.ts"
 
-const projectionVersion = 3
+const projectionVersion = 4
 
 export class SqliteSessionProjections {
   readonly #db: DatabaseSync
@@ -152,14 +152,7 @@ export class SqliteSessionProjections {
       )
       .run(
         JSON.stringify(metadata),
-        JSON.stringify(
-          advanceThreadStatus(
-            status,
-            metadata.placement === "side"
-              ? entries.filter((entry) => entry.threadId === metadata.id)
-              : entries,
-          ),
-        ),
+        JSON.stringify(advanceThreadStatus(status, entries, metadata)),
         metadata.updatedAt,
         entries.at(-1)?.seq ?? Number(previous.seq),
         metadata.id,

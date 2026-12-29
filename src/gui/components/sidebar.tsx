@@ -23,6 +23,7 @@ import {
   allSessionsListKey,
   needsInitialSessionPage,
   sessionListKey,
+  sidebarLists,
 } from "../store/sidebar-store.ts"
 import { EngineIcon } from "./engine-icon.tsx"
 import { SidebarActivityView } from "./sidebar-activity-view.tsx"
@@ -42,29 +43,28 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   const dragging = useContext(SidebarDragKind)
   const emptyPinned = useSidebarStore((state) => {
     const list =
-      state.sessionsByProject[
-        sessionListKey(undefined, { sectionId: "pinned" })
-      ]
+      state.sessionPages[sessionListKey(undefined, { sectionId: "pinned" })]
     return (
       list !== undefined &&
       !list.initialPagePending &&
       !list.error &&
-      list.sessions.length === 0 &&
+      list.ids.length === 0 &&
       !state.projects.some((project) => project.pinned)
     )
   })
+  const activityView = useSidebarStore((state) => state.activityView)
   const showPinTarget =
-    !useSidebarStore((state) => state.activityView) &&
+    !activityView &&
     emptyPinned &&
     (dragging === "session" || dragging === "project")
-  const activityView = useSidebarStore((state) => state.activityView)
   const toggleActivityView = useSidebarStore(
     (state) => state.toggleActivityView,
   )
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
-  const deletingIds = useSidebarStore((state) => state.deletingSessionIds)
-  const hasActive =
-    !activityView && hasActiveSessions(sessionsByProject, deletingIds)
+  const hasActive = useSidebarStore(
+    (state) =>
+      !state.activityView &&
+      hasActiveSessions(sidebarLists(state), state.deletingSessionIds),
+  )
   const activityButtonLabel = activityView
     ? t("Turn off activity view")
     : hasActive
@@ -73,7 +73,9 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   const projects = useSidebarStore((state) => state.projects)
   const [showAll, setShowAll] = useState(false)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
-  const allList = sessionsByProject[allSessionsListKey]
+  const allList = useSidebarStore(
+    (state) => state.sessionPages[allSessionsListKey],
+  )
   // Boot chooses the first list after projects load. An explicit expansion
   // or an interrupted/seeded default list can request the global page here.
   const needsAllPage =
@@ -244,9 +246,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
     (state) => state.collapsedProjects[project.id] === true,
   )
   const needsPage = useSidebarStore((state) =>
-    needsInitialSessionPage(
-      state.sessionsByProject[sessionListKey(project.id)],
-    ),
+    needsInitialSessionPage(state.sessionPages[sessionListKey(project.id)]),
   )
   const projects = useSidebarStore((state) => state.projects)
   const moveProject = useSidebarStore((state) => state.moveProject)

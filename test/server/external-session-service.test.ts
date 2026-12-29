@@ -1,6 +1,9 @@
 import { DatabaseSync } from "node:sqlite"
 import { SessionDatabase } from "../../src/core/session-database.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
+import { externalWorkbenchSession } from "../../src/protocol/workbench.ts"
+import { threadMessageSubmissionId } from "../../src/runtime/thread-message-identity.ts"
+import { externalSessionCatalog } from "../../src/server/external-session-catalog.ts"
 import { createSessionStorage } from "../../src/server/session-sidebar-store.ts"
 import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
@@ -8,7 +11,7 @@ import { formatInputContext } from "../../src/shared/input-context.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type {
   EngineHistoryAccess,
@@ -18,7 +21,7 @@ import { initializeExternalSessionTables } from "../../src/server/external-sessi
 import { refreshExternalSearch } from "../../src/server/external-session-search.ts"
 import { EngineHistory } from "../../src/server/engine-history.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   type EngineAdapter,
   type EngineBinding,
@@ -558,6 +561,69 @@ describe("external app session persistence", () => {
       using reader = openReadOnlySqliteDatabase(path)
       expect(listStoredExternalEngineIds(reader)).toEqual(["test-external"])
     } finally {
+      await service.close()
+    }
+  })
+
+  it("keeps sidebar recency at the last local user send through replay and restart", async () => {
+    const path = await databasePath()
+    const root = dirname(path)
+    using db = new DatabaseSync(path)
+    initializeAppStateDatabase(db, { rootDir: root, sessionStoreRoot: root })
+    const fixture = testEngine()
+    const live: EngineSessionChange[] = []
+    let service = createExternalSessionService({
+      engine: fixture.engine,
+      database: db,
+      publish: (change) => live.push(change),
+    })
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      clock.mockReturnValue(2000)
+      fixture.emit({
+        type: "input.submitted",
+        requestId: "imported",
+        turnId: "past",
+        text: "Historical prompt",
+      })
+      expect(service.summary(id).sidebarAt).toBe(1000)
+      clock.mockReturnValue(3000)
+      await service.send(id, { requestId: "one", text: "hello" })
+      expect(live.at(-1)?.session?.sidebarAt).toBe(3000)
+      clock.mockReturnValue(4000)
+      const message = await service.send(id, {
+        requestId: threadMessageSubmissionId("other", id, "two"),
+        text: "From another session",
+      })
+      expect(message.status).toBe("accepted")
+      fixture.emit({
+        type: "session.update",
+        update: { sessionUpdate: "session_info_update", title: "New title" },
+      })
+      expect(live.at(-1)?.session).toMatchObject({
+        sidebarAt: 3000,
+        updatedAt: 4000,
+      })
+      clock.mockReturnValue(4500)
+      const newer = await service.create({ cwd: "/project" })
+      await service.close()
+      clock.mockReturnValue(5000)
+      service = createExternalSessionService({
+        engine: testEngine().engine,
+        database: path,
+      })
+      const catalog = externalSessionCatalog(db)
+      expect(catalog.map((row) => row.id)).toEqual([newer.id, id])
+      const row = catalog[1]
+      if (!row) throw new Error("Missing external session")
+      expect(externalWorkbenchSession(row)).toMatchObject({
+        sidebarAt: "1970-01-01T00:00:03.000Z",
+        updatedAt: "1970-01-01T00:00:05.000Z",
+        revision: service.cursor(id),
+      })
+    } finally {
+      clock.mockRestore()
       await service.close()
     }
   })
