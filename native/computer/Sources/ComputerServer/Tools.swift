@@ -36,8 +36,8 @@ let computerTools = [
             "window_action", "x", "y", "width", "height", "clipboard_action", "clipboard_formats", "format", "text", "plain_text",
             "rtf_base64", "png_base64", "file_paths", "isolation_action"]),
     ComputerTool(name: "internal",
-        description: "Host-only permissions, status, live preview and end-of-turn cleanup.",
-        actions: ["status", "permissions", "preview", "turn_ended"],
+        description: "Host-only status, live preview and end-of-turn cleanup.",
+        actions: ["status", "preview", "turn_ended"],
         fields: ["scope", "mode", "pid", "launch_time", "window_id", "display_id"]),
 ]
 

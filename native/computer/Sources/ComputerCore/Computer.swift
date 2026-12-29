@@ -70,11 +70,7 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
         let isolationRecovery = action == "isolation" && ["status", "reveal"].contains(args["isolation_action"] as? String ?? "")
         if action != "status" && !isolationRecovery { try requireUnlockedScreen(locked) }
         switch action {
-        case "status", "permissions":
-            if action == "permissions" {
-                AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                CGRequestScreenCaptureAccess()
-            }
+        case "status":
             let point = CGEvent(source: nil)?.location
             return try result(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "process_id": getpid(),
                 "screenLocked": locked.map { $0 as Any } ?? NSNull(),

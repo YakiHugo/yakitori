@@ -386,11 +386,14 @@ function computerExecutable(): string {
   )
 }
 
-export function isNativeComputerUseConfig(config: McpServerConfig): boolean {
+export function isNativeComputerUseConfig(
+  config: McpServerConfig,
+  executable = computerExecutable(),
+): boolean {
   return (
     "command" in config &&
     isAbsolute(config.command) &&
-    config.command === computerExecutable() &&
+    config.command === executable &&
     config.args?.length === 1 &&
     config.args[0] === "--mcp"
   )
@@ -475,15 +478,22 @@ export async function readComputerUseStatus(
   ]
   if (configured === undefined || configured.enabled === false)
     return status(false)
-  try {
-    return status(true, await probeComputerUse(configured))
-  } catch (error) {
-    if (!(error instanceof McpConnectionError)) throw error
-    return {
-      ...status(false),
-      message:
-        "The computer helper could not be reached. Connect again to refresh it.",
+  // Automatic focus checks may only launch the installed desktop helper.
+  if (
+    isNativeComputerUseConfig(configured, installed.command) &&
+    computerToolsEnabled(configured)
+  ) {
+    try {
+      const { permissions } = await probeComputerUse(installed)
+      return status(true, permissions)
+    } catch (error) {
+      if (!(error instanceof McpConnectionError)) throw error
     }
+  }
+  return {
+    ...status(false),
+    message:
+      "The computer helper could not be reached. Connect again to refresh it.",
   }
 }
 
@@ -497,7 +507,9 @@ export async function connectComputerUse(
       "Yakitori Computer is unavailable. Build the native helper on macOS before connecting.",
     )
   const snapshot = await userConfig.readSnapshot()
-  const permissions = await probeComputerUse(installed, true)
+  const { permissions, screenLocked } = await probeComputerUse(installed)
+  if (screenLocked)
+    throw new ComputerUseUnavailableError("Unlock this Mac before connecting.")
   const version = snapshot.layers.find(
     (layer) => layer.source === "user",
   )?.version
@@ -536,10 +548,7 @@ export async function disconnectComputerUse(
     : status(false)
 }
 
-async function probeComputerUse(
-  config: McpServerConfig,
-  requestPermissions = false,
-): Promise<NonNullable<ComputerUseStatus["permissions"]>> {
+async function probeComputerUse(config: InstalledComputer) {
   const client = new McpClient(
     computerUseServerName,
     config,
@@ -548,11 +557,6 @@ async function probeComputerUse(
     () => {},
   )
   try {
-    if (!computerToolsEnabled(config))
-      throw new McpConnectionError(
-        "A computer tool is disabled in configuration.",
-        { code: "catalog_invalid" },
-      )
     const tools = await client.start()
     const internal = tools.find((tool) => tool.name === computerInternalTool)
     if (
@@ -567,9 +571,7 @@ async function probeComputerUse(
         "The computer service did not advertise its desktop tools and internal control.",
         { code: "catalog_invalid" },
       )
-    const result = await client.bindObjectTool(internal)({
-      action: requestPermissions ? "permissions" : "status",
-    })
+    const result = await client.bindObjectTool(internal)({ action: "status" })
     const permissions = result.structuredContent
     if (
       result.isError ||
@@ -581,8 +583,11 @@ async function probeComputerUse(
         { code: "catalog_invalid" },
       )
     return {
-      accessibility: permissions.accessibility,
-      screenRecording: permissions.screenRecording,
+      screenLocked: permissions.screenLocked === true,
+      permissions: {
+        accessibility: permissions.accessibility,
+        screenRecording: permissions.screenRecording,
+      },
     }
   } finally {
     await client.close()
@@ -600,13 +605,6 @@ function status(
     serverName: computerUseServerName,
     tools: connected ? computerModelTools : [],
     ...(permissions === undefined ? {} : { permissions }),
-    ...(permissions &&
-    (!permissions.accessibility || !permissions.screenRecording)
-      ? {
-          message:
-            "Enable Accessibility and Screen Recording for Yakitori Computer in System Settings, then refresh the connection.",
-        }
-      : {}),
   }
 }
 
