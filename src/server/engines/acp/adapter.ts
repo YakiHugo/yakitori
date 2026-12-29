@@ -7,6 +7,7 @@ import { answerPermission, HostPermissions, type HostPermission } from "../host-
 import { isJsonObject } from "../../../protocol/json.ts"
 import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import { formatInputContext } from "../../../shared/input-context.ts"
+import { videoFrameDescription } from "../../../shared/video-frames.ts"
 import { formatPromptMentionContext } from "../../../shared/prompt-mentions.ts"
 import type {
   EngineAdapter,
@@ -1215,7 +1216,9 @@ export class AcpEngine implements EngineAdapter {
         : [{ type: "text", text: input.text }]
     const prompt: Record<string, unknown>[] = []
     const appendAttachment = async (index: number) => {
-      const attachment = content.attachments[index]
+      const item = content.attachments[index]
+      const video = item && "storyboard" in item ? item : undefined
+      const attachment = video?.storyboard ?? item
       if (
         attachment === undefined ||
         "url" in attachment.file ||
@@ -1224,6 +1227,8 @@ export class AcpEngine implements EngineAdapter {
         throw new Error(
           "The attached file is unavailable to the external engine.",
         )
+      if (video)
+        prompt.push({ type: "text", text: videoFrameDescription(video) })
       const document = attachment.mediaType === "application/pdf"
       if (document ? !capabilities?.embeddedContext : !capabilities?.image)
         throw new Error(

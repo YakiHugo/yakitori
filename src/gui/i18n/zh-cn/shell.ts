@@ -71,6 +71,22 @@ export const zhCNShell = {
   "Add folder": "添加文件夹",
   "Add folder (absolute path)": "添加文件夹（绝对路径）",
   "Add images or PDFs": "添加图片或 PDF",
+  "Only PDF, PNG, JPEG, GIF, WebP, MP4, MOV, and WebM files can be attached.":
+    "支持 PDF、PNG、JPEG、GIF、WebP、MP4、MOV 和 WebM 文件。",
+  "Attachment must contain data and be no larger than 50 MB.":
+    "附件不能为空，且不能超过 50 MB。",
+  "Could not decode this video. Try MP4 (H.264) or WebM (VP8/VP9).":
+    "无法解码此视频。请尝试 H.264 编码的 MP4 或 VP8/VP9 编码的 WebM。",
+  "Could not save the sampled video frames.": "无法保存视频抽帧图。",
+  "Video will be sent as timestamped images.": "视频将以带时间戳的抽帧图发送。",
+  "Steps with local tools will use timestamped images instead of the video.":
+    "需要本地工具的步骤会改用带时间戳的抽帧图。",
+  "Choose a model that accepts videos or images to send this attachment.":
+    "请选择支持视频或图片的模型后再发送。",
+  "Sampled frames": "抽帧图",
+  "Original video": "原视频",
+  "Video attachment {0}": "视频附件 {0}",
+  "Close video preview": "关闭视频预览",
   "Add project": "添加项目",
   "Add workspace tab": "添加工作区标签页",
   Active: "活跃",

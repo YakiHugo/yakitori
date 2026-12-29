@@ -227,7 +227,7 @@ export function parsePromptParts(draft: InputDraft): Node {
   const paragraphs: Node[] = []
   let content: Node[] = []
   for (const part of parts) {
-    if (part.type === "image") continue
+    if (part.type === "image" || part.type === "video") continue
     if (part.type !== "text") {
       content.push(promptSchema.node(part.type, { [part.type]: part }))
       continue

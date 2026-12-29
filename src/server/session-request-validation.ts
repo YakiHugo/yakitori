@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises"
-import { isAssetSource } from "../protocol/asset-types.ts"
+import { attachmentFiles, isAssetSource } from "../protocol/asset-types.ts"
 import { isInputContent } from "../core/user-input.ts"
 import { InvalidImageDataError } from "../kernel/image-metadata.ts"
 import {
@@ -514,7 +514,7 @@ function requireAdmissionInputContent(
     throw invalidInput(
       `content.references must not exceed ${maxContextBytes} bytes.`,
     )
-  for (const attachment of value.attachments) {
+  for (const attachment of attachmentFiles(value.attachments)) {
     if (Buffer.byteLength(attachment.name, "utf8") > 255)
       throw invalidInput("Attachment name is too long.")
     if (!isAssetSource(attachment.file))

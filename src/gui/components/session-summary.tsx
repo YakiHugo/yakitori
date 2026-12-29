@@ -31,6 +31,7 @@ import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { formatContextTokens } from "../usage-format.ts"
 import { scrollToContextSource } from "./excerpt-source.tsx"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
+import { VideoAttachmentCard } from "./video-attachment.tsx"
 import { TelemetryRail } from "./telemetry-rail.tsx"
 import { useDeveloperPlugins } from "./workspace-views.ts"
 import "./session-summary.css"
@@ -695,7 +696,12 @@ function SummaryPopover({
                           />
                         </summary>
                         <div className="session-summary-source-body">
-                          {attachment.mediaType === "application/pdf" ? (
+                          {"storyboard" in attachment ? (
+                            <VideoAttachmentCard
+                              attachment={attachment}
+                              apiBase={apiBase}
+                            />
+                          ) : attachment.mediaType === "application/pdf" ? (
                             <PdfAttachmentCard
                               attachment={attachment}
                               apiBase={apiBase}

@@ -30,7 +30,7 @@ type YakitoriDesktopBridge = {
       sessionId?: string
       selectionId: string
     }>,
-  ): Promise<readonly import("../protocol/asset-types.ts").UserAttachment[]>
+  ): Promise<readonly import("../protocol/asset-types.ts").AttachmentFile[]>
   discardPickedAttachments(
     input: Readonly<{
       selectionId: string
@@ -41,9 +41,9 @@ type YakitoriDesktopBridge = {
       sessionId?: string
       files: readonly File[]
     }>,
-  ): Promise<readonly import("../protocol/asset-types.ts").UserAttachment[]>
+  ): Promise<readonly import("../protocol/asset-types.ts").AttachmentFile[]>
   discardDraftAttachments(
-    input: readonly import("../protocol/asset-types.ts").UserAttachment[],
+    input: readonly import("../protocol/asset-types.ts").AttachmentFile[],
   ): Promise<void>
   openFile(input: {
     readonly path: string

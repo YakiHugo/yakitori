@@ -11,6 +11,7 @@ import {
   replaceInputAttachments,
 } from "../core/user-input.ts"
 import { AttachmentConflictError } from "../core/rollout-assets.ts"
+import { attachmentFiles } from "../protocol/asset-types.ts"
 import type { InputContent } from "../kernel/index.ts"
 import type { LiveSessionSnapshot } from "../protocol/rpc-methods.ts"
 import type { ApplicationResult } from "./application-result.ts"
@@ -484,7 +485,7 @@ export function createSessionEventCoordinator(
       throw invalidInput("Attachments require rollout asset storage.")
     }
     try {
-      const allStagedInSession = attachments.every(
+      const allStagedInSession = attachmentFiles(attachments).every(
         (attachment) =>
           "url" in attachment.file ||
           (attachment.file.rolloutId === rolloutId &&
@@ -520,7 +521,7 @@ export function createSessionEventCoordinator(
     requestId: string,
     content: InputContent,
   ) => {
-    const drafts = inputContentAttachments(content).filter(
+    const drafts = attachmentFiles(content.attachments).filter(
       (attachment) =>
         !("url" in attachment.file) &&
         attachment.file.path.startsWith("attachments/staging/"),

@@ -1,11 +1,23 @@
-import type { ImageAttachment, PdfAttachment } from "../protocol/asset-types.ts"
+import type {
+  ImageAttachment,
+  PdfAttachment,
+  UserAttachment,
+  VideoAttachment,
+} from "../protocol/asset-types.ts"
 import type { ContextExcerpt } from "../protocol/input-context.ts"
 import type { InputContent, InputDraft } from "../protocol/user-input.ts"
 import { createUserInput, inputContentText } from "../protocol/user-input.ts"
 export type EditorPart =
   | Readonly<{ type: "text"; text: string }>
   | (Readonly<{ type: "image" }> & ImageAttachment)
+  | (Readonly<{ type: "video" }> & VideoAttachment)
   | (Readonly<{ type: "document" }> & PdfAttachment)
+
+function attachmentPart(item: UserAttachment): EditorPart {
+  if ("storyboard" in item) return { type: "video", ...item }
+  if (item.mediaType === "application/pdf") return { type: "document", ...item }
+  return { type: "image", ...item }
+}
 
 export function draftFromEditorParts(
   parts: readonly EditorPart[],
@@ -22,7 +34,7 @@ export function draftFromEditorParts(
     const { type, ...attachment } = part
     const index = attachments.length
     attachments.push(attachment)
-    if (type === "image") continue
+    if (type !== "document") continue
     const marker = `[Document ${index + 1}]`
     elements.push({
       startOffset: text.length,
@@ -46,23 +58,14 @@ export function draftToEditorParts(draft: InputDraft): readonly EditorPart[] {
       })
     const attachment = draft.attachments[element.attachmentIndex]
     if (!attachment) throw new Error("Input marker has no attachment.")
-    parts.push(
-      attachment.mediaType === "application/pdf"
-        ? { type: "document", ...attachment }
-        : { type: "image", ...attachment },
-    )
+    parts.push(attachmentPart(attachment))
     included.add(element.attachmentIndex)
     offset = element.endOffset
   }
   if (offset < draft.text.length)
     parts.push({ type: "text", text: draft.text.slice(offset) })
   for (const [index, attachment] of draft.attachments.entries())
-    if (!included.has(index))
-      parts.push(
-        attachment.mediaType === "application/pdf"
-          ? { type: "document", ...attachment }
-          : { type: "image", ...attachment },
-      )
+    if (!included.has(index)) parts.push(attachmentPart(attachment))
   return parts
 }
 
@@ -83,6 +86,11 @@ export function sameInputDraft(left: InputDraft, right: InputDraft): boolean {
         attachment.name === other.name &&
         attachment.mediaType === other.mediaType &&
         attachment.sizeBytes === other.sizeBytes &&
+        (!("storyboard" in attachment) ||
+          ("storyboard" in other &&
+            attachment.durationMs === other.durationMs &&
+            assetSourceKey(attachment.storyboard.file) ===
+              assetSourceKey(other.storyboard.file))) &&
         ("detail" in attachment ? attachment.detail : undefined) ===
           ("detail" in other ? other.detail : undefined) &&
         assetSourceKey(attachment.file) === assetSourceKey(other.file)
@@ -140,31 +148,20 @@ export function inputDisplayParts(draft: InputDraft): readonly EditorPart[] {
   // ranges; users can write the same label themselves.
   const text = inputContentText({
     ...draft,
-    elements: draft.elements.filter(({ attachmentIndex }) =>
-      draft.attachments[attachmentIndex]?.mediaType.startsWith("image/"),
+    elements: draft.elements.filter(
+      ({ attachmentIndex }) =>
+        draft.attachments[attachmentIndex]?.mediaType !== "application/pdf",
     ),
   })
   return [
-    ...draft.attachments.map(
-      (attachment): EditorPart =>
-        attachment.mediaType === "application/pdf"
-          ? { type: "document", ...attachment }
-          : { type: "image", ...attachment },
-    ),
+    ...draft.attachments.map(attachmentPart),
     ...(text.trim() ? [{ type: "text" as const, text }] : []),
   ]
 }
 export function attachmentInputDraft(
   attachments: InputDraft["attachments"],
 ): InputDraft {
-  return draftFromEditorParts(
-    attachments.map(
-      (attachment): EditorPart =>
-        attachment.mediaType === "application/pdf"
-          ? { type: "document", ...attachment }
-          : { type: "image", ...attachment },
-    ),
-  )
+  return draftFromEditorParts(attachments.map(attachmentPart))
 }
 
 // Remove only the exact recovery prefix. Later edits keep their own draft;

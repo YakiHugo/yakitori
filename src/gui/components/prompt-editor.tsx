@@ -16,7 +16,6 @@ import {
   useRef,
 } from "react"
 import type {
-  ImageAttachment,
   PdfAttachment,
   UserAttachment,
 } from "../../protocol/asset-types.ts"
@@ -62,9 +61,8 @@ export type PromptEditorHandle = Readonly<{
 // Classification follows the draft layer's mediaType split; the strict
 // isImageAttachment validator would silently drop attachments carrying
 // extra metadata keys.
-const isDraftImage = (
-  attachment: UserAttachment,
-): attachment is ImageAttachment => attachment.mediaType !== "application/pdf"
+const isThumbnail = (attachment: UserAttachment) =>
+  attachment.mediaType !== "application/pdf"
 
 // A collapsed import bookmark stays before text typed while bytes are loading.
 // Positions are mapped through every ProseMirror transaction, not text offsets.
@@ -109,9 +107,9 @@ export function PromptEditor(props: Props) {
   const latest = useRef(props)
   const invalidateDictation = useRef<(() => void) | undefined>(undefined)
   const insertions = useRef(new Set<{ bookmark: SelectionBookmark }>())
-  // Images are attachments, not document content: they bypass the document and
-  // rejoin every emitted draft, so text edits can never move or delete them.
-  const preservedImages = useRef<readonly ImageAttachment[]>([])
+  // Images and videos bypass the document and rejoin every emitted draft,
+  // so text edits can never move or delete them.
+  const thumbnails = useRef<readonly UserAttachment[]>([])
   const retainedAttachments = useRef(new Map<string, UserAttachment>())
   const rememberAttachments = useCallback((parts: InputDraft) => {
     for (const part of parts.attachments)
@@ -119,15 +117,7 @@ export function PromptEditor(props: Props) {
         !("url" in part.file) &&
         part.file.path.startsWith("attachments/staging/")
       )
-        retainedAttachments.current.set(assetSourceKey(part.file), {
-          name: part.name,
-          mediaType: part.mediaType,
-          sizeBytes: part.sizeBytes,
-          ...("detail" in part && part.detail !== undefined
-            ? { detail: part.detail }
-            : {}),
-          file: part.file,
-        })
+        retainedAttachments.current.set(assetSourceKey(part.file), part)
   }, [])
   const releaseUnusedAttachments = useCallback(
     (parts: InputDraft) => {
@@ -159,7 +149,7 @@ export function PromptEditor(props: Props) {
     )
     return {
       ...draft,
-      attachments: [...draft.attachments, ...preservedImages.current],
+      attachments: [...draft.attachments, ...thumbnails.current],
     }
   }, [])
   const emitChange = useCallback(
@@ -244,11 +234,11 @@ export function PromptEditor(props: Props) {
           insert(attachments) {
             if (editor.current !== view || !insertions.current.delete(pending))
               return false
-            const images = attachments.filter(isDraftImage)
-            if (images.length > 0)
-              preservedImages.current = [...preservedImages.current, ...images]
+            const added = attachments.filter(isThumbnail)
+            if (added.length > 0)
+              thumbnails.current = [...thumbnails.current, ...added]
             const selection = pending.bookmark.resolve(view.state.doc)
-            // Image parts are skipped by the schema, so only PDF atoms land
+            // Thumbnails are skipped by the schema, so only PDF atoms land
             // in the document at the bookmark position.
             const content = parsePromptParts({
               kind: "input",
@@ -291,8 +281,8 @@ export function PromptEditor(props: Props) {
         })
         if (removedDocument) return
         const imageIndex = index - count
-        if (preservedImages.current[imageIndex] === undefined) return
-        preservedImages.current = preservedImages.current.filter(
+        if (thumbnails.current[imageIndex] === undefined) return
+        thumbnails.current = thumbnails.current.filter(
           (_, candidate) => candidate !== imageIndex,
         )
         emitChange(view)
@@ -321,8 +311,7 @@ export function PromptEditor(props: Props) {
 
   useLayoutEffect(() => {
     if (!host.current) return
-    preservedImages.current =
-      latest.current.value.attachments.filter(isDraftImage)
+    thumbnails.current = latest.current.value.attachments.filter(isThumbnail)
     rememberAttachments(latest.current.value)
     const doc = parsePromptParts(latest.current.value)
     const plugins = [
@@ -560,7 +549,7 @@ export function PromptEditor(props: Props) {
   useLayoutEffect(() => {
     const view = editor.current
     if (!view) return
-    preservedImages.current = props.value.attachments.filter(isDraftImage)
+    thumbnails.current = props.value.attachments.filter(isThumbnail)
     if (!sameInputDraft(currentDraft(view), props.value) && !view.composing) {
       invalidateDictation.current?.()
       insertions.current.clear()

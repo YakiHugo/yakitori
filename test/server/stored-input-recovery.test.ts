@@ -201,7 +201,11 @@ async function recoveryFixture(format: "parts" | "text", fingerprint = true) {
   ])
   const image = (await assets.promoteAttachments(id, "request_saved", staged))
     .attachments[0]
-  if (image === undefined || image.mediaType === "application/pdf")
+  if (
+    image === undefined ||
+    image.mediaType === "application/pdf" ||
+    "storyboard" in image
+  )
     throw new Error("Missing fixture image")
   const references = [
     {

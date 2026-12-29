@@ -44,7 +44,17 @@ export type VideoAttachment = VideoFile &
     // Replaying a frames-only message must never upgrade it to a raw upload.
     originalFor?: string
   }>
-export type UserAttachment = ImageAttachment | PdfAttachment
+export type UserAttachment = ImageAttachment | PdfAttachment | VideoAttachment
+
+export function attachmentFiles(
+  attachments: readonly UserAttachment[],
+): AttachmentFile[] {
+  return attachments.flatMap((item): AttachmentFile[] => {
+    if (!("storyboard" in item)) return [item]
+    const { storyboard, durationMs: _, originalFor: __, ...video } = item
+    return [video, storyboard]
+  })
+}
 
 export function isAssetSource(value: unknown): value is AssetSource {
   if (typeof value !== "object" || value === null || Array.isArray(value))

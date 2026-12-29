@@ -6,7 +6,8 @@ import { type BrowserWindow, dialog, ipcMain, nativeImage } from "electron"
 import {
   isImageAttachment,
   isPdfAttachment,
-  type UserAttachment,
+  isVideoFile,
+  type AttachmentFile,
 } from "../protocol/asset-types.ts"
 import { isStorageKey } from "../protocol/storage-key.ts"
 import { rolloutAssetUrl } from "../protocol/asset-url.ts"
@@ -34,12 +35,22 @@ export function registerAttachmentImporter(
   ipcMain.handle(pickAttachmentsChannel, async (event) => {
     requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
     const picked = await dialog.showOpenDialog(trustedWindow, {
-      title: "Attach images or PDFs",
+      title: "Attach images, videos or PDFs",
       properties: ["openFile", "multiSelections"],
       filters: [
         {
-          name: "Images and PDFs",
-          extensions: ["png", "jpg", "jpeg", "gif", "webp", "pdf"],
+          name: "Images, videos and PDFs",
+          extensions: [
+            "png",
+            "jpg",
+            "jpeg",
+            "gif",
+            "webp",
+            "pdf",
+            "mp4",
+            "mov",
+            "webm",
+          ],
         },
       ],
     })
@@ -139,7 +150,9 @@ export function registerAttachmentImporter(
         !Array.isArray(input) ||
         !input.every(
           (attachment) =>
-            isImageAttachment(attachment) || isPdfAttachment(attachment),
+            isImageAttachment(attachment) ||
+            isPdfAttachment(attachment) ||
+            isVideoFile(attachment),
         )
       )
         throw new TypeError(
@@ -156,15 +169,15 @@ export function registerAttachmentImporter(
 
 async function validateImportedAttachments(
   server: ServerProcess,
-  attachments: readonly UserAttachment[],
+  attachments: readonly AttachmentFile[],
   requireCurrentOwner: () => void,
-): Promise<readonly UserAttachment[]> {
+): Promise<readonly AttachmentFile[]> {
   try {
     // The sidecar detects actual bytes and parses PDFs from the bounded copied
     // snapshot. Images additionally need full native decoding of that same
     // snapshot, never a second read of the mutable selected source path.
     for (const attachment of attachments) {
-      if (attachment.mediaType === "application/pdf") continue
+      if (!isImageAttachment(attachment)) continue
       const response = await fetch(attachmentUrl(server.url, attachment))
       if (!response.ok) throw new Error("Imported image could not be read.")
       const image = nativeImage.createFromBuffer(
@@ -192,7 +205,7 @@ async function validateImportedAttachments(
   }
 }
 
-function attachmentUrl(serverUrl: string, attachment: UserAttachment): string {
+function attachmentUrl(serverUrl: string, attachment: AttachmentFile): string {
   const url = rolloutAssetUrl(attachment.file, serverUrl)
   if (url === undefined) throw new Error("Invalid attachment source.")
   return url
@@ -295,7 +308,7 @@ function attachmentImportTarget(
 
 function requireAttachments(
   response: Awaited<ReturnType<ServerProcess["request"]>>,
-): readonly UserAttachment[] {
+): readonly AttachmentFile[] {
   if (!response.ok) throw new Error(response.error)
   return response.attachments ?? []
 }
