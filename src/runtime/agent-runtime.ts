@@ -28,6 +28,7 @@ export type AgentRuntime = Readonly<{
     stored: StoredThread,
     rolloutBudget?: RolloutBudgetConfig,
   ): AgentControl
+  closeTree(rootThreadId: string): Promise<void>
   discardThread(threadId: string): Promise<void>
   close(): Promise<void>
 }>
@@ -394,6 +395,21 @@ export function createAgentRuntime(input: {
         control.registerAgent(registration)
       }
       return control
+    },
+
+    async closeTree(rootThreadId) {
+      // Revoke running descendants and wait for in-flight spawns without
+      // removing any conversation history or graph edges.
+      const manager = input.getThreadManager()
+      const control = controls.get(rootThreadId)
+      if (!control) {
+        await manager.closeThread(rootThreadId)
+        return
+      }
+      const ids = await control.closeAgent(rootThreadId)
+      await Promise.all(ids.map((id) => manager.closeThread(id)))
+      controls.delete(rootThreadId)
+      for (const id of ids) threadRoots.delete(id)
     },
 
     async discardThread(threadId) {
