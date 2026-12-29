@@ -106,3 +106,27 @@ time is also reported in `backgroundMs`. These durations can overlap.
 
 The bundled price estimates describe token costs. Subscription quota is
 reported separately by the account provider.
+
+### Request timing
+
+To inspect individual attempts without printing prompts or tool arguments,
+filter the same export locally with `jq`. Older records lack timing data.
+
+```sh
+node scripts/export-session.ts --database "$DATABASE" --session "$SESSION" |
+  jq -c --arg session "$SESSION" '
+    select(.threadId == $session and .item.type == "model_attempt") |
+    .item | {turnId} + (.attempt | {origin, outcome, timing})'
+```
+
+Group attempts by `origin.callId`. `retryDelayMs` is the proposed delay
+after a failure. `retryWaitMs` on the next attempt measures the actual wait
+before it started.
+`durationMs` measures the attempt itself. Milestones such as `headersMs`,
+`firstEventMs` and `firstOutputMs` are offsets from its start. For example,
+subtract `headersMs` from `firstEventMs` to get the interval from HTTP response
+headers to the first decoded stream event. The first output can be reasoning
+or a tool call. Missing fields mean that the milestone was unavailable.
+
+For Responses requests, compare `requestedServiceTier` with the tier the
+provider reported in `responseServiceTier`.
