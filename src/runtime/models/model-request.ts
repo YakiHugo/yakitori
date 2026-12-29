@@ -18,6 +18,7 @@ export type { ModelRequestPolicy } from "../../kernel/index.ts"
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 const DEFAULT_MAX_ATTEMPTS = 8
+const DEFAULT_BASE_DELAY_MS = 500
 // Iterator teardown can ignore cancellation indefinitely. This host safety
 // boundary reports unresolved ownership; it never treats expiry as release.
 const DEFAULT_STREAM_CLEANUP_TIMEOUT_MS = 1_000
@@ -45,6 +46,12 @@ type ResolvedModelRequestOptions = Required<
   readonly random: NonNullable<ModelRequestOptions["random"]>
 }
 
+// The provider supplies a continuation scope bound to its endpoint and owner,
+// or an instance UUID. Only active connectivity waits are shared across Turns.
+type ResumeConnection = (delayMs: number) => void
+type ConnectionWaits = Map<string, Set<ResumeConnection>>
+const scopedConnectionWaits: ConnectionWaits = new Map()
+
 export function createModelRequestStream(
   stream: StreamFn,
   options: ModelRequestOptions,
@@ -56,7 +63,7 @@ export function createModelRequestStream(
       options.rateLimitMaxAttempts ??
       options.maxAttempts ??
       DEFAULT_MAX_ATTEMPTS,
-    baseDelayMs: options.baseDelayMs ?? 500,
+    baseDelayMs: options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
     maxDelayMs: options.maxDelayMs ?? 8_000,
     streamIdleTimeoutMs: options.streamIdleTimeoutMs ?? 300_000,
     streamCleanupTimeoutMs:
@@ -65,17 +72,33 @@ export function createModelRequestStream(
     random: options.random ?? Math.random,
   }
   validateOptions(resolved)
-  return (request) => runModelRequest(stream, request, resolved)
+  const localWaits: ConnectionWaits = new Map()
+  return (request) =>
+    runModelRequest(
+      stream,
+      request,
+      resolved,
+      request.continuationScope === undefined
+        ? localWaits
+        : scopedConnectionWaits,
+    )
 }
 
 async function* runModelRequest(
   stream: StreamFn,
   request: ModelRequest,
   options: ResolvedModelRequestOptions,
+  connectionWaits: ConnectionWaits,
 ): AsyncGenerator<ModelStreamEvent> {
+  const connectionKey = JSON.stringify([
+    request.target.provider,
+    options.wireApi,
+    request.continuationScope,
+  ])
   let previousFailure: ModelFailure | undefined
   let budgetUsed = 0
   let connectionRetries = 0
+  let wokeEarly = false
   for (let attempt = 1; ; attempt += 1) {
     let observedUsage: ModelUsage | undefined
     const usageFields = () =>
@@ -93,6 +116,20 @@ async function* runModelRequest(
     const signal = request.signal
       ? AbortSignal.any([request.signal, attemptController.signal])
       : attemptController.signal
+    let connected = false
+    const markConnected = () => {
+      if (connected || signal.aborted) return
+      connected = true
+      const waits = connectionWaits.get(connectionKey)
+      if (!waits) return
+      connectionWaits.delete(connectionKey)
+      // Release in arrival order, spaced by the ordinary first retry delay.
+      let delayMs = DEFAULT_BASE_DELAY_MS
+      for (const resume of waits) {
+        resume(delayMs)
+        delayMs += DEFAULT_BASE_DELAY_MS
+      }
+    }
     let iterator: AsyncIterator<ModelStreamEvent> | undefined
     let stage: "connect" | "response_body" = "connect"
     let exhausted = false
@@ -115,6 +152,7 @@ async function* runModelRequest(
           ...providerRequest,
           onRequestTiming(event) {
             if (signal.aborted) return
+            if (event === "headers") markConnected()
             request.onRequestTiming?.(event)
           },
           attempt: {
@@ -194,6 +232,7 @@ async function* runModelRequest(
                 }
                 break
               }
+              markConnected()
               yield {
                 ...terminalEvent,
                 response: { ...response, ...usageFields() },
@@ -230,14 +269,11 @@ async function* runModelRequest(
           if (
             event.type === "delta" ||
             event.type === "reasoning_delta" ||
-            event.type === "hosted_tool"
+            event.type === "hosted_tool" ||
+            event.type === "output_item"
           ) {
-            outputObserved = true
-            yield event
-            continue
-          }
-          if (event.type === "output_item") {
-            committedOutput = true
+            if (!outputObserved) markConnected()
+            if (event.type === "output_item") committedOutput = true
             outputObserved = true
             yield event
             continue
@@ -365,7 +401,11 @@ async function* runModelRequest(
     const retryAfterMs = failure.retryAfterMs
     const delayMs = waitingForConnection
       ? Math.max(
-          Math.min(60_000, 5_000 * 2 ** Math.min(connectionRetries - 1, 4)),
+          // As in the OpenAI SDK, jitter up to 25% to spread offline retries.
+          Math.ceil(
+            Math.min(60_000, 5_000 * 2 ** Math.min(connectionRetries - 1, 4)) *
+              (0.75 + 0.25 * options.random()),
+          ),
           retryAfterMs !== undefined &&
             Number.isFinite(retryAfterMs) &&
             retryAfterMs >= 0
@@ -386,7 +426,50 @@ async function* runModelRequest(
       ...usageFields(),
     }
     previousFailure = failure
-    await options.sleep(delayMs, request.signal)
+    // A partial outage can leave one request failing while peers are healthy.
+    // After a failed early reconnect, require a full backoff before rearming.
+    if (waitingForConnection && retryAfterMs === undefined && !wokeEarly) {
+      wokeEarly = await sleepUntilConnected(
+        connectionWaits,
+        connectionKey,
+        options.sleep,
+        delayMs,
+        request.signal,
+      )
+    } else {
+      wokeEarly = false
+      await options.sleep(delayMs, request.signal)
+    }
+  }
+}
+
+async function sleepUntilConnected(
+  connectionWaits: ConnectionWaits,
+  key: string,
+  sleep: ResolvedModelRequestOptions["sleep"],
+  delayMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const waits = connectionWaits.get(key) ?? new Set<ResumeConnection>()
+  const wake = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const resume = (inMs: number) => {
+    // Keep the original deadline running so recovery can only shorten a wait.
+    if (inMs < delayMs) timer = setTimeout(() => wake.abort(), inMs)
+  }
+  waits.add(resume)
+  connectionWaits.set(key, waits)
+  try {
+    await sleep(
+      delayMs,
+      signal ? AbortSignal.any([signal, wake.signal]) : wake.signal,
+    )
+    return wake.signal.aborted
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    waits.delete(resume)
+    if (!waits.size && connectionWaits.get(key) === waits)
+      connectionWaits.delete(key)
   }
 }
 
