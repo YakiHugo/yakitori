@@ -188,6 +188,7 @@ export type ServerHandlers = {
   ): Promise<ApplicationResult<ApiRevertSessionResponse>>
   admitInput(
     input: unknown,
+    admission?: "start_if_idle",
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
   execSession?(input: unknown): Promise<ApplicationResult<SessionExecResponse>>
   admitQuestionAnswer(

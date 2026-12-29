@@ -547,7 +547,7 @@ export function createThreadServerHandlers(
       }
     },
 
-    async admitInput(input) {
+    async admitInput(input, admission) {
       try {
         const request = requireAdmitInputRequest(
           input,
@@ -561,8 +561,8 @@ export function createThreadServerHandlers(
             },
           )
         }
-        return await admitTurnInput(request, (thread, content) =>
-          startOrSteerInput(thread.id, {
+        return await admitTurnInput(request, (thread, content) => {
+          const submission = {
             submissionId: request.requestId,
             content,
             ...(request.modelSelection === undefined
@@ -574,8 +574,11 @@ export function createThreadServerHandlers(
             ...(request.parentInputId === undefined
               ? {}
               : { parentInputId: request.parentInputId }),
-          }),
-        )
+          }
+          return admission === "start_if_idle"
+            ? thread.startIfIdle(submission)
+            : startOrSteerInput(thread.id, submission)
+        })
       } catch (error) {
         return fail(error, reporter, "admit-input")
       }

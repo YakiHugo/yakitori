@@ -242,16 +242,15 @@ export async function createYakitoriApplication(
     await mkdir(configuredSessionStoreRoot, { recursive: true })
     const sessionStoreRoot = await realpath(configuredSessionStoreRoot)
     const userConfigDir = dirname(userConfigPath)
-    const assetAccess = createAssetAccess({
-      internalRoots: [
-        rootDir,
-        sessionStoreRoot,
-        userConfigPath,
-        join(userConfigDir, "provider-keys"),
-        join(userConfigDir, "subscription-accounts"),
-        join(userConfigDir, "chatgpt-connections"),
-      ],
-    })
+    const internalRoots = [
+      rootDir,
+      sessionStoreRoot,
+      userConfigPath,
+      join(userConfigDir, "provider-keys"),
+      join(userConfigDir, "subscription-accounts"),
+      join(userConfigDir, "chatgpt-connections"),
+    ]
+    const assetAccess = createAssetAccess({ internalRoots })
     sessionDatabase = await SessionDatabase.open(sessionStoreRoot, {
       ...(options.lockMode === undefined ? {} : { lockMode: options.lockMode }),
     })
@@ -857,12 +856,14 @@ export async function createYakitoriApplication(
     )
     const weixin = createWeixinService({
       directory: join(rootDir, "weixin"),
+      workspace,
+      internalRoots,
+      rolloutAssets,
       handlers,
+      listPendingPermissions: (sessionId) => permissionGate.list(sessionId),
       threadStore,
       eventHub,
-      onCapabilityPolicyChanged: async (sessionId) => {
-        await threadManager.closeThread(sessionId)
-      },
+      onCapabilityPolicyChanged: (sessionId) => agentRuntime.closeTree(sessionId),
       notifyChanged: () => broadcastNotification(weixinChangedMethod, {}),
       log,
       botAgent: serverUserAgent,

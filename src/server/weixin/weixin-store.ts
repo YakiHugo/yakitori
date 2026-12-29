@@ -3,10 +3,19 @@
 // session history live in a dedicated SQLite database separate from
 // sessions.sqlite so the channel can be moved or removed cleanly.
 import { randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { WeixinCapabilityMode } from "../../protocol/weixin.ts"
+import type { WeixinMessageItem } from "./ilink-client.ts"
 
 export type WeixinCredentials = Readonly<{
   accountId: string
@@ -22,6 +31,7 @@ export type WeixinPersistedState = Readonly<{
   ownerUserId: string | undefined
   enabled: boolean
   capabilityMode: WeixinCapabilityMode
+  grantedAtMs: number | undefined
   boundSessionId: string | undefined
   getUpdatesBuf: string
   pausedUntilMs: number | undefined
@@ -39,21 +49,15 @@ export type WeixinInboxStatus =
   | "failed"
   | "rejected"
 
-export type WeixinInboxRecord = Readonly<{
-  dedupKey: string
-  accountId: string
-  senderId: string
-  messageId: string
-  contextToken: string
-  bodyText: string
-  contentHash: string
-  status: WeixinInboxStatus
-  sessionId: string | undefined
-  requestId: string | undefined
-  turnId: string | undefined
-  createdAt: string
-  updatedAt: string
-}>
+export type WeixinInboxRecord = NewWeixinInboxEntry &
+  Readonly<{
+    status: WeixinInboxStatus
+    sessionId: string | undefined
+    requestId: string | undefined
+    turnId: string | undefined
+    createdAt: string
+    updatedAt: string
+  }>
 
 export type WeixinOutboxStatus =
   | "pending"
@@ -65,6 +69,7 @@ export type WeixinOutboxStatus =
 export type WeixinOutboxRecord = Readonly<{
   id: string
   inboxKey: string | undefined
+  runId?: string
   toUserId: string
   contextToken: string
   clientId: string
@@ -85,6 +90,8 @@ export type NewWeixinInboxEntry = Readonly<{
   contextToken: string
   bodyText: string
   contentHash: string
+  command?: string
+  mediaItems?: readonly WeixinMessageItem[]
 }>
 
 export type NewWeixinOutboxEntry = Readonly<{
@@ -121,7 +128,7 @@ function writePrivateJsonAtomic(filePath: string, value: unknown): void {
 }
 
 function asCapabilityMode(value: unknown): WeixinCapabilityMode {
-  return value === "read_only" ? "read_only" : "chat_only"
+  return value === "read_only" || value === "super_agent" ? value : "chat_only"
 }
 
 export class WeixinStore {
@@ -188,6 +195,35 @@ export class WeixinStore {
 
       CREATE INDEX IF NOT EXISTS idx_weixin_inbox_turn
         ON weixin_inbox (session_id, turn_id);
+
+      -- Preserve command provenance and media handles across a crash between
+      -- cursor advance and dispatch. Discard CDN access keys after dispatch.
+      CREATE TABLE IF NOT EXISTS weixin_pending_input (
+        dedup_key TEXT PRIMARY KEY,
+        command TEXT,
+        media_json TEXT
+      );
+      CREATE TRIGGER IF NOT EXISTS weixin_release_input
+      AFTER UPDATE OF status ON weixin_inbox
+      WHEN NEW.status <> 'received'
+      BEGIN
+        DELETE FROM weixin_pending_input WHERE dedup_key = NEW.dedup_key;
+      END;
+
+      CREATE TABLE IF NOT EXISTS weixin_policy_change (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        changed_at_ms INTEGER NOT NULL
+      );
+
+      -- A crash between changing permissions and draining the inbox must
+      -- never cause old requests to run under a more permissive policy.
+      CREATE TRIGGER IF NOT EXISTS weixin_change_policy
+      AFTER UPDATE OF capability_mode ON weixin_state
+      WHEN NEW.capability_mode <> OLD.capability_mode
+      BEGIN
+        INSERT OR REPLACE INTO weixin_policy_change VALUES (1, CAST(unixepoch('subsec') * 1000 AS INTEGER));
+        UPDATE weixin_inbox SET status = 'interrupted' WHERE status = 'received';
+      END;
 
       CREATE TABLE IF NOT EXISTS weixin_outbox (
         id TEXT PRIMARY KEY,
@@ -280,10 +316,14 @@ export class WeixinStore {
       connectedAt: credentials.connectedAt ?? new Date().toISOString(),
       localTokenHistory: history,
     }
-    writePrivateJsonAtomic(this.credentialsPath, saved)
-
     const current = this.readState()
-    const accountChanged = current.accountId !== saved.accountId
+    const accountChanged =
+      current.accountId !== saved.accountId ||
+      current.ownerUserId !== saved.ownerUserId
+    // Revoke the previous grant before replacement credentials can be used,
+    // even if the process exits between the file and database writes.
+    if (accountChanged) this.clearAccount()
+    writePrivateJsonAtomic(this.credentialsPath, saved)
     this.db
       .prepare(
         `UPDATE weixin_state
@@ -318,13 +358,23 @@ export class WeixinStore {
           `UPDATE weixin_state
            SET account_id = NULL,
                owner_user_id = NULL,
+               bound_session_id = NULL,
+               capability_mode = 'chat_only',
                enabled = 0,
                get_updates_buf = '',
+               last_inbound_at = NULL,
+               last_outbound_at = NULL,
                paused_until_ms = NULL,
                last_error = NULL
            WHERE id = 1`,
         )
         .run()
+      this.db
+        .prepare(
+          `UPDATE weixin_inbox SET status = 'interrupted', updated_at = ?
+           WHERE status IN ('received', 'dispatching', 'admitted')`,
+        )
+        .run(new Date().toISOString())
       this.db
         .prepare(
           `UPDATE weixin_outbox
@@ -344,7 +394,8 @@ export class WeixinStore {
       .prepare(
         `SELECT account_id, owner_user_id, enabled, capability_mode,
                 bound_session_id, get_updates_buf, paused_until_ms,
-                last_inbound_at, last_outbound_at, last_error
+                last_inbound_at, last_outbound_at, last_error,
+                (SELECT changed_at_ms FROM weixin_policy_change WHERE id = 1) AS granted_at_ms
          FROM weixin_state WHERE id = 1`,
       )
       .get() as Record<string, unknown> | undefined
@@ -355,6 +406,8 @@ export class WeixinStore {
         typeof row?.owner_user_id === "string" ? row.owner_user_id : undefined,
       enabled: row?.enabled === 1,
       capabilityMode: asCapabilityMode(row?.capability_mode),
+      grantedAtMs:
+        typeof row?.granted_at_ms === "number" ? row.granted_at_ms : undefined,
       boundSessionId:
         typeof row?.bound_session_id === "string"
           ? row.bound_session_id
@@ -491,23 +544,55 @@ export class WeixinStore {
           now,
           now,
         )
-        if (Number(result.changes) > 0) {
-          inserted.push({
-            dedupKey: entry.dedupKey,
-            accountId: entry.accountId,
-            senderId: entry.senderId,
-            messageId: entry.messageId,
-            contextToken: entry.contextToken,
-            bodyText: entry.bodyText,
-            contentHash: entry.contentHash,
-            status: "received",
-            sessionId: undefined,
-            requestId: undefined,
-            turnId: undefined,
-            createdAt: now,
-            updatedAt: now,
-          })
+        if (!result.changes) continue
+        const current: WeixinInboxRecord = {
+          ...entry,
+          status: "received",
+          sessionId: undefined,
+          requestId: undefined,
+          turnId: undefined,
+          createdAt: now,
+          updatedAt: now,
         }
+        // WeChat can deliver a photo album and its caption as separate
+        // messages in one poll. Combine only newly inserted neighbors, with
+        // at most one caption. Keep every original ID for redelivery dedup.
+        const previous = inserted.at(-1)
+        if (
+          previous &&
+          !previous.command &&
+          !current.command &&
+          previous.accountId === current.accountId &&
+          previous.senderId === current.senderId &&
+          ((!previous.bodyText && previous.mediaItems?.length) ||
+            (!current.bodyText && current.mediaItems?.length))
+        ) {
+          const keep = previous.bodyText ? previous : current
+          const absorbed = keep === current ? previous : current
+          this.updateInbox(absorbed.dedupKey, { status: "completed" })
+          inserted[inserted.length - 1] = {
+            ...keep,
+            mediaItems: [
+              ...(previous.mediaItems ?? []),
+              ...(current.mediaItems ?? []),
+            ],
+          }
+        } else {
+          inserted.push(current)
+        }
+      }
+      for (const entry of inserted) {
+        if (!entry.command && !entry.mediaItems?.length) continue
+        this.db
+          .prepare(
+            `INSERT INTO weixin_pending_input (dedup_key, command, media_json)
+             VALUES (?, ?, ?)`,
+          )
+          .run(
+            entry.dedupKey,
+            entry.command ?? null,
+            entry.mediaItems?.length ? JSON.stringify(entry.mediaItems) : null,
+          )
       }
       if (inserted.length > 0) {
         this.db
@@ -531,10 +616,10 @@ export class WeixinStore {
       .prepare(
         `SELECT dedup_key, account_id, sender_id, message_id, context_token,
                 body_text, content_hash, status, session_id, request_id,
-                turn_id, created_at, updated_at
-         FROM weixin_inbox
+                turn_id, created_at, updated_at, command, media_json
+         FROM weixin_inbox LEFT JOIN weixin_pending_input USING (dedup_key)
          WHERE status IN (${placeholders})
-         ORDER BY created_at ASC`,
+         ORDER BY created_at, weixin_inbox.rowid`,
       )
       .all(...statuses) as Record<string, unknown>[]
     return rows.map(mapInboxRow)
@@ -587,7 +672,9 @@ export class WeixinStore {
       )
   }
 
-  enqueueOutbox(entries: readonly NewWeixinOutboxEntry[]): WeixinOutboxRecord[] {
+  enqueueOutbox(
+    entries: readonly NewWeixinOutboxEntry[],
+  ): WeixinOutboxRecord[] {
     if (entries.length === 0) return []
     const now = new Date().toISOString()
     const created: WeixinOutboxRecord[] = []
@@ -655,7 +742,8 @@ export class WeixinStore {
       .prepare(
         `SELECT id, inbox_key, to_user_id, context_token, client_id,
                 chunk_index, body_text, status, attempts, last_error,
-                created_at, updated_at
+                created_at, updated_at,
+                (SELECT turn_id FROM weixin_inbox WHERE dedup_key = inbox_key) AS run_id
          FROM weixin_outbox
          WHERE status = 'pending'
          ORDER BY created_at ASC, chunk_index ASC`,
@@ -725,6 +813,10 @@ function mapInboxRow(row: Record<string, unknown>): WeixinInboxRecord {
     contextToken: String(row.context_token),
     bodyText: String(row.body_text),
     contentHash: String(row.content_hash),
+    ...(typeof row.command === "string" ? { command: row.command } : {}),
+    ...(typeof row.media_json === "string"
+      ? { mediaItems: JSON.parse(row.media_json) as WeixinMessageItem[] }
+      : {}),
     status: row.status as WeixinInboxStatus,
     sessionId: typeof row.session_id === "string" ? row.session_id : undefined,
     requestId: typeof row.request_id === "string" ? row.request_id : undefined,
@@ -738,6 +830,7 @@ function mapOutboxRow(row: Record<string, unknown>): WeixinOutboxRecord {
   return {
     id: String(row.id),
     inboxKey: typeof row.inbox_key === "string" ? row.inbox_key : undefined,
+    ...(typeof row.run_id === "string" ? { runId: row.run_id } : {}),
     toUserId: String(row.to_user_id),
     contextToken: String(row.context_token),
     clientId: String(row.client_id),

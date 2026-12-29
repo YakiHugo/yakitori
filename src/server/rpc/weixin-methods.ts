@@ -69,6 +69,18 @@ export const weixinMethods: readonly RpcMethodDefinition[] = [
         result: await requireService(context.weixin).updateSettings({
           ...(enabled === undefined ? {} : { enabled }),
           ...(capabilityMode === undefined ? {} : { capabilityMode }),
+          ...(capabilityMode === "super_agent"
+            ? {
+                expectedAccountId: requireText(
+                  record.expectedAccountId,
+                  "expectedAccountId",
+                ),
+                expectedOwnerUserId: requireText(
+                  record.expectedOwnerUserId,
+                  "expectedOwnerUserId",
+                ),
+              }
+            : {}),
         }),
       }
     },
@@ -111,8 +123,9 @@ function requireBoolean(value: unknown, name: string): boolean {
 }
 
 function requireCapabilityMode(value: unknown): WeixinCapabilityMode {
-  if (value === "chat_only" || value === "read_only") return value
+  if (value === "chat_only" || value === "read_only" || value === "super_agent")
+    return value
   throw new ConfigurationError(
-    'WeChat capabilityMode must be "chat_only" or "read_only".',
+    'WeChat capabilityMode must be "chat_only", "read_only" or "super_agent".',
   )
 }

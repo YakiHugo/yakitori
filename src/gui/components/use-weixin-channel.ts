@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
-  WeixinCapabilityMode,
   WeixinChannelState,
+  WeixinRpcParams,
 } from "../../protocol/weixin.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 
@@ -82,10 +82,7 @@ export function useWeixinChannel(apiBase: string) {
         () => client.request("weixin/loginCancel", { attemptId }),
         "Could not cancel WeChat login.",
       ),
-    updateSettings: (patch: {
-      enabled?: boolean
-      capabilityMode?: WeixinCapabilityMode
-    }) =>
+    updateSettings: (patch: WeixinRpcParams["weixin/updateSettings"]) =>
       runAction(
         () => client.request("weixin/updateSettings", patch),
         "Could not update WeChat settings.",
