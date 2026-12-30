@@ -18,6 +18,12 @@ export function mcpStatusLabel(server: McpServer, t: Translate) {
     : t(stateLabels[server.state])
 }
 
-export function mcpToolCount(count: number, t: Translate) {
-  return count === 1 ? t("1 tool") : t("{0} tools", count)
+export function mcpToolCount(
+  count: number,
+  t: Translate,
+  estimatedTokens?: number,
+) {
+  const base = count === 1 ? t("1 tool") : t("{0} tools", count)
+  if (!estimatedTokens || count === 0) return base
+  return t("{0} (~{1} tokens)", base, estimatedTokens.toLocaleString("en-US"))
 }

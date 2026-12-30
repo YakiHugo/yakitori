@@ -181,7 +181,7 @@
   padding: 0 18px 12px;
   font-size: 12px;
 }
-[data-section="mcp"] [role="alert"],
+[data-section="extensions"] [role="alert"],
 .mcp-editor [role="alert"] {
   font-size: 13px;
   color: var(--destructive);

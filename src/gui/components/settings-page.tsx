@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowLeft,
   Bell,
+  Blocks,
   ChartColumn,
   CircleUserRound,
   Cpu,
@@ -9,7 +10,6 @@ import {
   MessageCircle,
   Monitor,
   MonitorCog,
-  Plug,
   Server,
 } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
@@ -20,7 +20,7 @@ import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { ConfigFileButton } from "./config-file-button.tsx"
 import { ComputerSettings } from "./computer-settings.tsx"
 import { EngineSettings } from "./engine-settings.tsx"
-import { McpSettings } from "./mcp-settings.tsx"
+import { ExtensionsSettings } from "./extensions-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
 import { RpcTrafficSection } from "./rpc-traffic-section.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
@@ -57,7 +57,7 @@ const sectionGroups: readonly SectionGroup[] = [
       { id: "runtime", label: "Runtime", icon: Cpu },
       { id: "engines", label: "Engines", icon: Layers },
       { id: "computer", label: "Computer Use", icon: MonitorCog },
-      { id: "mcp", label: "MCP servers", icon: Plug },
+      { id: "extensions", label: "Extensions", icon: Blocks },
       { id: "weixin", label: "WeChat", icon: MessageCircle },
     ],
   },
@@ -85,7 +85,7 @@ const sectionAria: Record<SettingsSection, Message> = {
   notifications: "Notification settings",
   providers: "Provider settings",
   subscriptions: "Subscription settings",
-  mcp: "MCP server settings",
+  extensions: "Extension settings",
   weixin: "WeChat channel settings",
   usage: "Usage dashboard",
   traffic: "RPC traffic dashboard",
@@ -170,7 +170,7 @@ export function SettingsPage() {
             <div className="settings-content-inner" data-section={section}>
               {section !== "usage" &&
                 section !== "traffic" &&
-                section !== "mcp" &&
+                section !== "extensions" &&
                 current &&
                 (section === "general" || section === "runtime" ? (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -194,8 +194,8 @@ export function SettingsPage() {
                 <NotificationSettingsSection />
               ) : section === "subscriptions" ? (
                 <SubscriptionsSection />
-              ) : section === "mcp" ? (
-                <McpSettings />
+              ) : section === "extensions" ? (
+                <ExtensionsSettings />
               ) : section === "weixin" ? (
                 <WeixinSettings />
               ) : section === "traffic" ? (

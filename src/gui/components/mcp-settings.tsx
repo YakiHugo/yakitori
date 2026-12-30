@@ -95,7 +95,21 @@ function useMcpStatus(apiBase: string, { sessionId, projectId, root }: Scope) {
   return { servers, error, refresh }
 }
 
-export function McpSettings() {
+export type McpEmbeddedControls = Readonly<{
+  query: string
+  setQuery(value: string): void
+  browsing: boolean | undefined
+  setBrowsing(show: boolean): void
+  openAdd: boolean
+  onAddHandled(): void
+  onCountChange?(count: number | undefined): void
+  onWritableChange?(writable: boolean): void
+  onBrowsingChange?(browsing: boolean): void
+}>
+
+export function McpSettings({
+  embedded,
+}: Readonly<{ embedded?: McpEmbeddedControls }> = {}) {
   const apiBase = useSessionStore((s) => s.apiBase)
   const session = useSessionStore((s) => s.selectedSession)
   const project = useSidebarStore((s) =>
@@ -113,6 +127,7 @@ export function McpSettings() {
       root={root}
       sessionId={session?.id}
       cwd={cwd}
+      embedded={embedded}
     />
   )
 }
@@ -123,14 +138,17 @@ type PageProps = Readonly<{
   root: string | undefined
   sessionId: string | undefined
   cwd: string | undefined
+  embedded: McpEmbeddedControls | undefined
 }>
 function McpPage(props: PageProps) {
   const [local, setLocal] = useState(!!props.sessionId)
-  const [market, setMarket] = useState<boolean>()
+  const [localMarket, setLocalMarket] = useState<boolean>()
   const [search, setSearch] = useState<McpMarketSearch>({
     query: "",
     category: "All",
   })
+  const market = props.embedded ? props.embedded.browsing : localMarket
+  const setMarket = props.embedded ? props.embedded.setBrowsing : setLocalMarket
   return (
     <McpServerList
       key={String(local)}
@@ -154,6 +172,7 @@ function McpServerList({
   root,
   sessionId,
   cwd,
+  embedded,
   local,
   changeScope,
   market,
@@ -185,10 +204,12 @@ function McpServerList({
   const [pending, setPending] = useState<string>()
   const [edit, setEdit] = useState<McpEdit>()
   const [expanded, setExpanded] = useState<string>()
-  const [query, setQuery] = useState("")
+  const [localQuery, setLocalQuery] = useState("")
   const [signIn, setSignIn] = useState<{ name: string; url: string }>()
   const [revision, setRevision] = useState(0)
   const mounted = useRef(true)
+  const query = embedded ? embedded.query : localQuery
+  const setQuery = embedded ? embedded.setQuery : setLocalQuery
   const directory = local ? (root ?? cwd) : undefined
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reload is explicit so drafts retain the version they were based on.
   useEffect(() => {
@@ -400,30 +421,47 @@ function McpServerList({
     status.refresh()
   }
   const busy = pending !== undefined
+  useEffect(() => {
+    embedded?.onCountChange?.(list?.length)
+  }, [embedded, list?.length])
+  useEffect(() => {
+    embedded?.onWritableChange?.(writable && !busy)
+  }, [embedded, writable, busy])
+  useEffect(() => {
+    embedded?.onBrowsingChange?.(browsing)
+  }, [embedded, browsing])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Open custom server dialog once config layers resolve when requested by Extensions header.
+  useEffect(() => {
+    if (!embedded?.openAdd || layers === undefined) return
+    if (writable && !busy) custom()
+    embedded.onAddHandled()
+  }, [embedded?.openAdd, layers, writable, busy])
   return (
     <>
-      <div className="mcp-line mb-6">
-        <div>
-          <h2 className="settings-title">{t("MCP servers")}</h2>
+      {!embedded && (
+        <div className="mcp-line mb-6">
+          <div>
+            <h2 className="settings-title">{t("MCP servers")}</h2>
+          </div>
+          <div className="mcp-actions">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setMarket(!browsing)
+                setQuery("")
+              }}
+            >
+              {browsing ? t("My servers") : t("Service marketplace")}
+            </Button>
+            <Button size="sm" disabled={!writable || busy} onClick={custom}>
+              <Plus />
+              {t("Custom server")}
+            </Button>
+          </div>
         </div>
-        <div className="mcp-actions">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setMarket(!browsing)
-              setQuery("")
-            }}
-          >
-            {browsing ? t("My servers") : t("Service marketplace")}
-          </Button>
-          <Button size="sm" disabled={!writable || busy} onClick={custom}>
-            <Plus />
-            {t("Custom server")}
-          </Button>
-        </div>
-      </div>
+      )}
       <div className="mcp-line mb-4">
         <div className="mcp-tabs">
           <button
@@ -449,7 +487,7 @@ function McpServerList({
             </button>
           )}
         </div>
-        {!browsing && (
+        {!embedded && !browsing && (
           <label className="mcp-market-search mcp-list-search">
             <Search size={15} />
             <input
@@ -627,7 +665,11 @@ function McpServerList({
                         )
                       : undefined,
                     current?.catalog || current?.state === "ready"
-                      ? mcpToolCount(current.toolCount, t)
+                      ? mcpToolCount(
+                          current.toolCount,
+                          t,
+                          current.estimatedTokens,
+                        )
                       : allowed
                         ? t("{0} tools allowed", allowed.size)
                         : undefined,
