@@ -476,9 +476,6 @@ export async function runIndependentSessionFlow(
     await expect(
       page.getByRole("article", { name: "Agent message", exact: true }),
     ).toContainText("Work in a fresh session")
-    await page.screenshot({
-      path: testInfo.outputPath("independent-session.png"),
-    })
   } finally {
     workerMayFinish.resolve()
     const requestsPath = testInfo.outputPath("independent-model-requests.json")
@@ -544,7 +541,6 @@ export const smokePdfBytes = pdfFixture(["Ordered PDF smoke original"])
 // All model traffic stays on this local endpoint, including the connection test.
 export async function runProviderFlow(
   page: Page,
-  testInfo: TestInfo,
   browserPdf: PdfAttachment,
 ): Promise<void> {
   const requests: {
@@ -788,12 +784,6 @@ export async function runProviderFlow(
     await expect(
       page.getByRole("button", { name: "OpenAI", exact: true }),
     ).toBeVisible()
-    const catalogPath = testInfo.outputPath("provider-catalog.png")
-    await page.screenshot({ path: catalogPath, animations: "disabled" })
-    await testInfo.attach("provider-catalog", {
-      path: catalogPath,
-      contentType: "image/png",
-    })
     await page.getByRole("button", { name: "Codex CLI", exact: true }).click()
     const subscription = page.getByRole("dialog", {
       name: "Codex CLI",
@@ -843,12 +833,6 @@ export async function runProviderFlow(
     await expect(accountImport.getByRole("alert")).toHaveText(
       "The account file is invalid JSON.",
     )
-    const importPath = testInfo.outputPath("provider-account-import.png")
-    await page.screenshot({ path: importPath, animations: "disabled" })
-    await testInfo.attach("provider-account-import", {
-      path: importPath,
-      contentType: "image/png",
-    })
     await page.keyboard.press("Escape")
     await expect(accountImport).toHaveCount(0)
     await page.getByRole("button", { name: "OpenAI", exact: true }).click()
@@ -864,12 +848,6 @@ export async function runProviderFlow(
     await expect(openAIEditor.getByText(/may incur API usage/)).toBeVisible()
     await warmup.check()
     await expect(warmup).toBeChecked()
-    const warmupPath = testInfo.outputPath("provider-warmup-opt-in.png")
-    await page.screenshot({ path: warmupPath, animations: "disabled" })
-    await testInfo.attach("provider-warmup-opt-in", {
-      path: warmupPath,
-      contentType: "image/png",
-    })
     await page.keyboard.press("Escape")
     await expect(openAIEditor).toHaveCount(0)
     await page.getByRole("button", { name: "OpenAI", exact: true }).click()
@@ -928,12 +906,6 @@ export async function runProviderFlow(
     await expect(
       editor.getByRole("textbox", { name: "API base URL", exact: true }),
     ).toBeHidden()
-    const editorPath = testInfo.outputPath("provider-preset-editor.png")
-    await page.screenshot({ path: editorPath, animations: "disabled" })
-    await testInfo.attach("provider-preset-editor", {
-      path: editorPath,
-      contentType: "image/png",
-    })
     await page.keyboard.press("Escape")
     await expect(editor).toHaveCount(0)
     await expect(search).toHaveValue("DeepSeek")
@@ -1093,24 +1065,9 @@ export async function runProviderFlow(
     })
     await expect(page.getByRole("alert")).toHaveCount(0)
     await page
-      .getByRole("region", { name: "Account models", exact: true })
-      .scrollIntoViewIfNeeded()
-    const modelsScreenshot = testInfo.outputPath("provider-model-settings.png")
-    await page.screenshot({ path: modelsScreenshot, animations: "disabled" })
-    await testInfo.attach("provider-model-settings", {
-      path: modelsScreenshot,
-      contentType: "image/png",
-    })
-    await page
       .getByRole("button", { name: "Back to accounts", exact: true })
       .click()
     await expect(page.getByRole("button", { name: /^Smoke API/ })).toBeVisible()
-    const screenshotPath = testInfo.outputPath("provider-connection.png")
-    await page.screenshot({ path: screenshotPath })
-    await testInfo.attach("provider-connection", {
-      path: screenshotPath,
-      contentType: "image/png",
-    })
 
     await page.getByRole("button", { name: "Back to app", exact: true }).click()
     await page.getByRole("button", { name: "New session", exact: true }).click()
@@ -1201,12 +1158,6 @@ export async function runProviderFlow(
         .getByRole("link", { name: "Unavailable source", exact: true }),
     ).toHaveCount(0)
     await checkToolImage()
-    const sourcesPath = testInfo.outputPath("citation-sources.png")
-    await page.screenshot({ path: sourcesPath, animations: "disabled" })
-    await testInfo.attach("citation-sources", {
-      path: sourcesPath,
-      contentType: "image/png",
-    })
     await expect(
       page.getByRole("button", {
         name: "Select model and effort",
@@ -1215,7 +1166,7 @@ export async function runProviderFlow(
     ).toContainText("smoke-model")
 
     const imageCaption = "Before attachment. Keep [Image 1]. After attachment."
-    await runOrderedInputFlow(page, testInfo, imageCaption)
+    await runOrderedInputFlow(page, imageCaption)
     const orderedRequest = JSON.parse(requests.at(-1)?.body ?? "{}") as {
       messages: { role: string; content: unknown }[]
     }
@@ -1234,7 +1185,7 @@ export async function runProviderFlow(
       { type: "text", text: imageCaption },
     ])
 
-    await runPdfInputFlow(page, testInfo, browserPdf)
+    await runPdfInputFlow(page, browserPdf)
     const pdfRequest = JSON.parse(requests.at(-1)?.body ?? "{}") as {
       messages: { role: string; content: unknown }[]
     }
@@ -1255,7 +1206,7 @@ export async function runProviderFlow(
       { type: "text", text: "Before PDF. [Document 1]After PDF." },
     ])
 
-    await runApprovalAndInterruption(page, testInfo)
+    await runApprovalAndInterruption(page)
     expect(approvedCommandResults).toBe(1)
     await expect.poll(() => interruptedStreamClosed).toBe(true)
 
@@ -1349,12 +1300,8 @@ export async function runProviderFlow(
   }
 }
 
-// Run unchanged against the built browser app and the packaged Electron app.
 // Reload while approval and streaming are pending to exercise real socket replay.
-async function runApprovalAndInterruption(
-  page: Page,
-  testInfo: TestInfo,
-): Promise<void> {
+async function runApprovalAndInterruption(page: Page): Promise<void> {
   const composer = page.getByRole("textbox", {
     name: "Message the Mate",
     exact: true,
@@ -1397,7 +1344,6 @@ async function runApprovalAndInterruption(
   await expect(
     page.getByRole("button", { name: "Resume", exact: true }),
   ).toBeEnabled()
-  await page.screenshot({ path: testInfo.outputPath("resume-ready.png") })
   await page.getByRole("button", { name: "Resume", exact: true }).click()
   await expect(
     page
@@ -1413,7 +1359,6 @@ async function runApprovalAndInterruption(
       .getByRole("paragraph")
       .filter({ hasText: /^Verify approval and interrupted streaming\.$/ }),
   ).toHaveCount(1)
-  await page.screenshot({ path: testInfo.outputPath("resume-completed.png") })
   // An ordinary new input still starts another Turn after the continuation.
   await composer.fill("Verify a new turn after interruption.")
   await page.getByRole("button", { name: "Send", exact: true }).click()
@@ -1446,7 +1391,6 @@ async function openProviderSettings(page: Page): Promise<void> {
 
 async function runOrderedInputFlow(
   page: Page,
-  testInfo: TestInfo,
   imageCaption: string,
 ): Promise<void> {
   const toolImage = page
@@ -1634,12 +1578,6 @@ async function runOrderedInputFlow(
     await page
       .getByRole("textbox", { name: "Excerpt comment (optional)" })
       .fill("Explain the text after the attachment.")
-    const screenshot = testInfo.outputPath("ordered-user-input.png")
-    await page.screenshot({ path: screenshot, animations: "disabled" })
-    await testInfo.attach("ordered-user-input", {
-      path: screenshot,
-      contentType: "image/png",
-    })
     await page.getByRole("button", { name: "Remove excerpt 1" }).click()
     await expect(marker).toHaveCount(0)
   } finally {
@@ -1651,7 +1589,6 @@ async function runOrderedInputFlow(
 
 async function runPdfInputFlow(
   page: Page,
-  testInfo: TestInfo,
   browserPdf: PdfAttachment,
 ): Promise<void> {
   await page.evaluate(
@@ -1761,12 +1698,6 @@ async function runPdfInputFlow(
     const chunks: Buffer[] = []
     for await (const chunk of stream) chunks.push(Buffer.from(chunk))
     expect(Buffer.concat(chunks)).toEqual(smokePdfBytes)
-    const screenshot = testInfo.outputPath("ordered-pdf-input.png")
-    await page.screenshot({ path: screenshot, animations: "disabled" })
-    await testInfo.attach("ordered-pdf-input", {
-      path: screenshot,
-      contentType: "image/png",
-    })
   } finally {
     await page.evaluate(() => {
       Reflect.deleteProperty(window, "yakitoriDesktop")
