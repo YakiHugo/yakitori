@@ -80,9 +80,13 @@ const lines=readline.createInterface({input:process.stdin});
 lines.on('close',()=>process.exit(0));
 lines.on('line',line=>{
  const m=JSON.parse(line); if(m.id===undefined)return;
- const reply=result=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');
- if(m.method==='initialize'){if(existsSync(initializing)){save({initializing:true});return;}return reply({protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'owned-preview-fixture',version:'1'}});}
- if(m.method==='tools/list')return reply({tools:['observe','internal'].map(name=>({name,inputSchema:{type:'object'}}))});
+ const reply=result=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{resultType:'complete',...result}})+'\\n');
+ const cache={ttlMs:0,cacheScope:'private'};
+ if(m.method==='server/discover'){
+   if(existsSync(initializing)){save({initializing:true});return;}
+   return reply({...cache,supportedVersions:['2026-07-28'],capabilities:{tools:{}}});
+ }
+ if(m.method==='tools/list')return reply({...cache,tools:['observe','internal'].map(name=>({name,inputSchema:{type:'object'}}))});
  if(m.method!=='tools/call')throw new Error('Unexpected method');
  const args=m.params.arguments; save({action:args.action,args});
  if(args.action==='list')return reply({content:[],structuredContent:{apps:[{pid:123456,name:'Owned app'}],windows:[{pid:123456,window_id:101,launch_time:1000,title:'Owned window'}],displays:[{display_id:1,main:true}]}});

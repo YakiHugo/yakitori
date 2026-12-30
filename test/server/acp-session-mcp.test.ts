@@ -66,14 +66,17 @@ const {appendFileSync} = require("node:fs")
 require("node:readline").createInterface({input:process.stdin}).on("line", line => {
   const {id, method, params} = JSON.parse(line)
   if (id === undefined) return
-  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0", id, result}))
-  if (method === "initialize") return reply({protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:"fixture",version:"1"}})
-  if (method === "tools/list") return reply(${JSON.stringify(catalog)})
+  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0", id, result:{resultType:"complete", ...result}}))
+  const cache = {ttlMs:0, cacheScope:"private"}
+  if (method === "server/discover") return reply({...cache, supportedVersions:["2026-07-28"], capabilities:{tools:{}}})
+  if (method === "tools/list") return reply({...cache, tools:${JSON.stringify(catalog.tools)}})
   if (method !== "tools/call") return
   if (params.name === "internal" && params.arguments.action !== "turn_ended")
     return reply({content:[], structuredContent:{accessibility:true,screenRecording:true}})
   appendFileSync(${JSON.stringify(trace)}, params.name + "/" + params.arguments.action + "\\n")
-  if (params.name !== "input") reply({content:[{type:"text",text:"observed"}]})
+  // Omit the required content after input so the same helper can still confirm turn_ended.
+  if (params.name === "input") return reply({})
+  reply({content:[{type:"text",text:"observed"}]})
 })
 `,
     { mode: 0o700 },
@@ -82,7 +85,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     join(folder, "config.toml"),
     stringify({
       mcp_servers: {
-        computer: { command, args: ["--mcp"], tool_timeout_ms: 500 },
+        computer: { command, args: ["--mcp"] },
       },
     }),
   )
@@ -225,7 +228,7 @@ it.each([
   }
 })
 
-it("keeps ACP computer use behind host approval and retires input on takeover even after a lost reply", async () => {
+it("keeps ACP computer use behind host approval and retires input on takeover even after an incomplete reply", async () => {
   const { folder, command, servers, trace, agy } = await computerFixture()
   const engine = {
     label: "Fixture",
