@@ -43,6 +43,7 @@ export type WorkspaceBrowserShortcut =
   | "open-files"
   | "new-side-chat"
   | "toggle-workspace"
+  | "search-sessions"
 
 export type WorkspaceBrowserShowRequest = Readonly<{
   requestId: string
