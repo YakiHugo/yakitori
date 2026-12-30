@@ -151,10 +151,58 @@ jobs:
     if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop.yml
 
+  desktop-capacity:
+    name: Check for an unassigned macOS runner
+    needs: [changes, quality-build, tests, desktop]
+    # A hosted runner acquisition failure appears as "abandoned" in needs
+    # and "cancelled" in the jobs API. Neither alone proves a capacity issue.
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      needs.changes.result == 'success' && needs.changes.outputs.desktop == 'true' &&
+      needs.quality-build.result == 'success' && needs.tests.result == 'success' &&
+      (needs.desktop.result == 'abandoned' || needs.desktop.result == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      retry: ${{ steps.capacity.outputs.retry }}
+    steps:
+      - id: capacity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          job=$(gh api "$repo/actions/runs/$GITHUB_RUN_ID/attempts/1/jobs" | jq -r --arg sha "$HEAD_SHA" '
+            [.jobs[] | select(.name == "desktop / package")] |
+            if length == 1 then .[0] | select(.head_sha == $sha and .conclusion == "cancelled" and
+              .runner_id == 0 and .steps == [] and (.labels | index("macos-latest"))) | .id
+            else empty end')
+          [[ -n "$job" ]] || exit 0
+          gh api "$repo/check-runs/$job/annotations" | jq -e '
+            any(.[]; .annotation_level == "failure" and
+              .message == "The job was not acquired by Runner of type hosted even after multiple attempts")
+          ' || exit 0
+          current=$(gh api "$repo/pulls/$PR" --jq 'select(.state == "open") | .head.sha')
+          [[ "$current" == "$HEAD_SHA" ]] || exit 0
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+
+  desktop-retry:
+    needs: [desktop-capacity]
+    if: >-
+      !cancelled() && needs.desktop-capacity.result == 'success' &&
+      needs.desktop-capacity.outputs.retry == 'true'
+    uses: ./.github/workflows/desktop.yml
+
   required:
     name: CI required
     if: always()
-    needs: [changes, quality-build, tests, desktop]
+    needs: [changes, quality-build, tests, desktop, desktop-retry]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -165,16 +213,16 @@ jobs:
           QUALITY_BUILD: ${{ needs.quality-build.result }}
           TESTS: ${{ needs.tests.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          RETRY: ${{ needs.desktop-retry.result }}
         run: |
-          echo "changes=$CHANGES run_desktop=$RUN_DESKTOP quality-build=$QUALITY_BUILD tests=$TESTS desktop=$DESKTOP"
+          echo "changes=$CHANGES run_desktop=$RUN_DESKTOP quality-build=$QUALITY_BUILD tests=$TESTS desktop=$DESKTOP retry=$RETRY"
           if [[ "$CHANGES" != success || "$QUALITY_BUILD" != success || "$TESTS" != success ]]; then
             exit 1
           fi
-          if [[ "$RUN_DESKTOP" == "true" ]]; then
-            if [[ "$DESKTOP" != success ]]; then
-              exit 1
-            fi
-          elif [[ "$DESKTOP" != skipped && "$DESKTOP" != success ]]; then
-            exit 1
-          fi
+          case "$DESKTOP" in
+            success) exit 0 ;;
+            skipped) [[ "$RUN_DESKTOP" == false ]] ;;
+            abandoned|cancelled) [[ "$RUN_DESKTOP" == true && "$RETRY" == success ]] ;;
+            *) exit 1 ;;
+          esac
 
