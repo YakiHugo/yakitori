@@ -342,7 +342,9 @@ export function registerWorkspaceBrowser(
               ? "new-side-chat"
               : key === "b" && input.shift && !input.alt
                 ? "toggle-workspace"
-                : undefined
+                : key === "k" && !input.alt && !input.shift
+                  ? "search-sessions"
+                  : undefined
       if (!action || tabs.get(tabId) !== tab || window.isDestroyed()) return
       event.preventDefault()
       window.webContents.send("yakitori:browser-shortcut", action)

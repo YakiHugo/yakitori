@@ -323,10 +323,11 @@ export class SessionSidebarStore {
   async listSessions(input: ThreadStoreListInput & SessionFilter = {}) {
     const summaries = await this.#threads.listThreadSummaries()
     const sidebar = await this.read()
+    const view = { ...input, archived: input.archived ?? false }
     const entries = sessionEntries(summaries)
       .filter((thread) => thread.placement !== "side")
       .map((entry) => presentSession(entry, sidebar))
-      .filter((entry) => sessionInView(entry, input))
+      .filter((entry) => sessionInView(entry, view))
     const ordered = typeof input.sectionId === "string"
     const matching = entries
       .filter(

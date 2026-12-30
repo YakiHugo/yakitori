@@ -124,6 +124,13 @@ function requireArchivedFilter(value: unknown): boolean {
   return value === true
 }
 
+function requireOptionalArchivedFilter(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "boolean")
+    throw invalidInput("archived must be a boolean.")
+  return value
+}
+
 export function requireListSessionsRequest(input: unknown) {
   const record = requireRecord(input, "Session list request must be an object.")
   const limit = requireOptionalLimit(record.limit)
@@ -154,9 +161,10 @@ export function requireSearchSessionsRequest(input: unknown) {
     input,
     "Session search request must be an object.",
   )
+  const archived = requireOptionalArchivedFilter(record.archived)
   const cursor = requireOptionalString(record.cursor, "cursor")
   return {
-    archived: requireArchivedFilter(record.archived),
+    ...(archived === undefined ? {} : { archived }),
     toolActivity: requireToolActivityFilter(record.toolActivity),
     searchTerm: requireSearchTerm(record.searchTerm),
     limit: requireSearchLimit(record.limit),
