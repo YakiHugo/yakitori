@@ -143,16 +143,36 @@ export function usePinnedScroll(
     (target: Range | HTMLElement) => {
       const viewport = viewportRef.current
       if (!viewport || !current.current.active || !hasLayout.current) return
+      const viewportRect = viewport.getBoundingClientRect()
+      const targetRect = target.getBoundingClientRect()
+      const dockHeight =
+        Number.parseFloat(
+          getComputedStyle(viewport).getPropertyValue(
+            "--conversation-dock-height",
+          ),
+        ) || 0
+      const topClearance = 80
+      const visibleTop = viewportRect.top + topClearance
+      const visibleBottom = viewportRect.bottom - dockHeight - 24
+      if (visibleBottom > visibleTop) {
+        const visible =
+          targetRect.height > visibleBottom - visibleTop
+            ? targetRect.top >= visibleTop && targetRect.top < visibleBottom
+            : targetRect.top >= visibleTop && targetRect.bottom <= visibleBottom
+        if (visible) return
+      }
+      const nextScrollTop = Math.max(
+        0,
+        Math.min(
+          viewport.scrollHeight - viewport.clientHeight,
+          viewport.scrollTop + targetRect.top - viewportRect.top - topClearance,
+        ),
+      )
+      if (Math.abs(nextScrollTop - viewport.scrollTop) < 1) return
       // Find navigation is immediate: syntax highlighting can replace text
       // nodes and invalidate a Range during an animated jump.
       pauseFollowing()
-      writeScrollTop(
-        viewport,
-        viewport.scrollTop +
-          target.getBoundingClientRect().top -
-          viewport.getBoundingClientRect().top -
-          80,
-      )
+      writeScrollTop(viewport, nextScrollTop)
       onScroll()
     },
     [pauseFollowing, onScroll, writeScrollTop],

@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react"
 import type {
   ApiSearchSessionOccurrencesResponse,
@@ -373,9 +374,20 @@ export function ConversationFind({
   const inputRef = useRef<HTMLInputElement>(null)
   const restoreFocus = useRef<HTMLElement | null>(null)
   const focusRequested = useRef(false)
-  const lastJump = useRef<string | undefined>(undefined)
+  const [jumpSeq, setJumpSeq] = useState(0)
+  const latestJumpSeq = useRef(0)
+  const closedJumpSeq = useRef(0)
+  const handledJump = useRef<{ seq: number; kind: "message" | "match" }>({
+    seq: 0,
+    kind: "match",
+  })
   const completedRequest = useRef<string | undefined>(undefined)
   const historyRequest = useRef<string | undefined>(undefined)
+  const requestJump = useCallback(() => {
+    const next = latestJumpSeq.current + 1
+    latestJumpSeq.current = next
+    setJumpSeq(next)
+  }, [])
   const term = query.trim()
   const observedMatches = useMemo(() => {
     if (!observed || !open || !term) return emptyMatches
@@ -426,6 +438,9 @@ export function ConversationFind({
           .filter((match) => match.itemId === selected.itemId).length
 
   const close = useCallback(() => {
+    closedJumpSeq.current = latestJumpSeq.current
+    handledJump.current = { seq: latestJumpSeq.current, kind: "match" }
+    historyRequest.current = undefined
     setOpen(false)
     const previous = restoreFocus.current
     restoreFocus.current = null
@@ -563,7 +578,12 @@ export function ConversationFind({
   const selectedTurnId = selected?.turnId
   const selectedRolloutId = current?.rolloutId
   useEffect(() => {
-    if (observed || !open || selectedItemId === undefined) {
+    if (
+      observed ||
+      !open ||
+      selectedItemId === undefined ||
+      jumpSeq <= closedJumpSeq.current
+    ) {
       historyRequest.current = undefined
       return
     }
@@ -577,6 +597,7 @@ export function ConversationFind({
     )
     if (loaded) return
     const key = JSON.stringify([
+      jumpSeq,
       sessionId,
       selectedRolloutId,
       selectedItemId,
@@ -598,6 +619,7 @@ export function ConversationFind({
     return () => controller.abort()
   }, [
     open,
+    jumpSeq,
     sessionId,
     selectedItemId,
     selectedTurnId,
@@ -610,10 +632,15 @@ export function ConversationFind({
     observed,
   ])
 
+  const searchSettled =
+    observed || (current !== undefined && !current.loading)
   useLayoutEffect(() => {
     const content = contentRef.current
     if (!open || term === "" || !content || matches.length === 0) {
-      lastJump.current = undefined
+      if (open && (term === "" || searchSettled)) {
+        closedJumpSeq.current = Math.max(closedJumpSeq.current, jumpSeq)
+        handledJump.current = { seq: jumpSeq, kind: "match" }
+      }
       setUnlocated(false)
       return
     }
@@ -669,9 +696,13 @@ export function ConversationFind({
         activeRange === undefined || !supported,
       )
       setUnlocated(selected !== undefined && activeRange === undefined)
-      const jumpKey = `${term}:${selected?.itemId}:${occurrenceIndex}:${activeRange === undefined ? "message" : "match"}`
+      const kind = activeRange === undefined ? "message" : "match"
       const target = activeRange ?? activeMessage
-      if (target && lastJump.current !== jumpKey) {
+      const shouldJump =
+        jumpSeq > closedJumpSeq.current &&
+        (handledJump.current.seq !== jumpSeq ||
+          (handledJump.current.kind === "message" && kind === "match"))
+      if (target && shouldJump) {
         // Native details retain their content in the DOM; reveal a matching
         // message before measuring its range.
         let ancestor =
@@ -695,7 +726,7 @@ export function ConversationFind({
           ancestor = ancestor.parentElement ?? undefined
         }
         onJump(target)
-        lastJump.current = jumpKey
+        handledJump.current = { seq: jumpSeq, kind }
       }
     }
     update()
@@ -720,6 +751,8 @@ export function ConversationFind({
     matches,
     selected,
     occurrenceIndex,
+    jumpSeq,
+    searchSettled,
     contentRef,
     onJump,
     setUnlocated,
@@ -727,8 +760,9 @@ export function ConversationFind({
 
   if (!open) return null
   const navigate = (direction: number) => {
-    if (matches.length > 0)
-      setActive((index + direction + matches.length) % matches.length)
+    if (matches.length === 0) return
+    setActive((index + direction + matches.length) % matches.length)
+    requestJump()
   }
   return (
     // biome-ignore lint/a11y/useSemanticElements: A search form owns native submission so Enter cannot navigate the page.
@@ -749,6 +783,7 @@ export function ConversationFind({
           onChange={(event) => {
             setQuery(event.target.value)
             setActive(0)
+            requestJump()
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.key !== "Enter") return
@@ -803,7 +838,10 @@ export function ConversationFind({
           <span>{current.error}</span>
           <button
             type="button"
-            onClick={() => setRevision((value) => value + 1)}
+            onClick={() => {
+              setRevision((value) => value + 1)
+              requestJump()
+            }}
           >
             {t("Retry")}
           </button>
