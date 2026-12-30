@@ -969,8 +969,20 @@ export function toolCatalog(
   client?: McpClient,
 ): readonly McpToolSummary[] {
   const tools = new Map<string, McpToolSummary>()
-  for (const { name, description } of descriptions)
-    tools.set(name, { name, ...(description ? { description } : {}) })
+  for (const { name, description, inputSchema } of descriptions) {
+    const schemaBytes = Buffer.byteLength(
+      JSON.stringify({
+        name,
+        ...(description ? { description } : {}),
+        ...(inputSchema ? { inputSchema } : {}),
+      }),
+    )
+    tools.set(name, {
+      name,
+      ...(description ? { description } : {}),
+      estimatedTokens: Math.max(1, Math.ceil(schemaBytes / 4)),
+    })
+  }
   if (client?.hasResources())
     for (const name of resourceOperations)
       if (!tools.has(name)) tools.set(name, { name })

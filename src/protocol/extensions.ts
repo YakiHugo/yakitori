@@ -1,3 +1,5 @@
+import type { WorkspaceReadResponse } from "./workspace.ts"
+
 export const HookEvent = {
   PreToolUse: "PreToolUse",
   PermissionRequest: "PermissionRequest",
@@ -116,14 +118,7 @@ export type ExtensionsRpcParams = Readonly<{
 
 export type ExtensionsRpcResponses = Readonly<{
   "extensions/skills/list": ExtensionSkillsListResponse
-  "extensions/skills/read": Readonly<{
-    path: string
-    content: string
-    totalLines: number
-    startLine: number
-    endLine: number
-    truncated: boolean
-  }>
+  "extensions/skills/read": WorkspaceReadResponse
   "extensions/skills/toggle": ExtensionSkillsListResponse
   "extensions/skills/paths/write": ExtensionSkillsListResponse
   "extensions/hooks/list": ExtensionHooksListResponse
