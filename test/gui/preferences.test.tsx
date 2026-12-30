@@ -253,9 +253,12 @@ describe("settings page", () => {
     ).toBeDefined()
     await user.click(screen.getByRole("button", { name: "Notifications" }))
     await user.click(
-      screen.getByRole("combobox", { name: "When work finishes" }),
+      screen.getByRole("combobox", { name: "Send notifications" }),
     )
     await user.click(screen.getByRole("option", { name: "Always" }))
+    await user.click(
+      screen.getByRole("switch", { name: "Show notification previews" }),
+    )
     await user.click(screen.getByRole("switch", { name: "Notification sound" }))
     await user.click(screen.getByRole("switch", { name: "Dock icon badge" }))
     await user.click(
@@ -270,6 +273,7 @@ describe("settings page", () => {
         appearance: "system",
         sendShortcut: "mod-enter",
         notificationMode: "always",
+        notificationPreviews: false,
         notificationSound: false,
         dockBadge: false,
         dockBounce: false,
@@ -277,7 +281,7 @@ describe("settings page", () => {
     })
 
     await user.click(
-      screen.getByRole("combobox", { name: "When work finishes" }),
+      screen.getByRole("combobox", { name: "Send notifications" }),
     )
     await user.click(screen.getByRole("option", { name: "Never" }))
     await waitFor(() => {

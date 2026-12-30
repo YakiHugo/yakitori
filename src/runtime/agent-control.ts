@@ -5,7 +5,7 @@ export type { AgentSummary } from "../protocol/agents.ts"
 
 import type { AgentStatus } from "../core/session-io.ts"
 import type { TurnCompletion } from "../kernel/events.ts"
-import type { ForkedModelContext } from "./models/model-context.ts"
+import type { InitialThreadContext } from "../core/thread-manager.ts"
 import { RolloutBudget, type RolloutBudgetConfig } from "./rollout-budget.ts"
 import {
   type AgentModelOverrides,
@@ -64,7 +64,7 @@ export type AgentControlAdapter = Readonly<{
     readonly path: string
     readonly agentType: AgentType
     readonly depth: number
-    readonly forkedContext?: ForkedModelContext
+    readonly forkedContext?: InitialThreadContext
   }): Promise<string>
   runChild(input: {
     readonly sessionId: string
@@ -94,7 +94,8 @@ export type AgentControlAdapter = Readonly<{
   captureForkContext(input: {
     readonly parentSessionId: string
     readonly forkTurns: ForkTurns
-  }): ForkedModelContext | undefined
+    readonly target: AgentModelTarget
+  }): InitialThreadContext | undefined
 }>
 
 export type BoundAgentControl = Readonly<{
@@ -408,6 +409,7 @@ export function createAgentControl(input: {
           const forkedContext = input.adapter.captureForkContext({
             parentSessionId: sessionId,
             forkTurns: request.forkTurns,
+            target: childTarget,
           })
           const childId = await input.adapter.createChild({
             parentSessionId: sessionId,

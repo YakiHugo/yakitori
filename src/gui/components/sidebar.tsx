@@ -128,15 +128,24 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
               </span>
             </TooltipContent>
           </Tooltip>
-          <button
-            type="button"
-            aria-label={t("Search sessions")}
-            title={t("Search sessions")}
-            className="sidebar-icon"
-            onClick={onSearch}
-          >
-            <Search size={16} />
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={t("Search sessions")}
+                className="sidebar-icon"
+                onClick={onSearch}
+              >
+                <Search size={16} />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={6}>
+              <span className="sidebar-tooltip-content">
+                <span>{t("Search sessions")}</span>
+                <kbd className="sidebar-tooltip-kbd">⌘K</kbd>
+              </span>
+            </TooltipContent>
+          </Tooltip>
         </div>
       </div>
       <div className="px-2 pb-2"></div>

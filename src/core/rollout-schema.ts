@@ -311,6 +311,7 @@ function isRolloutItem(value: unknown): value is RolloutItem {
         "origin",
         "wireApi",
         "outcome",
+        "timing",
         "providerResponseId",
         "providerRequestId",
         "responseMetadata",
@@ -331,6 +332,7 @@ function isRolloutItem(value: unknown): value is RolloutItem {
       ["completed", "failed", "retry", "cancelled"].includes(
         String(attempt.outcome),
       ) &&
+      (attempt.timing === undefined || isModelAttemptTiming(attempt.timing)) &&
       [
         "providerResponseId",
         "providerRequestId",
@@ -621,6 +623,37 @@ function isHistoryPosition(value: unknown): value is HistoryPosition {
     isStorageKey(value.rolloutId) &&
     Number.isInteger(value.endSeqExclusive) &&
     Number(value.endSeqExclusive) >= 1
+  )
+}
+
+function isModelAttemptTiming(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value.durationMs !== undefined &&
+    hasOnlyKeys(value, [
+      "durationMs",
+      "retryWaitMs",
+      "retryDelayMs",
+      "requestReadyMs",
+      "dispatchMs",
+      "headersMs",
+      "firstEventMs",
+      "firstOutputMs",
+      "terminalMs",
+      "sendCount",
+      "requestBytes",
+      "sentBytes",
+      "compressionMs",
+      "requestedServiceTier",
+      "responseServiceTier",
+    ]) &&
+    Object.entries(value).every(([key, field]) =>
+      key === "requestedServiceTier" || key === "responseServiceTier"
+        ? typeof field === "string"
+        : typeof field === "number" &&
+          Number.isSafeInteger(field) &&
+          field >= 0,
+    )
   )
 }
 

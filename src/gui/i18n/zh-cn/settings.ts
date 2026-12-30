@@ -615,7 +615,14 @@ export const zhCNSettings = {
     "当应用未聚焦且有会话等待审批或输入超过 30 分钟时，持续跳动 Dock 图标。",
   "Dock icon badge": "Dock 图标角标",
   "Notification settings": "通知设置",
+  "Send notifications": "发送通知",
   "Notification sound": "通知声音",
+  "Show notification previews": "显示通知预览",
+  "Conversation titles and message details may appear on your lock screen.":
+    "开启后，锁定屏幕上也可能显示会话标题和消息详情。",
+  "New replies": "收到新回复",
+  "Approval and input requests": "需要审批或回答",
+  "Execution failures": "执行失败",
   "Show the number of sessions that need attention on the Dock icon.":
     "在 Dock 图标上显示待处理、未读完成或失败的会话数量。",
   Notifications: "通知",
@@ -802,18 +809,15 @@ export const zhCNSettings = {
   "Waiting for sign-in in your system browser…": "等待在系统浏览器中登录…",
   "When away": "窗口未聚焦时",
   "When work finishes": "任务完成时",
-  "Yakitori — task complete": "Yakitori — 任务完成",
   "Yakitori — test notification": "Yakitori — 测试通知",
   Year: "年",
   "You can keep this identity connection and reconnect later to allow plan usage.":
     "你可以保留此身份连接，之后重新连接并授权使用套餐。",
-  "You'll be notified when a task finishes.": "任务完成时，你会收到通知。",
   "You’re using your ChatGPT plan": "你正在使用 ChatGPT 套餐",
   "Your identity is connected. Reconnect and allow plan usage to use models from this account.":
     "账号身份已连接。重新连接并授权使用套餐后，即可使用此账号的模型。",
   "Your preferences could not be saved. Check available storage.":
     "无法保存偏好设置，请检查可用存储空间。",
-  "Your task has finished.": "你的任务已完成。",
   "12a": "零时",
   "6a": "6 时",
   "12p": "12 时",

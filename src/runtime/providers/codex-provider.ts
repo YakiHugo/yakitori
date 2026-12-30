@@ -1,13 +1,24 @@
 import { createHash } from "node:crypto"
+import { promisify } from "node:util"
+import { constants, zstdCompress } from "node:zlib"
 import {
   CODEX_API_BASE_URL,
   CodexAccountChangedError,
   type CodexAuthProvider,
   createCodexAuthProvider,
 } from "./codex-credentials.ts"
-import type { ModelStreamEvent, StreamFn } from "../models/model.ts"
+import type {
+  ModelRequest,
+  ModelStreamEvent,
+  StreamFn,
+} from "../models/model.ts"
 import { createOpenAIProvider } from "./openai-provider.ts"
 import { codexResponsesProfile } from "./openai-responses-profiles.ts"
+
+const compress = promisify(zstdCompress)
+// Small bodies cost ~0.05 ms to compress locally. Below 2 KiB even halving
+// the payload saves less than 0.082 ms at 100 Mbps.
+const MIN_COMPRESSION_BYTES = 2 * 1024
 
 // Reuses the local codex CLI's ChatGPT OAuth login against the Responses-API
 // codex backend. Tokens resolve lazily per model call (same pattern as the
@@ -19,6 +30,7 @@ export function createCodexProvider(
     ownerIdentity?: string
     auth?: CodexAuthProvider
     createStream?: typeof createOpenAIProvider
+    fetch?: typeof fetch
   }>,
 ): StreamFn {
   const auth =
@@ -32,6 +44,7 @@ export function createCodexProvider(
         : { ownerIdentity: input.ownerIdentity }),
     })
   const createStream = input?.createStream ?? createOpenAIProvider
+  const fetchForRequest = createCodexFetch(input?.fetch ?? fetch)
   // Codex's sticky routing token belongs to one Turn, including its retries.
   // The caller must create a fresh stream for each Turn.
   let turnState: string | undefined
@@ -73,6 +86,7 @@ export function createCodexProvider(
         apiKey: token.accessToken,
         model: request.target.model,
         baseURL: CODEX_API_BASE_URL,
+        fetch: fetchForRequest(request.onRequestTiming),
         defaultHeaders: {
           ...(token.accountId === undefined
             ? {}
@@ -105,6 +119,55 @@ export function createCodexProvider(
     }
   }
   return stream
+}
+
+function createCodexFetch(send: typeof fetch) {
+  let compressionEnabled = true
+  return (observe: ModelRequest["onRequestTiming"]): typeof fetch =>
+    async (url, init) => {
+      if (
+        String(url) !== `${CODEX_API_BASE_URL}/responses` ||
+        init?.method !== "POST" ||
+        typeof init.body !== "string"
+      )
+        return send(url, init)
+      const headers = new Headers(init.headers)
+      if (
+        headers.has("content-encoding") ||
+        !/^application\/json\s*(?:;|$)/i.test(headers.get("content-type") ?? "")
+      )
+        return send(url, init)
+
+      init.signal?.throwIfAborted()
+      const requestBytes = Buffer.byteLength(init.body)
+      if (compressionEnabled && requestBytes >= MIN_COMPRESSION_BYTES) {
+        const start = performance.now()
+        const body = await compress(init.body, {
+          params: { [constants.ZSTD_c_compressionLevel]: 3 },
+        })
+        const compressionMs = Math.round(performance.now() - start)
+        if (body.byteLength < requestBytes) {
+          headers.set("content-encoding", "zstd")
+          headers.set("content-length", String(body.byteLength))
+          init.signal?.throwIfAborted()
+          observe?.({ requestBytes, sentBytes: body.byteLength, compressionMs })
+          const response = await send(url, {
+            ...init,
+            headers,
+            body,
+            redirect: "error",
+          })
+          // Only an explicit rejection of the representation permits a plain
+          // resend. Remember it for this Turn, including later tool steps.
+          if (response.status !== 415) return response
+          compressionEnabled = false
+          await response.body?.cancel()
+        }
+      }
+      init.signal?.throwIfAborted()
+      observe?.({ requestBytes, sentBytes: requestBytes })
+      return send(url, { ...init, redirect: "error" })
+    }
 }
 
 function codexLoginFailure(cause: unknown, provider: string): ModelStreamEvent {

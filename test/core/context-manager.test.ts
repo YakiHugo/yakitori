@@ -57,7 +57,105 @@ it("keeps assigned agent tasks as task input in live and restored history", () =
   expect(restored.snapshot().history[0]?.item).toEqual(envelope.item)
 })
 
+it("recalibrates after a side chat filters out the parent's measured message", () => {
+  const target = { provider: "faux", model: "first" }
+  const parent = storedThread([
+    {
+      type: "response_item",
+      item: {
+        id: "hidden",
+        turnId: "parent",
+        createdAt: "2026-08-30T00:00:00Z",
+        item: {
+          role: "assistant",
+          content: [{ type: "reasoning", text: "private" }],
+        },
+      },
+    },
+    {
+      type: "token_count",
+      turnId: "parent",
+      ...target,
+      historyAnchorItemId: "hidden",
+      activeContextTokens: 8_100,
+      autoCompactPrefillTokens: 8_000,
+    },
+    { type: "turn_completed", turnId: "parent", outcome: "completed" },
+  ])
+  const side = ContextManager.fromStoredThread({
+    rollout: parent.rollout,
+    metadata: { inheritedThroughSeq: parent.rollout.length },
+  })
+  expect(side.snapshot()).toEqual({ history: [], activeContextTokens: 8_100 })
+  const measured = side.contextTokensAfterUpdate({
+    ...target,
+    activeContextTokens: 1_050,
+    inputTokens: 1_000,
+    historyAnchorItemId: "side",
+  })
+  expect(measured.autoCompactPrefillTokens).toBe(1_000)
+})
+
+it("waits for new input usage when a model switch reports only capacity", () => {
+  const manager = new ContextManager({
+    history: [],
+    activeContextTokens: 8_100,
+    autoCompactPrefillTokens: 8_000,
+    contextTokenProvider: "faux",
+    contextTokenModel: "first",
+  })
+  const next = {
+    provider: "faux",
+    model: "second",
+    activeContextTokens: 2_000,
+    historyAnchorItemId: "current",
+  }
+  manager.setContextTokens(manager.contextTokensAfterUpdate(next))
+  expect(manager.snapshot().autoCompactPrefillTokens).toBeUndefined()
+  expect(
+    manager.contextTokensAfterUpdate({ ...next, inputTokens: 1_500 })
+      .autoCompactPrefillTokens,
+  ).toBe(1_500)
+})
+
 describe("ContextManager tool history", () => {
+  it("isolates an in-flight request from tool revisions and external edits", () => {
+    const manager = new ContextManager()
+    const text = { type: "text" as const, text: "first" }
+    const receipt: ResponseItemEnvelope = {
+      id: "tool",
+      turnId: "turn",
+      createdAt: "2026-12-03T00:00:00Z",
+      item: { role: "tool", toolCallId: "call", content: [text] },
+    }
+    manager.record([receipt])
+    text.text = "edited by caller"
+    const first = manager.snapshot("execution")
+    const message = first.history[0]?.item
+    if (message?.role !== "tool") throw new Error("Missing tool result")
+    const original = message.content[0]
+    if (!original) throw new Error("Missing tool content")
+    expect(Reflect.set(original, "text", "changed")).toBe(false)
+    manager.replaceToolProjections([
+      {
+        ...receipt,
+        item: {
+          role: "tool",
+          toolCallId: "call",
+          content: [{ type: "text", text: "revised" }],
+        },
+      },
+    ])
+    manager.record([{ ...receipt, id: "next" }])
+    expect(first.history).toHaveLength(1)
+    expect(first.history[0]?.item).toMatchObject({
+      content: [{ text: "first" }],
+    })
+    expect(manager.snapshot("execution").history[0]?.item).toMatchObject({
+      content: [{ text: "revised" }],
+    })
+  })
+
   it("retains cleanup and permission failures when fresh diagnostics fill the checkpoint", () => {
     const codes = retainDesktopFailureCodes([
       "screen_locked",

@@ -1294,7 +1294,7 @@ function createHarness(
       readonly forkTurns: ForkTurns
     }) {
       return request.forkTurns === "all"
-        ? { sourceSessionId: request.parentSessionId, messages: prefix }
+        ? { sourceThreadId: request.parentSessionId, messages: prefix }
         : undefined
     },
   }

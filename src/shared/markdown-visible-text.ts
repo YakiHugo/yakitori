@@ -69,6 +69,7 @@ export function visualizationText(
 export function markdownVisibleText(
   markdown: string,
   references?: readonly VisualizationReference[],
+  options?: { proseOnly?: boolean },
 ): string {
   // Search reparses the Markdown. Encode punctuation so title text survives
   // math delimiters and formatting, while clipboard text stays literal.
@@ -97,11 +98,13 @@ export function markdownVisibleText(
       case "text":
       case "inlineCode":
       case "inlineMath":
+        return node.value
       case "code":
       case "math":
       // react-markdown's default skipHtml=false displays raw HTML as text;
       // it does not interpret markup or decode entities within that markup.
       case "html":
+        if (options?.proseOnly) return " "
         return node.type === "code" || node.type === "math"
           ? ` ${node.value} `
           : node.value

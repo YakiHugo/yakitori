@@ -360,12 +360,46 @@ describe("application composition", () => {
     })
   })
 
-  it("broadcasts successful background completions without replaying them to later subscribers", async () => {
+  it("broadcasts background requests and replies without exposing command arguments or replaying history", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
+      process.env.YAKITORI_APPROVAL_POLICY = "auto_file_tools"
       const application = await createYakitoriApplication({
         ...testApplicationOptions({ rootDir, workspace }),
         stream: createFauxProvider([
-          { content: [{ type: "text", text: "Task finished" }] },
+          {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "question_location",
+                name: "request_user_input_async",
+                input: { questions: [{ title: "Where should I save it?" }] },
+              },
+            ],
+          },
+          {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "command",
+                name: "exec_command",
+                input: { cmd: "echo private-command-argument" },
+              },
+            ],
+          },
+          {
+            content: [
+              {
+                type: "text",
+                text: "**Task finished**\n\n```\nprivate log\n```",
+              },
+            ],
+          },
+          {
+            stopReason: ModelStopReason.ContentFilter,
+            content: [{ type: "text", text: "Private refusal details" }],
+          },
         ]).stream,
       })
       const server = application.createHttpServer()
@@ -411,6 +445,40 @@ describe("application composition", () => {
           ]),
         }
         expectOk(await application.handlers.admitInput(input))
+        const attention = () =>
+          frames
+            .filter((frame) => frame.method === "session/attention")
+            .map((frame) => frame.params)
+        const identity = { sessionId, turnId: input.requestId }
+        await vi.waitFor(() => {
+          expect(attention()).toEqual([
+            {
+              ...identity,
+              title: "Background task",
+              kind: "question",
+              requestId: "question_location",
+              preview: "Where should I save it?",
+            },
+            {
+              ...identity,
+              title: "Background task",
+              kind: "approval",
+              requestId: expect.any(String),
+              action: "command_execution",
+            },
+          ])
+        })
+        const session = await application.handlers.readSession({ sessionId })
+        expectOk(session)
+        const permissionRequestId =
+          session.value.session.pendingPermissions[0]?.permissionRequestId
+        expectOk(
+          await application.handlers.resolvePermission({
+            ...identity,
+            permissionRequestId,
+            behavior: "deny",
+          }),
+        )
         await vi.waitFor(() => {
           expect(
             frames.filter((frame) => frame.method === "session/completed"),
@@ -421,10 +489,15 @@ describe("application composition", () => {
                 sessionId,
                 turnId: "request_completion",
                 title: "Background task",
+                preview: "Task finished",
               },
             },
           ])
         })
+        expect(attention().slice(2)).toEqual([
+          { ...identity, kind: "resolved", requestId: permissionRequestId },
+          { ...identity, kind: "resolved", requestId: "question_location" },
+        ])
 
         // The client never subscribed to this Session while the Turn ran.
         expect(frames.some((frame) => frame.method === "session/event")).toBe(
@@ -449,6 +522,7 @@ describe("application composition", () => {
         expect(
           frames.filter((frame) => frame.method === "session/completed"),
         ).toEqual([])
+        expect(attention()).toEqual([])
 
         expectError(
           await application.handlers.admitInput(input),
@@ -458,6 +532,31 @@ describe("application composition", () => {
         expect(
           frames.filter((frame) => frame.method === "session/completed"),
         ).toEqual([])
+
+        await rpcRequest(baseUrl, "config/write", {
+          keyPath: ["preferences", "notification_previews"],
+          value: false,
+        })
+        expectOk(
+          await application.handlers.admitInput({
+            ...input,
+            requestId: "request_private",
+          }),
+        )
+        await vi.waitFor(() =>
+          expect(
+            frames.filter((frame) => frame.method === "session/completed"),
+          ).toEqual([
+            {
+              method: "session/completed",
+              params: {
+                sessionId,
+                turnId: "request_private",
+                reason: "refused",
+              },
+            },
+          ]),
+        )
       } finally {
         await new Promise<void>((resolve) => {
           socket.once("close", resolve)

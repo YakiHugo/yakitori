@@ -158,6 +158,7 @@ it.each([
     const {
       signal: _signal,
       onUsageSnapshot: _usage,
+      onRequestTiming: _timing,
       onWarning: _warning,
       assets: _assets,
       ...stableRequest

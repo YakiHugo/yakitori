@@ -278,7 +278,15 @@ describe("agent runtime", () => {
     }
   })
 
-  it("forks completed history and model compatibility without unfinished calls or parent grants", async () => {
+  it.each([
+    { scenario: "retained", messageIndex: 1, reuse: true },
+    { scenario: "in an unfinished batch", messageIndex: 4, reuse: false },
+    { scenario: "from another model", messageIndex: 1, reuse: false },
+  ])("forks only completed history without parent grants when the token anchor is $scenario", async ({
+    scenario,
+    messageIndex,
+    reuse,
+  }) => {
     const store = new MemoryThreadStore()
     const graph = memoryGraphStore()
     const controls = new Map<string, AgentControl>()
@@ -306,6 +314,13 @@ describe("agent runtime", () => {
           sourceThreadId: "source",
           previousModel,
           activeContextTokens: 12_345,
+          tokenAnchor: {
+            provider: previousModel.provider,
+            model: previousModel.model,
+            messageIndex,
+            historyAnchorTokens: 12_000,
+            autoCompactPrefillTokens: 2_000,
+          },
           messages: [
             {
               role: "user",
@@ -356,19 +371,38 @@ describe("agent runtime", () => {
       })
       const control = controls.get(root.id)
       if (control === undefined) throw new Error("missing root control")
-      const child = await control.bind(root.id, TARGET).spawn({
+      const target = scenario === "from another model" ? TARGET : previousModel
+      const child = await control.bind(root.id, target).spawn({
         taskName: "child",
         message: "continue",
         agentType: "general",
         forkTurns: "all",
       })
-      await control.bind(root.id, TARGET).wait(1_000)
+      await control.bind(root.id, target).wait(1_000)
       const context = manager.getThread(child.agentId)?.snapshot().context
       expect(
         manager.getThread(child.agentId)?.snapshot().metadata.projectId,
       ).toBe("project_test")
       expect(context?.previousModel).toEqual(previousModel)
       expect(context?.activeContextTokens).toBe(12_345)
+      if (reuse) {
+        expect(context?.contextTokenHistoryAnchorItemId).toBe(
+          context?.history[1]?.id,
+        )
+        expect(context?.contextTokenHistoryAnchorItemId).not.toBe(
+          root.snapshot().context.history[1]?.id,
+        )
+        expect(context).toMatchObject({
+          contextTokenHistoryAnchorTokens: 12_000,
+          contextTokenProvider: previousModel.provider,
+          contextTokenModel: previousModel.model,
+          autoCompactPrefillTokens: 2_000,
+        })
+      } else {
+        expect(context?.contextTokenHistoryAnchorItemId).toBeUndefined()
+        expect(context?.contextTokenHistoryAnchorTokens).toBeUndefined()
+        expect(context?.autoCompactPrefillTokens).toBeUndefined()
+      }
       const inherited = context?.history.map(({ item }) => item) ?? []
       const parentHistory = root
         .snapshot()

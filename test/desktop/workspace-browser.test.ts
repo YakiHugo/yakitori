@@ -651,6 +651,7 @@ it("forwards only recognized workspace shortcuts from a remote page", () => {
     ["p", {}, "open-files"],
     ["s", { alt: true }, "new-side-chat"],
     ["b", { shift: true }, "toggle-workspace"],
+    ["k", {}, "search-sessions"],
   ] as const) {
     view.webContents.emit("before-input-event", event, {
       ...input,

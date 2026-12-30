@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { deepFreeze } from "../../kernel/deep-freeze.ts"
 import type { JsonValue, ToolExecutionDescriptor } from "../../kernel/index.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
 import type { ModelToolDefinition, ToolWireProtocol } from "../models/model.ts"
@@ -867,14 +868,6 @@ function snapshotRuntime(
     ...(waitUntilReady === undefined ? {} : { waitUntilReady }),
     execute,
   })
-}
-
-function deepFreeze<T>(value: T): T {
-  if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
-    return value
-  }
-  for (const child of Object.values(value)) deepFreeze(child)
-  return Object.freeze(value)
 }
 
 export function createDefaultTools(

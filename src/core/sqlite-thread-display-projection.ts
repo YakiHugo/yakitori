@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import {
   type DisplayWindow,
   displayPageBytes,
@@ -88,12 +88,16 @@ export function applyDisplayEntries(
   entries: readonly StoredRolloutItem[],
   activeTurnId: string | undefined,
 ): void {
-  const insert = database.prepare(`
+  // Most live appends contain no completion, and some have no display row.
+  // Prepare on first use and reuse within a batch during journal replay.
+  let insert: StatementSync | undefined
+  let completeTurn: StatementSync | undefined
+  const insertSql = `
     INSERT INTO display_items
       (thread_id, seq, kind, turn_id, item_id, request_id, assistant_with_text, successful, transcript, origin_id, record_json, byte_size)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `)
-  const completeTurn = database.prepare(`
+  `
+  const completeTurnSql = `
     INSERT INTO thread_turns (
       thread_id, turn_id, end_seq, completed_at, outcome,
       started_at, input_id, activity_count, suppress_legacy_answer
@@ -114,7 +118,7 @@ export function applyDisplayEntries(
       ), 0)
     FROM thread_items
     WHERE thread_id = ? AND turn_id = ? AND seq < ? AND transcript = 0
-  `)
+  `
   for (const entry of entries) {
     const record = displayRecord(entry)
     if (record === undefined) continue
@@ -133,6 +137,7 @@ export function applyDisplayEntries(
       item.type === "item_completed" &&
       item.item.type === "agent_message" &&
       item.item.content.some((part) => part.text !== "")
+    insert ??= database.prepare(insertSql)
     insert.run(
       threadId,
       record.seq,
@@ -154,6 +159,7 @@ export function applyDisplayEntries(
     if (item.type === "turn_completed") {
       // Older completions inferred the final answer from entry order.
       // Remember when hidden activity would change that inference.
+      completeTurn ??= database.prepare(completeTurnSql)
       completeTurn.run(
         threadId,
         item.turnId,

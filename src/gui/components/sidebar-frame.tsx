@@ -104,15 +104,42 @@ export function SidebarFrame({
     return () => window.removeEventListener("resize", resize)
   }, [])
   useEffect(() => {
+    return window.yakitoriDesktop?.browser?.onShortcut((action) => {
+      if (
+        action !== "search-sessions" ||
+        useUiOverlayStore.getState().settingsSection !== undefined
+      )
+        return
+      setSearching((current) =>
+        current ? false : !document.querySelector("dialog[open]"),
+      )
+    })
+  }, [])
+  useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
         useUiOverlayStore.getState().settingsSection !== undefined ||
         (!event.metaKey && !event.ctrlKey) ||
         event.shiftKey ||
-        event.isComposing ||
-        document.querySelector("dialog[open]")
+        event.isComposing
       )
         return
+      if (
+        !event.altKey &&
+        (event.key.toLowerCase() === "k" ||
+          (event.code === "KeyK" && !/^[a-z]$/i.test(event.key)))
+      ) {
+        if (searching) {
+          event.preventDefault()
+          setSearching(false)
+          return
+        }
+        if (document.querySelector("dialog[open]")) return
+        event.preventDefault()
+        setSearching(true)
+        return
+      }
+      if (document.querySelector("dialog[open]")) return
       if (
         event.altKey &&
         (event.code === "KeyU" || event.key.toLowerCase() === "u")
@@ -145,7 +172,7 @@ export function SidebarFrame({
     }
     window.addEventListener("keydown", keydown)
     return () => window.removeEventListener("keydown", keydown)
-  }, [open, setOpen])
+  }, [open, searching, setOpen])
   return (
     <>
       <aside
@@ -214,7 +241,19 @@ export function SidebarFrame({
           onLostPointerCapture={() => setResizing(false)}
         />
       </aside>
-      {searching && <SessionSearch onClose={() => setSearching(false)} />}
+      {searching && (
+        <SessionSearch
+          onClose={() => setSearching(false)}
+          onOpenActivity={() => {
+            if (!open) {
+              setOpen(true)
+              useSidebarStore.getState().setActivityView(true)
+            } else {
+              useSidebarStore.getState().toggleActivityView()
+            }
+          }}
+        />
+      )}
     </>
   )
 }

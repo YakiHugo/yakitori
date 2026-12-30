@@ -430,6 +430,9 @@ async function* streamOpenAIWire(
     const preparedBody = buildBody(media.messages, media.uploadedFiles)
     mediaPolicy?.validateBody?.(preparedBody)
     const body = profile.finalizeBody?.(preparedBody, request) ?? preparedBody
+    request.onRequestTiming?.({
+      requestedServiceTier: body.service_tier ?? null,
+    })
     const warmed = warmup
       ? transport?.warmup(body, request.signal, request.continuationScope)
       : transport?.take(body, request.signal, request.continuationScope)
@@ -442,6 +445,7 @@ async function* streamOpenAIWire(
           request.signal === undefined ? undefined : { signal: request.signal },
         )
         const { data, response } = await pending.withResponse()
+        request.onRequestTiming?.("headers")
         providerRequestId = response.headers.get("x-request-id") ?? undefined
         onResponseHeaders?.(response.headers)
         return data
@@ -471,7 +475,12 @@ async function* streamOpenAIWire(
       }
     >()
     let nextOutputIndex = 0
+    let firstEvent = true
     for await (const event of stream) {
+      if (firstEvent) {
+        firstEvent = false
+        request.onRequestTiming?.("firstEvent")
+      }
       profile.validateStreamEvent?.(event)
       // Cancellation suppresses content, not accounting already delivered by
       // the provider. Tool completion may abort a queued warmup terminal event.
@@ -730,6 +739,7 @@ async function* streamOpenAIWire(
         event.type === "response.incomplete" ||
         event.type === "response.failed"
       ) {
+        request.onRequestTiming?.("terminal")
         // Failed Responses envelopes may omit output and carry null usage.
         // Codex also sends completed items separately from terminal metadata.
         const terminalOutput = event.response.output ?? []
