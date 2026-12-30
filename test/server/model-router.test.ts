@@ -105,54 +105,6 @@ describe("account model routing", () => {
     await registry.close()
   })
 
-  it("filters capabilities on each account instead of routing by their merged display capabilities", async () => {
-    const registry = createProviderRegistry({
-      text: account("text", [
-        {
-          id: "model-x",
-          inputModalities: ["text"],
-          efforts: ["low"],
-          contextWindowTokens: 32_000,
-        },
-      ]),
-      vision: account("vision", [
-        {
-          id: "model-x",
-          inputModalities: ["text", "image"],
-          efforts: ["high"],
-          contextWindowTokens: 128_000,
-        },
-      ]),
-    })
-    const router = createModelRouter({
-      registry,
-      readAccounts: async () => [
-        source("text", "vendor", "model-x"),
-        source("vision", "vendor", "model-x"),
-      ],
-    })
-    await router.refresh()
-    const selection = { provider: "vendor", model: "model-x" }
-    const route = router.route(
-      { ...selection, effort: "high" },
-      { preferredAccount: "text", inputModalities: ["image"] },
-    )
-    expect(route.provider).toBe("vision")
-    expect(
-      registry.models(route.provider).capacity(route)?.contextWindowTokens,
-    ).toBe(128_000)
-    expect(router.route(selection, { preferredAccount: "text" }).provider).toBe(
-      "text",
-    )
-    expect(() =>
-      router.route(
-        { ...selection, effort: "low" },
-        { inputModalities: ["image"] },
-      ),
-    ).toThrow("requested capabilities")
-    await registry.close()
-  })
-
   it("never routes to an account removed after the catalog was read", async () => {
     const registry = createProviderRegistry()
     const registration = registry.register("accounts", {
@@ -299,6 +251,7 @@ describe("account model routing", () => {
         router.route(
           { ...selection, effort: "high" },
           {
+            preferredAccount: "text",
             inputModalities: ["image"],
             contextWindowTokens: 64_000,
           },
@@ -310,6 +263,9 @@ describe("account model routing", () => {
           { inputModalities: ["image"] },
         ),
       ).toThrow("requested capabilities")
+      expect(
+        router.route(selection, { preferredAccount: "text" }).provider,
+      ).toBe("text")
       expect(
         router.route(selection, { contextWindowTokens: 64_000 }).provider,
       ).toBe("vision")

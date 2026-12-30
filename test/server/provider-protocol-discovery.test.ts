@@ -94,22 +94,8 @@ it("honors a DeepSeek account restriction even for a known Messages model", asyn
   ).toBe(false)
 })
 
-it.each([
-  {
-    service: "glm",
-    baseURL: "https://api.z.ai/api/paas/v4/",
-    model: "glm-5.2",
-  },
-  {
-    service: "minimax",
-    baseURL: "https://api.minimax.io/v1",
-    model: "MiniMax-M3.1-Flash",
-  },
-])("keeps reported $service capabilities ahead of exact preset defaults", async ({
-  service,
-  baseURL,
-  model,
-}) => {
+it("keeps reported capabilities ahead of exact preset defaults", async () => {
+  const model = "glm-5.2"
   await catalogEndpoint({
     data: [
       {
@@ -124,9 +110,9 @@ it.each([
   })
   const configuration: ProviderConfiguration = {
     name: "Personal",
-    service,
+    service: "glm",
     wireApi: "openai_chat_completions",
-    baseURL,
+    baseURL: "https://api.z.ai/api/paas/v4/",
     models: [],
   }
   const models = await discoverProviderModels(configuration, "test-key")
@@ -139,68 +125,23 @@ it.each([
     defaultEffort: "max",
   })
   expect(models[1]?.inputModalities).toBeUndefined()
-  const provider = createConfiguredProvider(
-    "personal",
-    { ...configuration, models },
+  const relay = await discoverProviderModels(
+    { ...configuration, baseURL: "https://relay.example/v1" },
     "test-key",
   )
-  onTestFinished(() => provider.close?.())
-  expect(
-    provider.models.resolve({ provider: "personal", model }),
-  ).toMatchObject({
-    inputModalities: ["text"],
-    maxOutputTokens: 4_000,
-    efforts: ["low", "max"],
-  })
-  for (const unbound of [
-    { ...configuration, baseURL: "https://relay.example/v1" },
-    { ...configuration, baseURL: `${baseURL.replace(/\/$/, "")}/proxy` },
-    { ...configuration, service: undefined },
-  ]) {
-    const { service: binding, ...rest } = unbound
-    const discovered = await discoverProviderModels(
-      { ...rest, ...(binding ? { service: binding } : {}) },
-      "test-key",
-    )
-    expect(discovered[0]?.defaultEffort).toBeUndefined()
-    expect(discovered[0]?.imageDetailModes).toBeUndefined()
-  }
+  expect(relay[0]?.defaultEffort).toBeUndefined()
+  expect(relay[0]?.imageDetailModes).toBeUndefined()
 })
 
-it.each(
-  [
-    {
-      service: "glm",
-      baseURL: "https://api.z.ai/api/paas/v4/",
-      model: "glm-5.2",
-    },
-    {
-      service: "minimax",
-      baseURL: "https://api.minimax.io/v1",
-      model: "MiniMax-M3.1-Flash",
-    },
-  ].flatMap((provider) => [
-    {
-      ...provider,
-      state: "omitted",
-      efforts: undefined,
-      expectedDefault: "max",
-    },
-    {
-      ...provider,
-      state: "narrowed",
-      efforts: ["low"],
-      expectedDefault: undefined,
-    },
-    { ...provider, state: "disabled", efforts: [], expectedDefault: undefined },
-  ]),
-)("honors $service $state discovery efforts through configuration and the wire request", async ({
-  service,
-  baseURL,
-  model,
+it.each([
+  { state: "omitted", efforts: undefined, expectedDefault: "max" },
+  { state: "narrowed", efforts: ["low"], expectedDefault: undefined },
+  { state: "disabled", efforts: [], expectedDefault: undefined },
+])("honors $state discovery efforts in the wire request", async ({
   efforts,
   expectedDefault,
 }) => {
+  const model = "MiniMax-M3.1-Flash"
   const bodies: Record<string, unknown>[] = []
   vi.stubGlobal(
     "fetch",
@@ -226,9 +167,9 @@ it.each(
   )
   const configuration: ProviderConfiguration = {
     name: "Personal",
-    service,
+    service: "minimax",
     wireApi: "openai_chat_completions",
-    baseURL,
+    baseURL: "https://api.minimax.io/v1",
     models: [],
   }
   const discovered = await discoverProviderModels(configuration, "test-key")

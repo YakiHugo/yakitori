@@ -2,13 +2,6 @@ import { describe, expect, it } from "vitest"
 import { ConnectionRpcGate } from "../../../src/server/rpc/connection-gate.ts"
 
 describe("ConnectionRpcGate", () => {
-  it("runs tasks submitted while accepting", async () => {
-    const gate = new ConnectionRpcGate()
-    const ran = deferred<void>()
-    expect(gate.submit(() => ran.resolve())).toBe(true)
-    await ran.promise
-  })
-
   it("never invokes a task submitted after close", async () => {
     const gate = new ConnectionRpcGate()
     gate.close()

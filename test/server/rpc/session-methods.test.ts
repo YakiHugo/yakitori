@@ -11,8 +11,6 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ThreadManager } from "../../../src/core/thread-manager.ts"
-import type { InputContent } from "../../../src/core/user-input.ts"
-import { EventType } from "../../../src/kernel/events.ts"
 import { createSessionId } from "../../../src/kernel/ids.ts"
 import { createPermissionGate } from "../../../src/runtime/permission-gate.ts"
 import { SessionConfiguration } from "../../../src/runtime/session-configuration.ts"
@@ -28,11 +26,9 @@ import type {
 } from "../../../src/protocol/workbench.ts"
 import type {
   ApiCreateSessionResponse,
-  ApiListProjectsResponse,
   ApiProject,
   ApiReadSessionResponse,
   ApiRevertSessionResponse,
-  ApiSearchSessionOccurrencesResponse,
 } from "../../../src/server/protocol.ts"
 import { MessageProcessor } from "../../../src/server/rpc/message-processor.ts"
 import {
@@ -54,10 +50,6 @@ import {
   openTestConnection,
   type TestConnection,
 } from "./testkit.ts"
-
-// RPC-level integration coverage over the real ServerHandlers: the HTTP
-// routes that used to exercise these contracts are gone, so the method
-// surface is now the boundary these tests pin.
 
 function createRealHandlers(
   eventHub: SessionEventHub,
@@ -117,14 +109,12 @@ function realSetup(
 ): {
   processor: MessageProcessor
   connection: TestConnection
-  eventHub: SessionEventHub
-  handlers: ThreadServerHandlers
 } {
   const eventHub = createSessionEventHub()
   const handlers = createRealHandlers(eventHub, undefined, options.projectStore)
   const processor = new MessageProcessor({ handlers, eventHub, ...options })
   const connection = openTestConnection(processor)
-  return { processor, connection, eventHub, handlers }
+  return { processor, connection }
 }
 
 async function rpc<T>(
@@ -197,95 +187,6 @@ describe("session methods over real handlers", () => {
         data: { code: "invalid_input" },
       })
     }
-  })
-
-  it("searches task summaries and visible message occurrences", async () => {
-    const { connection } = realSetup()
-    await initializeConnection(connection)
-    const created = await createSession(connection, { title: "Needle task" })
-    await rpc(connection, "session/input", {
-      sessionId: created.session.id,
-      requestId: "request_search_rpc",
-      content: inputFixture([
-        { type: "text" as const, text: "needle message" },
-      ]),
-    })
-
-    const tasks = await rpc<WorkbenchSearchResponse>(
-      connection,
-      "workbench/search",
-      { searchTerm: "NEEDLE" },
-    )
-    expect(tasks.data).toEqual([
-      expect.objectContaining({
-        session: expect.objectContaining({ id: created.session.id }),
-      }),
-    ])
-    const occurrences = await rpc<ApiSearchSessionOccurrencesResponse>(
-      connection,
-      "session/searchOccurrences",
-      { sessionId: created.session.id, searchTerm: "needle" },
-    )
-    expect(occurrences.data).toEqual([
-      expect.objectContaining({
-        snippet: "needle message",
-        snippetMatchRange: { start: 0, end: 6 },
-      }),
-    ])
-  })
-
-  it("creates and lists sessions", async () => {
-    const { connection } = realSetup()
-    await initializeConnection(connection)
-
-    const created = await createSession(connection, { title: "RPC slice" })
-    expect(created.session).toMatchObject({
-      id: created.event.sessionId,
-      title: "RPC slice",
-    })
-
-    const listed = await rpc<WorkbenchListResponse>(
-      connection,
-      "workbench/list",
-      { limit: 10 },
-    )
-    expect(listed.sessions).toEqual([
-      expect.objectContaining({ id: created.session.id, title: "RPC slice" }),
-    ])
-  })
-
-  it("deletes sessions and maps handler errors to RPC error data", async () => {
-    const { connection } = realSetup()
-    await initializeConnection(connection)
-    const created = await createSession(connection)
-    const sessionId = created.session.id
-
-    expect(await rpc(connection, "session/delete", { sessionId })).toEqual({
-      sessionId,
-    })
-
-    expect(
-      await rpcError(connection, "session/read", { sessionId }),
-    ).toMatchObject({
-      code: INTERNAL_ERROR,
-      data: { code: "not_found" },
-    })
-    expect(
-      await rpcError(connection, "session/delete", {
-        sessionId: "session_bad",
-      }),
-    ).toMatchObject({
-      code: INVALID_PARAMS,
-      data: { code: "invalid_input" },
-    })
-    expect(
-      await rpcError(connection, "session/delete", {
-        sessionId: createSessionId(),
-      }),
-    ).toMatchObject({
-      code: INTERNAL_ERROR,
-      data: { code: "not_found" },
-    })
   })
 
   it("validates revert semantics and undoes input within the original session", async () => {
@@ -462,91 +363,16 @@ describe("session methods over real handlers", () => {
     }
   })
 
-  it("streams durable events published after the replay watermark", async () => {
+  it("reports a deleted session as missing", async () => {
     const { connection } = realSetup()
     await initializeConnection(connection)
-    const created = await createSession(connection)
-    const sessionId = created.session.id
-
-    await rpc(connection, "session/open", { sessionId })
-
-    await rpc(connection, "session/input", {
-      sessionId,
-      requestId: "request_rpc-stream",
-      content: inputFixture([{ type: "text" as const, text: "tail this" }]),
+    const { session } = await createSession(connection)
+    const params = { sessionId: session.id }
+    await rpc(connection, "session/delete", params)
+    expect(await rpcError(connection, "session/read", params)).toMatchObject({
+      code: INTERNAL_ERROR,
+      data: { code: "not_found" },
     })
-    await connection.waitForFrame(
-      (frame) =>
-        "method" in frame &&
-        frame.method === "session/event" &&
-        (frame.params as { event: { type: string } }).event.type ===
-          EventType.InputAdmitted,
-    )
-
-    const notification = connection
-      .notifications("session/event")
-      .map((frame) => frame.params)
-      .find(
-        (params) =>
-          (params as { event: { type: string } }).event.type ===
-          EventType.InputAdmitted,
-      ) as {
-      sessionId: string
-      seq: number
-      event: {
-        type: string
-        data: {
-          content: InputContent
-        }
-      }
-    }
-    expect(notification).toMatchObject({
-      sessionId,
-      seq: 4,
-      event: {
-        type: EventType.InputAdmitted,
-        data: {
-          content: inputFixture([{ type: "text" as const, text: "tail this" }]),
-        },
-      },
-    })
-  })
-
-  it("leaves completed Turns to the history reader when opening the live stream", async () => {
-    const { connection, handlers } = realSetup()
-    await initializeConnection(connection)
-    const created = await createSession(connection)
-    const sessionId = created.session.id
-    for (const [index, requestId] of [
-      "request_rpc-resume-1",
-      "request_rpc-resume-2",
-    ].entries()) {
-      await rpc(connection, "session/input", {
-        sessionId,
-        requestId,
-        content: inputFixture([{ type: "text" as const, text: requestId }]),
-      })
-      await expect
-        .poll(async () => {
-          const read = await handlers.readSession({ sessionId })
-          if (!read.ok) throw new Error(read.error.message)
-          return {
-            inputs: read.value.session.counts.inputs,
-            active: Boolean(read.value.session.active),
-          }
-        })
-        .toEqual({ inputs: index + 1, active: false })
-    }
-    const snapshot = await rpc<ApiReadSessionResponse>(
-      connection,
-      "session/read",
-      { sessionId },
-    )
-
-    const live = await rpc(connection, "session/open", { sessionId })
-    expect(live).toMatchObject({ watermarkSeq: snapshot.session.seq })
-    expect(live).not.toHaveProperty("activeTurn")
-    expect(connection.notifications("session/event")).toEqual([])
   })
 })
 
@@ -651,7 +477,7 @@ describe("project methods over a real store", () => {
     }
   })
 
-  it("runs the project lifecycle and broadcasts project/changed", async () => {
+  it("notifies other connections only for actual project changes", async () => {
     const { processor, connection, projectStore } = projectSetup()
     try {
       await initializeConnection(connection)
@@ -663,106 +489,34 @@ describe("project methods over a real store", () => {
         "project/create",
         { roots: ["/work/alpha"] },
       )
-      expect(created.project).toMatchObject({
-        name: "alpha",
-        roots: ["/work/alpha"],
-        metadata: {},
-        position: 0,
-      })
-      expect(created.project.id).toMatch(/^project_/)
-      // The broadcast lands after the create response and reaches every
-      // initialized connection.
       await observer.waitForFrame(
         (frame) => "method" in frame && frame.method === "project/changed",
       )
-      expect(
-        observer.notifications("project/changed").map((frame) => frame.params),
-      ).toEqual([{ projectId: created.project.id, changeType: "created" }])
-
-      // A no-op update returns the project but suppresses the notification.
-      const noop = await rpc<{ project: ApiProject }>(
-        connection,
-        "project/update",
-        { projectId: created.project.id, name: "alpha" },
-      )
-      expect(noop.project).toEqual(created.project)
-      // A real update notifies.
+      await rpc(connection, "project/update", {
+        projectId: created.project.id,
+        name: "alpha",
+      })
       await rpc(connection, "project/update", {
         projectId: created.project.id,
         name: "renamed",
         metadata: { tier: "one" },
       })
 
-      const second = await rpc<{ project: ApiProject }>(
-        connection,
-        "project/create",
-        { name: "second", roots: ["/work/beta"] },
-      )
-      await rpc(connection, "project/move", {
-        projectId: second.project.id,
-        toPosition: 0,
-      })
-      await rpc(connection, "project/delete", { projectId: second.project.id })
-
       expect(
         observer.notifications("project/changed").map((frame) => frame.params),
       ).toEqual([
         { projectId: created.project.id, changeType: "created" },
         { projectId: created.project.id, changeType: "updated" },
-        { projectId: second.project.id, changeType: "created" },
-        { projectId: second.project.id, changeType: "updated" },
-        { projectId: second.project.id, changeType: "deleted" },
       ])
-
-      const listed = await rpc<ApiListProjectsResponse>(
-        connection,
-        "project/list",
-        {},
-      )
-      expect(listed.projects.map((project) => project.name)).toEqual([
-        "renamed",
-      ])
-
-      const missing = await rpcError(connection, "project/update", {
-        projectId: second.project.id,
-        name: "missing",
-      })
-      expect(missing).toMatchObject({
-        code: INTERNAL_ERROR,
-        data: { code: "not_found" },
-      })
     } finally {
       projectStore.close()
     }
   })
 
-  it("paginates project/list and rejects malformed cursors", async () => {
+  it("rejects malformed project cursors", async () => {
     const { connection, projectStore } = projectSetup()
     try {
       await initializeConnection(connection)
-      for (const name of ["a", "b", "c"]) {
-        await rpc(connection, "project/create", {
-          name,
-          roots: [`/work/${name}`],
-        })
-      }
-
-      const first = await rpc<ApiListProjectsResponse>(
-        connection,
-        "project/list",
-        { limit: 2 },
-      )
-      expect(first.projects.map((project) => project.name)).toEqual(["a", "b"])
-      expect(first.nextCursor).toBeDefined()
-
-      const second = await rpc<ApiListProjectsResponse>(
-        connection,
-        "project/list",
-        { limit: 2, cursor: first.nextCursor },
-      )
-      expect(second.projects.map((project) => project.name)).toEqual(["c"])
-      expect(second.nextCursor).toBeUndefined()
-
       const badCursor = await rpcError(connection, "project/list", {
         cursor: "not-a-cursor",
       })

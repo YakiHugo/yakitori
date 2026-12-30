@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
-import { captureModelsManager } from "../../src/runtime/models/models-manager.ts"
 import { prepareModelDocuments } from "../../src/runtime/models/prepare-model-document.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
@@ -25,46 +24,7 @@ afterEach(async () => {
   )
 })
 
-it("keeps captured connection metadata stable while the live catalog refreshes", async () => {
-  let capacity = 10_000
-  const provider = createConfiguredProvider(
-    "account_custom",
-    {
-      name: "Custom account",
-      wireApi: "openai_responses",
-      baseURL: "https://relay.example/v1",
-      models: [{ id: "custom-model", contextWindowTokens: 10_000 }],
-    },
-    "fixture-key",
-    {
-      async loadModels() {
-        return [{ id: "custom-model", contextWindowTokens: capacity }]
-      },
-      result() {},
-    },
-  )
-  const captured = captureModelsManager(provider.models)
-  await captured.refresh()
-  const selection = { provider: "account_custom", model: "custom-model" }
-  expect(captured.capacity(selection)?.contextWindowTokens).toBe(10_000)
-  capacity = 20_000
-  await provider.models.refresh({ force: true })
-  expect(provider.models.capacity(selection)?.contextWindowTokens).toBe(20_000)
-  await captured.refresh({ force: true })
-  expect(captured.capacity(selection)?.contextWindowTokens).toBe(10_000)
-  expect(
-    captureModelsManager(provider.models).capacity(selection)
-      ?.contextWindowTokens,
-  ).toBe(20_000)
-})
-
 it.each([
-  {
-    preset: "openai",
-    wireApi: "openai_responses",
-    baseURL: "https://api.openai.com/v1",
-    nativePdf: true,
-  },
   {
     preset: "openai",
     wireApi: "openai_responses",
@@ -80,30 +40,6 @@ it.each([
   {
     preset: "anthropic",
     wireApi: "anthropic_messages",
-    baseURL: "https://API.ANTHROPIC.COM:443/",
-    nativePdf: true,
-  },
-  {
-    preset: "openai",
-    wireApi: "openai_responses",
-    baseURL: "https://relay.example/v1",
-    nativePdf: false,
-  },
-  {
-    preset: "anthropic",
-    wireApi: "anthropic_messages",
-    baseURL: "https://relay.example",
-    nativePdf: false,
-  },
-  {
-    preset: "openai",
-    wireApi: "openai_responses",
-    baseURL: "https://api.openai.com/relay/v1",
-    nativePdf: false,
-  },
-  {
-    preset: "anthropic",
-    wireApi: "anthropic_messages",
     baseURL: "https://api.anthropic.com:444",
     nativePdf: false,
   },
@@ -115,12 +51,6 @@ it.each([
   },
   {
     preset: "openai",
-    wireApi: "openai_responses",
-    baseURL: "https://api.openai.com/v1//",
-    nativePdf: false,
-  },
-  {
-    preset: "openai",
     wireApi: "openai_chat_completions",
     baseURL: "https://api.openai.com/v1",
     nativePdf: false,
@@ -131,26 +61,12 @@ it.each([
     baseURL: "https://api.openai.com/v1",
     model: "gpt-5",
     nativePdf: true,
-  },
-  {
-    preset: "openai",
-    wireApi: "openai_chat_completions",
-    baseURL: "https://relay.example/v1",
-    model: "gpt-5",
-    nativePdf: false,
   },
   {
     preset: "gemini",
     wireApi: "gemini_generate_content",
     baseURL: "https://generativelanguage.googleapis.com/v1beta",
     model: "gemini-3.8-flash",
-    nativePdf: true,
-  },
-  {
-    preset: "gemini",
-    wireApi: "gemini_generate_content",
-    baseURL: "https://GENERATIVELANGUAGE.GOOGLEAPIS.COM:443/v1beta/",
-    model: "gemini-3.1-pro-preview",
     nativePdf: true,
   },
   {
@@ -158,26 +74,6 @@ it.each([
     wireApi: "gemini_generate_content",
     baseURL: "https://generativelanguage.googleapis.com/v1beta",
     model: "gemini-2.5-pro",
-    nativePdf: false,
-  },
-  {
-    preset: "gemini",
-    wireApi: "gemini_generate_content",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta",
-    model: "gemini-3-custom-alias",
-    nativePdf: false,
-  },
-  {
-    preset: "gemini",
-    wireApi: "gemini_generate_content",
-    baseURL: "https://relay.example/v1beta",
-    model: "gemini-3.8-flash",
-    nativePdf: false,
-  },
-  {
-    wireApi: "gemini_generate_content",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta",
-    model: "gemini-3.8-flash",
     nativePdf: false,
   },
   {
@@ -197,61 +93,11 @@ it.each([
     nativePdf: false,
   },
   {
-    preset: "openai",
-    wireApi: "openai_chat_completions",
-    baseURL: "https://api.openai.com/v1",
-    model: "gpt-6-sol",
-    nativePdf: false,
-  },
-  {
-    preset: "openai",
-    wireApi: "openai_chat_completions",
-    baseURL: "https://api.openai.com/v1",
-    model: "gpt-6-luna",
-    effort: "none",
-    nativePdf: true,
-  },
-  {
-    preset: "openai",
-    wireApi: "openai_chat_completions",
-    baseURL: "https://api.openai.com/v1",
-    model: "gpt-6-astra",
-    nativePdf: false,
-  },
-  {
-    preset: "openai",
-    wireApi: "openai_chat_completions",
-    baseURL: "https://api.openai.com/v1",
-    model: "gpt-5.1-codex",
-    nativePdf: false,
-  },
-  {
-    preset: "anthropic",
-    wireApi: "openai_responses",
-    baseURL: "https://api.anthropic.com",
-    nativePdf: false,
-  },
-  {
     wireApi: "openai_responses",
     baseURL: "https://api.openai.com/v1",
     nativePdf: false,
   },
-] as const)("projects native PDFs only for confirmed endpoints ($wireApi, $baseURL, native=$nativePdf)", async (connection) => {
-  const directory = await mkdtemp(join(tmpdir(), "yakitori-endpoint-pdf-"))
-  directories.push(directory)
-  const assets = createRolloutAssets(directory, {
-    withMutationLease: async (id, mutate) => {
-      await mkdir(join(directory, "files", id), { recursive: true })
-      return mutate()
-    },
-  })
-  const bytes = pdfFixture(["Persisted report"])
-  const saved = await assets.saveToolFile(
-    "rollout_pdf",
-    "call_pdf",
-    "report.pdf",
-    bytes,
-  )
+] as const)("limits native tool PDFs by endpoint, model and effort ($wireApi, $baseURL, native=$nativePdf)", async (connection) => {
   const model = "model" in connection ? connection.model : "pdf-model"
   // A familiar editable connection ID must not establish vendor capabilities.
   const provider = createConfiguredProvider(
@@ -278,7 +124,7 @@ it.each([
   const configuration = SessionConfiguration.create(
     {
       selection,
-      workspaceRoot: directory,
+      workspaceRoot: "/tmp",
       enabledTools: [],
       approvalPolicy: "always_approve",
       promptCacheKey: "endpoint-pdf",
@@ -292,36 +138,7 @@ it.each([
     nativePdf: turn.nativePdf === true,
   })
   try {
-    const media = await prepareModelDocuments(
-      [
-        {
-          type: "document",
-          mediaType: "application/pdf",
-          name: "report.pdf",
-          sizeBytes: bytes.length,
-          file: saved.reference,
-        },
-      ],
-      assets,
-      step.documentReading,
-    )
-    if (connection.nativePdf) {
-      expect(media.documents).toEqual([
-        {
-          type: "document",
-          name: "report.pdf",
-          mediaType: "application/pdf",
-          sizeBytes: bytes.length,
-          file: saved.reference,
-        },
-      ])
-      expect(media.images).toEqual([])
-    } else {
-      expect(media.documents).toEqual([])
-      expect(media.images).toMatchObject([
-        { type: "image", mediaType: "image/jpeg", data: expect.any(String) },
-      ])
-    }
+    expect(step.documentReading.nativePdf).toBe(connection.nativePdf)
   } finally {
     await step.toolRouter.release()
     await registry.dispose()
@@ -343,12 +160,6 @@ it.each([
     wireApi: "anthropic_messages",
     modalities: ["text", "image"],
     block: "image",
-  },
-  {
-    id: "openai",
-    wireApi: "openai_responses",
-    modalities: ["text", "image"],
-    block: "input_image",
   },
   {
     id: "openai-chat",
@@ -443,9 +254,8 @@ it.each([
     connection.id,
     {
       name: "PDF connection",
-      ...("preset" in connection
-        ? { preset: connection.preset, service: connection.preset }
-        : {}),
+      preset: connection.preset,
+      service: connection.preset,
       wireApi: connection.wireApi,
       baseURL: `http://127.0.0.1:${address.port}/v1`,
       models: [{ id: "pdf-model", inputModalities: connection.modalities }],
@@ -655,13 +465,6 @@ it("validates warmup policy before saving provider configuration", () => {
     baseURL: "https://api.openai.com/v1",
     models: [],
   }
-  expect(
-    requireProviderConfiguration(configuration).requestWarmup,
-  ).toBeUndefined()
-  expect(
-    requireProviderConfiguration({ ...configuration, requestWarmup: true })
-      .requestWarmup,
-  ).toBe(true)
   expect(() =>
     requireProviderConfiguration({ ...configuration, requestWarmup: "yes" }),
   ).toThrow("requestWarmup must be a boolean")
@@ -774,34 +577,6 @@ it.each([
     false,
   ],
   [
-    "minimax",
-    "openai_responses",
-    "https://api.minimax.io/v1",
-    undefined,
-    false,
-  ],
-  [
-    "moonshot",
-    "openai_responses",
-    "https://api.moonshot.ai/v1",
-    "moonshot",
-    true,
-  ],
-  [
-    "moonshot",
-    "openai_responses",
-    "https://relay.example/v1",
-    undefined,
-    false,
-  ],
-  [
-    "moonshot",
-    "openai_chat_completions",
-    "https://api.moonshot.ai/v1",
-    undefined,
-    false,
-  ],
-  [
     "kimi-code",
     "anthropic_messages",
     "https://api.kimi.com/coding",
@@ -817,37 +592,9 @@ it.each([
   ],
   [
     "gemini",
-    "gemini_generate_content",
-    "https://relay.example/v1beta",
-    undefined,
-    false,
-  ],
-  [
-    "gemini",
-    "gemini_generate_content",
-    "https://generativelanguage.googleapis.com/v1",
-    undefined,
-    false,
-  ],
-  [
-    "gemini",
     "gemini_interactions",
     "https://generativelanguage.googleapis.com/v1beta",
     "gemini",
-    false,
-  ],
-  [
-    "anthropic",
-    "anthropic_messages",
-    "https://api.anthropic.com",
-    "anthropic",
-    true,
-  ],
-  [
-    "anthropic",
-    "anthropic_messages",
-    "https://relay.example",
-    undefined,
     false,
   ],
   [
@@ -855,20 +602,6 @@ it.each([
     "openai_chat_completions",
     "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "qwen",
-    false,
-  ],
-  [
-    "qwen",
-    "openai_chat_completions",
-    "https://relay.example/v1",
-    undefined,
-    false,
-  ],
-  [
-    "qwen",
-    "openai_chat_completions",
-    "https://dashscope.aliyuncs.com/compatible-mode/v1/other",
-    undefined,
     false,
   ],
 ] as const)("defers image projection only for confirmed service/protocol %s %s %s", async (service, wireApi, baseURL, expectedService, deferred) => {

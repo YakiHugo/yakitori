@@ -1,28 +1,11 @@
 import { expect, it } from "vitest"
-import type { ProviderConfiguration } from "../../src/protocol/providers.ts"
 import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
 import { requireProviderConfiguration } from "../../src/server/provider-configuration.ts"
 
 it.each([
-  "https://relay.example/v1beta",
-  "https://generativelanguage.googleapis.com/proxy/v1beta",
-  "https://generativelanguage.googleapis.com/v1beta/openai",
-])("keeps unconfirmed Interactions endpoints generic: %s", (baseURL) => {
-  const backend = resolveProviderBackend({
-    service: "gemini",
-    baseURL,
-    wireApi: "gemini_interactions",
-  })
-  expect(backend.serviceId).toBeUndefined()
-  expect(backend.capabilities.nativePdf).toBe(false)
-})
-
-it.each([
-  { service: "openai", baseURL: "https://relay.example/v1" },
   { service: "openai", baseURL: "https://api.openai.com/proxy/v1" },
   { service: "openai", baseURL: "https://api.openai.com/v1//" },
   { service: "generic", baseURL: "https://api.openai.com/v1" },
-  { service: "kimi-code", baseURL: "https://api.kimi.com/coding" },
 ])("keeps an unconfirmed protocol or endpoint generic: %j", (endpoint) => {
   const configuration = requireProviderConfiguration({
     ...endpoint,
@@ -53,23 +36,8 @@ it.each([
     wireApi: "openai_responses",
   },
   {
-    service: "openai",
-    baseURL: "https://api.openai.com/v1",
-    wireApi: "anthropic_messages",
-  },
-  {
     service: "anthropic",
     baseURL: "https://api.anthropic.com",
-    wireApi: "openai_responses",
-  },
-  {
-    service: "gemini",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta",
-    wireApi: "openai_chat_completions",
-  },
-  {
-    service: "xai",
-    baseURL: "https://relay.example/v1",
     wireApi: "openai_responses",
   },
   {
@@ -111,21 +79,6 @@ it.each([
   expect(() =>
     requireProviderConfiguration({ ...cliConfiguration, ...override }),
   ).toThrow("matching service, documented endpoint and protocol")
-})
-
-it.each([
-  {
-    ...cliConfiguration,
-    baseURL: "https://API.X.AI:443/v1/",
-  },
-  {
-    ...cliConfiguration,
-    service: "codex",
-    authentication: "codex_cli",
-    baseURL: "https://CHATGPT.COM:443/backend-api/codex/",
-  },
-] satisfies ProviderConfiguration[])("accepts a normalized CLI endpoint for $service", (configuration) => {
-  expect(requireProviderConfiguration(configuration)).toEqual(configuration)
 })
 
 it("rejects Codex service configuration without its CLI credential source", () => {

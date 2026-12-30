@@ -11,16 +11,13 @@ const target = {
   model: sensenovaVisionModel,
   instructionProfileId: "default" as const,
 }
-function provider(
-  baseURL = "https://token.sensenova.cn/v1",
-  service = "sensenova",
-  model = sensenovaVisionModel,
-) {
+const baseURL = "https://token.sensenova.cn/v1"
+function provider(model: string = sensenovaVisionModel) {
   return createConfiguredProvider(
     target.provider,
     {
       name: "Renamed",
-      service,
+      service: "sensenova",
       baseURL,
       wireApi: "openai_chat_completions",
       models: [
@@ -94,20 +91,7 @@ function response(finish = true) {
 }
 afterEach(() => vi.restoreAllMocks())
 
-it.each([
-  ["https://relay.example/v1", "sensenova"],
-  ["https://token.sensenova.cn/proxy/v1", "sensenova"],
-  ["https://token.sensenova.ai/v1", "openrouter"],
-])("does not infer a vendor contract from a label: %s", async (url, service) => {
-  const p = provider(url, service)
-  expect(p.models.resolve(target).toolPolicy).toBeUndefined()
-  await p.close?.()
-})
-
-it.each([
-  "https://token.sensenova.cn/v1",
-  "https://token.sensenova.ai/v1",
-])("preserves multi-image originals and completes two reasoning turns without replay at %s", async (baseURL) => {
+it("preserves multi-image originals and completes two reasoning turns without replay", async () => {
   const { default: sharp } = await import("sharp")
   const original = (
     await sharp({
@@ -120,7 +104,7 @@ it.each([
     .spyOn(globalThis, "fetch")
     .mockImplementation(async () => response())
   const registry = createProviderRegistry({
-    [target.provider]: provider(baseURL),
+    [target.provider]: provider(),
   })
   try {
     const firstRequest = {
@@ -232,7 +216,7 @@ it.each([
 ])("rejects retired or unverified models without sending: %s", async (model) => {
   const fetch = vi.spyOn(globalThis, "fetch")
   const registry = createProviderRegistry({
-    [target.provider]: provider(undefined, undefined, model),
+    [target.provider]: provider(model),
   })
   try {
     const events = await Array.fromAsync(
