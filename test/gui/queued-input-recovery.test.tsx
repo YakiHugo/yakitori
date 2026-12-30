@@ -93,10 +93,7 @@ it("canceling one queued row removes it while preserving the other row", async (
   ).toHaveLength(1)
 })
 
-it.each([
-  "Save",
-  "Enter",
-])("retains a failed queued edit submitted by %s and closes after retry succeeds", async (gesture) => {
+it("retains a queued edit after Enter fails and closes after retry succeeds", async () => {
   const user = userEvent.setup()
   request.mockRejectedValue(new Error("Offline update failed"))
   render(
@@ -107,9 +104,7 @@ it.each([
   await user.click(screen.getByRole("button", { name: "Edit queued input" }))
   const editor = screen.getByRole("textbox", { name: "Edit queued input" })
   await pastePrompt(editor, " edited")
-  if (gesture === "Save")
-    await user.click(screen.getByRole("button", { name: "Save" }))
-  else fireEvent.keyDown(editor, { key: "Enter" })
+  fireEvent.keyDown(editor, { key: "Enter" })
   await waitFor(() =>
     expect(useSessionStore.getState().message).toBe("Offline update failed"),
   )

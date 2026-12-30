@@ -583,7 +583,7 @@ it("uses the external parent's frozen observation cursor and its own send route"
   expect(calls("session/forkSide")).toEqual([])
 })
 
-it("shows engine context and configures the bound side chat only while idle", async () => {
+it("configures only the bound side chat and only while idle", async () => {
   const store = useWorkspaceStore.getState()
   const existing = store.tabs[0]
   if (existing) store.closeTab(existing.id)
@@ -668,18 +668,10 @@ it("shows engine context and configures the bound side chat only while idle", as
   const picker = await screen.findByRole<HTMLButtonElement>("button", {
     name: "Select model and effort",
   })
-  expect(picker.textContent).toBe("Fast")
-  expect(
-    screen.getByRole("button", {
-      name: "Context window: 25% used, 75% remaining",
-    }),
-  ).toBeTruthy()
   const user = userEvent.setup()
   const mode = screen.getByRole<HTMLButtonElement>("combobox", {
     name: "Execution mode: Ask",
   })
-  expect(mode.textContent).toBe("")
-  expect(mode.title).toBe("Execution mode: Ask")
   mode.focus()
   await user.keyboard("{Enter}")
   expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()

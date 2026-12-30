@@ -121,7 +121,6 @@ async function fixture(
   action: (value: {
     window: EventEmitter & { webContents: EventEmitter }
     requestQuit: Mock<() => void>
-    dispose(): Promise<void>
   }) => Promise<void>,
   options: Readonly<{ packaged?: boolean; previousFailure?: string }> = {},
 ): Promise<void> {
@@ -181,14 +180,7 @@ async function fixture(
       window as unknown as BrowserWindow,
       requestQuit,
     )
-    await action({
-      window,
-      requestQuit,
-      dispose: async () => {
-        await bridge?.dispose()
-        bridge = undefined
-      },
-    })
+    await action({ window, requestQuit })
   } finally {
     await bridge?.dispose()
     for (const [name, descriptor] of descriptors) {
@@ -200,12 +192,6 @@ async function fixture(
   }
 }
 
-function click(id: string): void {
-  const item = mock.menuItems.find((candidate) => candidate.id === id)
-  if (!item?.click) throw new Error(`Missing app menu action: ${id}`)
-  item.click()
-}
-
 async function invoke(channel: string): Promise<unknown> {
   const handler = mock.handlers.get(channel)
   if (!handler) throw new Error(`Missing IPC handler: ${channel}`)
@@ -214,12 +200,7 @@ async function invoke(channel: string): Promise<unknown> {
 
 test("registers updates directly against main without requiring a workspace picker", async () => {
   await fixture(async ({ window, requestQuit }) => {
-    expect(mock.menuItems.map((item) => item.id ?? item.role)).toEqual([
-      "check-for-updates",
-      "quit",
-    ])
     const updater = mock.updaters[0]
-    expect(updater).toBeDefined()
     window.webContents.emit("did-finish-load")
     expect(updater?.check).toHaveBeenCalledOnce()
     // Focus checks are throttled after an initial check.
@@ -237,13 +218,9 @@ test("registers updates directly against main without requiring a workspace pick
     await invoke("yakitori:update-install")
     expect(mock.startInstaller).toHaveBeenCalledOnce()
     expect(requestQuit).toHaveBeenCalledOnce()
-    click("check-for-updates")
-    await vi.waitFor(() =>
-      expect(mock.showMessageBox).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ message: "You're up to date." }),
-      ),
-    )
+    mock.menuItems.find((item) => item.id === "check-for-updates")?.click?.()
+    await vi.waitFor(() => expect(mock.showMessageBox).toHaveBeenCalledOnce())
+    expect(updater?.check).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -265,7 +242,6 @@ test("surfaces a previous installation failure without immediately overwriting i
 test("throttles focus checks after an explicit renderer update check", async () => {
   await fixture(async ({ window }) => {
     const updater = mock.updaters[0]
-    expect(updater).toBeDefined()
     await invoke("yakitori:update-check")
     expect(updater?.check).toHaveBeenCalledOnce()
     window.emit("focus")

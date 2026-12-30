@@ -16,21 +16,19 @@ vi.mock("electron", () => ({
   app: { dock },
 }))
 
-function createWindowFixture(focused = false) {
+function createWindowFixture(focused: boolean) {
   let isFocused = focused
-  let destroyed = false
   const mainFrame = { id: "main-frame" }
   const ipc = new EventEmitter()
   const emitter = new EventEmitter()
   const window = Object.assign(emitter, {
     webContents: { ipc, mainFrame },
     isFocused: () => isFocused,
-    isDestroyed: () => destroyed,
+    isDestroyed: () => false,
   }) as unknown as BrowserWindow
 
   return {
     window,
-    mainFrame,
     send(payload: unknown, senderFrame: unknown = mainFrame) {
       ipc.emit("yakitori:dock-attention", { senderFrame }, payload)
     },
@@ -41,10 +39,6 @@ function createWindowFixture(focused = false) {
     blur() {
       isFocused = false
       emitter.emit("blur")
-    },
-    close() {
-      destroyed = true
-      emitter.emit("closed")
     },
   }
 }

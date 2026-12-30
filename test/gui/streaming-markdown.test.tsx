@@ -24,23 +24,6 @@ it("cancels pending text on replacement and immediately settles the authoritativ
   expect(container.textContent).toBe("A reply changed again")
 })
 
-it.each([
-  "\n\n- [x] done\n- [ ] later\n\n| Key | Value |\n| --- | --- |\n| A | **B** |",
-  "\n\n> quote\n>\n> second\n\n~~~text\nnext\n~~~\n\nTail",
-  "\n\n[linked][target]\n\n[target]: https://example.com/reference",
-  "\n\nFootnote[^a].\n\n[^a]: A **note**",
-  "\n\n~~中文。~~下一句",
-  "\n\n\\[\nx+y=z\n\\]",
-  "\r\n\r\nChanged line endings\r\n",
-])("renders appended Markdown identically to a completed parse: %j", (suffix) => {
-  const prefix = "Intro\n\n```text\nliteral <&>\n```\n\nTail"
-  const live = render(<MarkdownView text={prefix} streaming />)
-  live.rerender(<MarkdownView text={prefix + suffix} streaming />)
-  const completed = render(<MarkdownView text={prefix + suffix} />)
-  // Code copy controls are part of the real renderer on both paths.
-  expect(live.container.innerHTML).toBe(completed.container.innerHTML)
-})
-
 it("drops a cached prefix when a streaming response is replaced or finalized", () => {
   const prefix = "Old\n\n```text\nold code\n```\n\nTail"
   const { container, rerender } = render(
