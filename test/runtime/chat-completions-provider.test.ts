@@ -38,10 +38,10 @@ import { inputFixture } from "../fixtures/user-input.ts"
 
 describe("Chat Completions provider", () => {
   it.each([
-    { model: "gpt-6-astra", effort: "high", withTools: true },
-    { model: "gpt-6.1-sol", effort: "low", withTools: true },
+    { model: "gpt-6.1-terra", effort: "none", withTools: true },
     { model: "gpt-6-sol", effort: "medium", withTools: true },
-    { model: "gpt-6-luna", effort: undefined, withTools: true },
+    { model: "gpt-6-sol", effort: undefined, withTools: false },
+    { model: "gpt-6-astra", effort: "high", withTools: false },
     { model: "gpt-5.1-codex", effort: undefined, withTools: false },
   ])("rejects incompatible $model Chat requests locally before fetch", async ({
     model,
@@ -59,6 +59,13 @@ describe("Chat Completions provider", () => {
         ...(effort === undefined ? {} : { effort }),
       },
       ...(withTools ? {} : { tools: [] }),
+      ...(!withTools && model !== "gpt-5.1-codex"
+        ? {
+            messages: [
+              { role: "tool" as const, toolCallId: "read", content: [] },
+            ],
+          }
+        : {}),
     })
     const events = await collect(
       createChatCompletionsProvider({
@@ -81,6 +88,39 @@ describe("Chat Completions provider", () => {
     ])
     expect(fetch).not.toHaveBeenCalled()
     expect(input.target.effort).toBe(effort)
+  })
+
+  it.each([
+    ["https://api.openai.com/v1", "gpt-6-sol"],
+    ["https://api.openai.com/v1", "gpt-6-astra-custom"],
+    ["https://api.openai.com.custom.example/v1", "gpt-5.1-codex"],
+    ["https://api.openai.com/proxy/v1", "gpt-5.1-codex"],
+  ])("admits explicit none effort or a non-native tool route at %s for %s", async (baseURL, model) => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 400 }))
+    const stream = createChatCompletionsProvider({
+      baseURL,
+      model: "gpt-5.1-codex",
+      apiKey: "unused",
+    })
+    await collect(
+      stream(
+        request({
+          target: {
+            provider: "personal",
+            model,
+            instructionProfileId: "default",
+            effort: "none",
+          },
+        }),
+      ),
+    )
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      model,
+      reasoning_effort: "none",
+    })
   })
 
   it("streams channels and assembles interleaved calls with complete usage", async () => {

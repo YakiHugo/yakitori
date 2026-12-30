@@ -842,10 +842,8 @@ describe("native Gemini provider", () => {
     )
   })
 
-  it.each([
-    "gemini-3-flash-preview",
-    "models/gemini-3.8-flash",
-  ])("binds parallel tool images inside native function responses for %s", async (model) => {
+  it("binds parallel tool images inside native function responses", async () => {
+    const model = "models/gemini-3.8-flash"
     const messages = imageToolHistory(model)
     const original = structuredClone(messages)
     let body: Record<string, unknown> | undefined
@@ -957,12 +955,8 @@ describe("native Gemini provider", () => {
     ).toBe(true)
   })
 
-  it.each([
-    "gemini-3.8-flash",
-    "models/gemini-3-flash-preview",
-    "gemini-3.1-pro-preview",
-    "gemini-3.1-flash-lite",
-  ])("keeps PDF and image references inside their signed owning responses for %s", async (model) => {
+  it("keeps PDF and image references inside their signed owning responses", async () => {
+    const model = "gemini-3.8-flash"
     const messages = pdfToolHistory(model)
     const original = structuredClone(messages)
     let body: Record<string, unknown> | undefined

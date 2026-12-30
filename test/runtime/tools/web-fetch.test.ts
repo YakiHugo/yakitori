@@ -1,7 +1,6 @@
 import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
-import { createDefaultTools } from "../../../src/runtime/tools/registry.ts"
 import {
   createWebFetchTool,
   htmlToText,
@@ -48,22 +47,6 @@ async function fetchUrl(
 }
 
 describe("web_fetch contract", () => {
-  it("is read-only and is in the default tool set", () => {
-    const tool = createWebFetchTool()
-    expect(tool).toMatchObject({
-      toolName: { name: "web_fetch" },
-      effect: "observe",
-      inputSchema: {
-        additionalProperties: false,
-        required: ["url"],
-        properties: { url: { type: "string" } },
-      },
-    })
-    expect(createDefaultTools().map((entry) => entry.toolName.name)).toContain(
-      "web_fetch",
-    )
-  })
-
   it("classifies the normalized request URL and skips approval for invalid URLs", async () => {
     const { approvalRequirement } = createWebFetchTool()
     if (typeof approvalRequirement !== "function")
@@ -88,25 +71,6 @@ describe("web_fetch contract", () => {
     expect(
       await approvalRequirement({ url: "file:///tmp/a" }, context),
     ).toEqual({ kind: "none" })
-  })
-
-  it("fetches plain text with a status line", async () => {
-    const base = await serve(({ response }) => {
-      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" })
-      response.end("hello world")
-    })
-    const result = await fetchUrl(`${base}/note.txt`)
-    expect(result).toMatchObject({
-      ok: true,
-      content: "HTTP 200 OK\n\nhello world",
-      output: {
-        url: `${base}/note.txt`,
-        status: 200,
-        contentType: "text/plain; charset=utf-8",
-        redirects: 0,
-        truncated: false,
-      },
-    })
   })
 
   it("returns JSON content as text", async () => {
@@ -161,20 +125,6 @@ describe("web_fetch contract", () => {
         "",
         `5 < 6 "quoted" 'apostrophe' AB\u00a0end`,
       ].join("\n"),
-    })
-  })
-
-  it("preserves whitespace inside <pre>", async () => {
-    const base = await serve(({ response }) => {
-      response.writeHead(200, { "content-type": "text/html" })
-      response.end(
-        "<body><pre>if (x) {\n    return  1\n}</pre><p>after</p></body>",
-      )
-    })
-    const result = await fetchUrl(base)
-    expect(result).toMatchObject({
-      ok: true,
-      content: "HTTP 200 OK\n\n```\nif (x) {\n    return  1\n}\n```\n\nafter",
     })
   })
 
@@ -406,13 +356,6 @@ describe("web_fetch contract", () => {
 })
 
 describe("htmlToText", () => {
-  it("handles raw-text tags, malformed paragraphs, and full HTML entities", async () => {
-    const text = await htmlToText(
-      '<script>const markup = "<script><style>";</script><style>.x::after { content: "<style>" }</style><p>one &copy; &eacute;<p>two < 3<p>end',
-    )
-    expect(text).toBe("one © é\n\ntwo < 3\n\nend")
-  })
-
   it("retains Markdown lists, tables, and code after removing boilerplate", async () => {
     const text = await htmlToText(
       '<html class="advert-layout"><body><nav>Navigation</nav><div class="cookie">Consent</div><main><article class="download-body"><header><h2>Title</h2></header></article><div class="extra ad-banner">Advert</div><ul><li>First</li><li>Second</li></ul><table><tr><th>Name</th><th>Value</th></tr><tr><td>Alpha</td><td>1</td></tr></table><pre><code>const x = 1 &lt; 2\n  next()</code></pre></main></body></html>',

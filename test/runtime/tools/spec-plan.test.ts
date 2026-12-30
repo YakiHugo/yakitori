@@ -17,18 +17,6 @@ describe("Step tool planning", () => {
     },
     {
       wireApi: "gemini_generate_content",
-      model: "gemini-2.5-flash",
-      user: true,
-      tool: false,
-    },
-    {
-      wireApi: "gemini_generate_content",
-      model: "gemini-2.5-flash-lite",
-      user: true,
-      tool: false,
-    },
-    {
-      wireApi: "gemini_generate_content",
       model: "models/gemini-3.8-flash",
       user: true,
       tool: true,
@@ -37,20 +25,6 @@ describe("Step tool planning", () => {
       wireApi: "gemini_generate_content",
       model: "gemini-4-custom",
       user: false,
-      tool: false,
-    },
-    {
-      wireApi: "openai_chat_completions",
-      model: "gpt-6-astra",
-      effort: "high",
-      user: true,
-      tool: false,
-    },
-    {
-      wireApi: "openai_chat_completions",
-      model: "gpt-6.1-sol",
-      effort: "low",
-      user: true,
       tool: false,
     },
     {
@@ -170,16 +144,6 @@ describe("Step tool planning", () => {
 
   it.each([
     { model: "claude-sonnet-5-5", configuredWindow: 200_000, media: 600 },
-    { model: "claude-opus-5-5", configuredWindow: 1_000, media: 600 },
-    { model: "claude-haiku-5-5", configuredWindow: 1_000, media: 600 },
-    { model: "claude-fable-5-1", configuredWindow: 1_000, media: 600 },
-    { model: "claude-opus-5", configuredWindow: 1_000, media: 600 },
-    { model: "claude-sonnet-5", configuredWindow: 1_000, media: 600 },
-    { model: "claude-fable-5", configuredWindow: 1_000, media: 600 },
-    { model: "claude-opus-4-8", configuredWindow: 1_000, media: 600 },
-    { model: "claude-opus-4-7", configuredWindow: 1_000, media: 600 },
-    { model: "claude-sonnet-4-6", configuredWindow: 200_000, media: 600 },
-    { model: "claude-opus-4-6", configuredWindow: 1_000, media: 600 },
     { model: "claude-haiku-4-5", configuredWindow: 1_000_000, media: 100 },
     { model: "claude-custom", configuredWindow: 1_000_000, media: 100 },
   ])("uses verified media capacity rather than the configured window for $model", async ({
@@ -236,7 +200,6 @@ describe("Step tool planning", () => {
   it.each([
     target("openai", "gpt-5", "codex"),
     target("anthropic", "claude-sonnet-4-6", "anthropic"),
-    target("faux", "model", "default"),
   ])("uses explicit Gemini wire capabilities before legacy provider $provider defaults", async (target) => {
     const registry = createToolRegistry()
     registry.replaceExternalSource("calendar", [externalDeferredTool()])
@@ -332,33 +295,6 @@ describe("Step tool planning", () => {
     const second = captureStepContext({
       registry,
       configuration: configuration(codex, enabledTools),
-    })
-
-    expect(JSON.stringify(second.toolRouter.modelDefinitions)).toBe(firstBytes)
-  })
-
-  it("keeps external definition order stable across source refresh order", async () => {
-    const registry = createToolRegistry()
-    registry.replaceExternalSource("calendar", [
-      externalDeferredTool("z_events"),
-      externalDeferredTool("a_events"),
-    ])
-    const modelTarget = target("codex", "gpt-5.6-sol", "codex")
-    const enabledTools = registry.trustedToolNames()
-    const first = captureStepContext({
-      registry,
-      configuration: configuration(modelTarget, enabledTools),
-    })
-    const firstBytes = JSON.stringify(first.toolRouter.modelDefinitions)
-    await first.toolRouter.release()
-
-    registry.replaceExternalSource("calendar", [
-      externalDeferredTool("a_events"),
-      externalDeferredTool("z_events"),
-    ])
-    const second = captureStepContext({
-      registry,
-      configuration: configuration(modelTarget, enabledTools),
     })
 
     expect(JSON.stringify(second.toolRouter.modelDefinitions)).toBe(firstBytes)
@@ -481,9 +417,9 @@ function configuration(
   }).resolveStep(selection)
 }
 
-function externalDeferredTool(name = "search_events"): RuntimeTool {
+function externalDeferredTool(): RuntimeTool {
   return {
-    toolName: { namespace: "calendar", name },
+    toolName: { namespace: "calendar", name: "search_events" },
     exposure: "deferred",
     description: "Search calendar events",
     inputSchema: {

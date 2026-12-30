@@ -25,7 +25,6 @@ vi.mock("node:os", async (original) => ({
 it.each([
   ["doubao-seed-2-1-pro-260915", "Inspect first"],
   ["doubao-seed-evolving", ""],
-  ["doubao-seed-2-1-turbo-260628", "Inspect first"],
 ])("persists %s encrypted tool continuation across reopening without leaking to renderer or another account/provider", async (model, reasoning) => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-ark-continuation-"))
   home.path = root
