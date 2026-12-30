@@ -27,6 +27,10 @@ import {
   NonChatModelError,
 } from "./model-kind.ts"
 import { modelVisibleByDefault } from "./model-policy.ts"
+import {
+  ANTHROPIC_REQUEST_MAX_BYTES,
+  GEMINI_INLINE_REQUEST_MAX_BYTES,
+} from "./native-pdf-capabilities.ts"
 import type { ModelSelection } from "../../protocol/event-primitives.ts"
 import type { ModelsManager } from "./models-manager.ts"
 import type { ConfiguredModel, ProviderPreset } from "./provider-presets.ts"
@@ -103,6 +107,37 @@ export function createConfiguredModelsManager(input: {
         : undefined
     if (gemini !== undefined) resolved = mergeEffectiveModel(resolved, gemini)
     resolved = mergeEffectiveModel(resolved, configured)
+    // A model's advertised modalities alone say nothing about the selected
+    // wire. In particular Kimi Code Responses cannot carry a Messages video.
+    if (resolved.inputModalities.includes("image")) {
+      if (gemini?.id.startsWith("gemini-"))
+        resolved = {
+          ...resolved,
+          nativeVideo: {
+            mode: "inline",
+            maxRequestBytes: GEMINI_INLINE_REQUEST_MAX_BYTES,
+          },
+        }
+      else if (
+        input.serviceId === "kimi-code" &&
+        input.wireApi === "anthropic_messages" &&
+        resolved.inputModalities.includes("video")
+      )
+        resolved = {
+          ...resolved,
+          nativeVideo: {
+            mode: "inline",
+            maxRequestBytes: ANTHROPIC_REQUEST_MAX_BYTES,
+          },
+        }
+      else if (
+        input.serviceId === "openai" &&
+        input.wireApi === "openai_responses" &&
+        configured.id === "gpt-6.3-astra" &&
+        configured.toolSupport !== "none"
+      )
+        resolved = { ...resolved, nativeVideo: { mode: "hosted" } }
+    }
     if (input.wireApi !== undefined) {
       // Native schemas need both the wire protocol and the vendor's confirmed
       // implementation. grok-build Responses currently uses FunctionTool only.

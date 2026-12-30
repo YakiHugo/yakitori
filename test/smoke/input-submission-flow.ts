@@ -55,7 +55,7 @@ export async function runInputSubmissionFlow(
   const native = await page.evaluate(() => window.yakitoriDesktop !== undefined)
   await page.getByRole("button", { name: "Add context" }).click()
   const chooser = native ? undefined : page.waitForEvent("filechooser")
-  await page.getByRole("option", { name: "Add images or PDFs" }).click()
+  await page.getByRole("option", { name: "Add images, videos or PDFs" }).click()
   if (chooser) await (await chooser).setFiles(attachmentPath)
   const preview = page
     .locator("[data-composer-surface]")

@@ -495,6 +495,7 @@ export function NativeComposer({
   | "historyParts"
   | "modelControls"
   | "supportsImages"
+  | "videoRoute"
   | "importAttachments"
   | "readingAttachments"
   | "attachmentError"
@@ -607,12 +608,11 @@ export function NativeComposer({
           />
         </>
       }
+      videoRoute={preview}
       supportsImages={
-        catalogModel === undefined ||
-        ((preview?.inputModalities ?? catalogModel.inputModalities)?.includes(
-          "image",
-        ) ??
-          false)
+        preview?.inputModalities.includes("image") ??
+        (catalogModel === undefined ||
+          !!catalogModel.inputModalities?.includes("image"))
       }
       onSubmit={(parts, mode) => {
         scroll?.jumpToBottom()

@@ -9,7 +9,7 @@ import {
 } from "../protocol/asset-types.ts"
 import { ModelFailureError } from "./errors.ts"
 import { MediaBudgetError } from "./models/asset-media.ts"
-import type { ModelMessage, ModelToolContentBlock } from "./models/model.ts"
+import type { ModelMessage, ModelUserContentBlock } from "./models/model.ts"
 
 export function isMediaBudgetFailure(error: unknown): boolean {
   return (
@@ -19,7 +19,7 @@ export function isMediaBudgetFailure(error: unknown): boolean {
   )
 }
 
-function resourceFile(block: ModelToolContentBlock) {
+function resourceFile(block: ModelUserContentBlock) {
   if (block.type === "text" || !block.file || "url" in block.file) return
   return block.file
 }
@@ -60,6 +60,8 @@ export function withCheckpointResources(
     for (const block of item.content) {
       const file = resourceFile(block)
       if (file) add(file, assets.resolve(file))
+      if (block.type === "video" && "path" in block.storyboard.file)
+        add(block.storyboard.file, assets.resolve(block.storyboard.file))
       if (item.role !== "tool" || block.type !== "text") continue
       for (const name of ["result.txt", "output.log", "page.txt"]) {
         if (!block.text.includes(name)) continue
@@ -89,11 +91,13 @@ export function mediaAsReferences(
   if (!message.content.some((block) => block.type !== "text")) return message
   const content = message.content.map((block) => {
     if (block.type === "text") return block
-    const file = resourceFile(block)
+    const file = resourceFile(
+      block.type === "video" ? { type: "image", ...block.storyboard } : block,
+    )
     const path = file && (assets?.resolve(file) ?? file.path)
     return {
       type: "text" as const,
-      text: `[${block.type} not sent because the request exceeded its media limit. Read in smaller batches${path ? ` using ${block.type === "image" ? "view_image" : "read_document"} with path ${JSON.stringify(path)}` : " from the original source"}.]`,
+      text: `[${block.type} not sent because the request exceeded its media limit. Read in smaller batches${path ? ` using ${block.type === "document" ? "read_document" : "view_image"} with path ${JSON.stringify(path)}` : " from the original source"}.]`,
     }
   })
   return { ...message, content }
@@ -141,6 +145,11 @@ export function mediaBudgetCheckpoint(
       for (const block of entry.item.content) {
         const file = resourceFile(block)
         if (file) files.set(assetSourceKey(file), file)
+        if (block.type === "video" && "path" in block.storyboard.file)
+          files.set(
+            assetSourceKey(block.storyboard.file),
+            block.storyboard.file,
+          )
       }
       return files.size
         ? { ...entry, item, checkpointResources: [...files.values()] }

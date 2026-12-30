@@ -20,6 +20,12 @@ export function stepMediaOptions(
   return {
     target: step.target,
     imageCapabilities: step.modelInfo,
+    nativeVideo:
+      step.modelInfo.nativeVideo?.mode === "hosted" &&
+      (step.toolRouter.modelDefinitions.length > 0 ||
+        step.modelInfo.toolPolicy === "chat_only")
+        ? undefined
+        : step.modelInfo.nativeVideo,
     deferImagePreparation: step.deferImagePreparation,
     rolloutAssets,
     documentReading: step.documentReading,

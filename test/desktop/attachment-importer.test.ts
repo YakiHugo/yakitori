@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerAttachmentImporter } from "../../src/desktop/attachment-importer.ts"
 import type { ServerControlCommand } from "../../src/protocol/server-control.ts"
 import type { ServerProcess } from "../../src/desktop/server-process.ts"
-import type { UserAttachment } from "../../src/kernel/events.ts"
+import type { AttachmentFile } from "../../src/protocol/asset-types.ts"
 
 type IpcEvent = {
   readonly sender: unknown
@@ -185,18 +185,31 @@ describe("desktop attachment importer", () => {
     expect(request).not.toHaveBeenCalled()
   })
 
-  it("imports picked PDFs and images in selection order and decodes only stored images", async () => {
-    const paths = ["/selected/report.dat", "/selected/shot.png"]
+  it("keeps selection order and decodes only images in the main process", async () => {
+    const paths = [
+      "/selected/report.dat",
+      "/selected/clip.mov",
+      "/selected/shot.png",
+    ]
+    const video: AttachmentFile = {
+      name: "clip.mov",
+      mediaType: "video/quicktime",
+      sizeBytes: 9321,
+      file: {
+        rolloutId: "session_1",
+        path: "attachments/staging/draft_1/3.mov",
+      },
+    }
     electron.showOpenDialog.mockResolvedValue({
       canceled: false,
       filePaths: paths,
     })
-    const { event, request } = register([pdfAttachment, attachment])
+    const { event, request } = register([pdfAttachment, video, attachment])
     const selection = await handler("yakitori:pick-attachments")(event)
 
     await expect(
       handler("yakitori:import-picked-attachments")(event, selection),
-    ).resolves.toEqual([pdfAttachment, attachment])
+    ).resolves.toEqual([pdfAttachment, video, attachment])
 
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ paths }))
     expect(electron.createFromPath).not.toHaveBeenCalled()
@@ -207,7 +220,21 @@ describe("desktop attachment importer", () => {
       Buffer.from([1, 2, 3]),
     )
     expect(electron.showOpenDialog.mock.calls[0]?.[1]).toMatchObject({
-      filters: [{ extensions: ["png", "jpg", "jpeg", "gif", "webp", "pdf"] }],
+      filters: [
+        {
+          extensions: [
+            "png",
+            "jpg",
+            "jpeg",
+            "gif",
+            "webp",
+            "pdf",
+            "mp4",
+            "mov",
+            "webm",
+          ],
+        },
+      ],
     })
   })
 
@@ -383,7 +410,7 @@ describe("desktop attachment importer", () => {
   })
 })
 
-const attachment: UserAttachment = {
+const attachment: AttachmentFile = {
   name: "shot.png",
   mediaType: "image/png",
   detail: "high",
@@ -394,14 +421,14 @@ const attachment: UserAttachment = {
   },
 }
 
-const pdfAttachment: UserAttachment = {
+const pdfAttachment: AttachmentFile = {
   name: "report.pdf",
   mediaType: "application/pdf",
   sizeBytes: 123,
   file: { rolloutId: "session_1", path: "attachments/staging/draft_1/2.pdf" },
 }
 
-function register(attachments: readonly UserAttachment[] = [attachment]) {
+function register(attachments: readonly AttachmentFile[] = [attachment]) {
   const webContents = { mainFrame: {} }
   const trustedWindow = {
     isDestroyed: vi.fn(() => false),

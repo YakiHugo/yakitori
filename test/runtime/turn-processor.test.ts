@@ -6814,11 +6814,13 @@ it("rebuilds Anthropic's shared user and parallel-tool media budget for retries,
           ),
       ),
   ).toEqual(durableMedia)
-  const retainedDocuments = durableMedia
-    .flatMap((item) =>
-      item.role === "user" || item.role === "tool" ? item.content : [],
-    )
-    .filter((block): block is ModelDocumentBlock => block.type === "document")
+  const retainedDocuments = durableMedia.flatMap((item) =>
+    item.role === "user" || item.role === "tool"
+      ? item.content.filter(
+          (block): block is ModelDocumentBlock => block.type === "document",
+        )
+      : [],
+  )
   expect(retainedDocuments).toHaveLength(3)
   for (const retained of retainedDocuments) {
     expect(retained.data).toBeUndefined()

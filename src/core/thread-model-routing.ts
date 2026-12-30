@@ -10,7 +10,7 @@ export type ThreadModelRouting = Readonly<{
 export function modelMessageHasImage(message: ModelMessage): boolean {
   return (
     (message.role === "user" || message.role === "tool") &&
-    message.content.some(({ type }) => type === "image")
+    message.content.some(({ type }) => type === "image" || type === "video")
   )
 }
 

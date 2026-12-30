@@ -316,6 +316,13 @@ export function requireModelImageData(image: ModelImageBlock): string {
   throw new Error("Model request contains an unresolved Session image.")
 }
 
+export function requireModelVideoData(
+  video: Extract<ModelUserContentBlock, { type: "video" }>,
+): string {
+  if (video.data !== undefined) return video.data
+  throw new Error("Model request contains an unresolved Session video.")
+}
+
 export function requireModelDocumentData(document: ModelDocumentBlock): string {
   if (document.data !== undefined) return document.data
   throw new Error("Model request contains an unresolved Session PDF.")

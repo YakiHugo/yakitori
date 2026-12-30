@@ -44,6 +44,7 @@ import { CompactionCell, PlanCell } from "./cells/session-progress-cell.tsx"
 import { ToolCell } from "./cells/tool-cell.tsx"
 import { TurnTerminalCell } from "./cells/turn-terminal-cell.tsx"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
+import { VideoAttachmentCard } from "./video-attachment.tsx"
 import {
   Collapsible,
   CollapsibleContent,
@@ -686,6 +687,13 @@ function TraceEntry({
               >
                 {part.text}
               </p>
+            ) : part.type === "video" ? (
+              <VideoAttachmentCard
+                // biome-ignore lint/suspicious/noArrayIndexKey: Repeated immutable attachment slots.
+                key={`${entry.inputId}:${index}`}
+                attachment={part}
+                apiBase={apiBase}
+              />
             ) : part.type === "document" ? (
               <PdfAttachmentCard
                 // biome-ignore lint/suspicious/noArrayIndexKey: Part slots distinguish repeated references to the same asset.

@@ -12,7 +12,7 @@ import {
   ATTACHMENT_FILE_SAFETY_BYTES,
   isAttachmentUploadId,
 } from "../protocol/attachment-upload.ts"
-import type { UserAttachment } from "../protocol/asset-types.ts"
+import type { AttachmentFile } from "../protocol/asset-types.ts"
 
 // Bound parallel disk/parser work, abandoned drafts, and stalled bodies. These
 // are implementation safety limits, not provider or product attachment quotas.
@@ -63,7 +63,7 @@ export async function createAttachmentUploads(
   await mkdir(options.temporaryDirectory, { recursive: true, mode: 0o700 })
   await chmod(options.temporaryDirectory, 0o700)
   const pending = new Map<string, Promise<void>>()
-  const drafts = new Map<string, UserAttachment>()
+  const drafts = new Map<string, AttachmentFile>()
   let active = 0
   let draftBytes = 0
 
@@ -223,7 +223,7 @@ export async function createAttachmentUploads(
             response.destroy()
           }, BODY_DEADLINE_MS)
           let size = 0
-          let attachment: UserAttachment
+          let attachment: AttachmentFile
           try {
             await pipeline(
               request,

@@ -16,6 +16,7 @@ export type {
 import type { JsonObject, JsonValue } from "../protocol/json.ts"
 import type { ReasoningFormat } from "../protocol/model-output.ts"
 import type { ContextExcerpt } from "../protocol/input-context.ts"
+import type { VideoAttachment } from "../protocol/asset-types.ts"
 export type ModelReasoningBlock = Readonly<{
   type: "reasoning"
   text: string
@@ -76,6 +77,7 @@ export type ModelUserContentBlock =
   | ModelTextBlock
   | ModelImageBlock
   | ModelDocumentBlock
+  | (Readonly<{ type: "video"; data?: string }> & VideoAttachment)
 export type ModelUserMessage = Readonly<{
   role: "user"
   content: readonly ModelUserContentBlock[]

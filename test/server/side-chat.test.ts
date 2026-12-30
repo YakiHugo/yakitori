@@ -45,7 +45,7 @@ it("reopens a side chat after restart and preserves inherited attachments after 
       "original",
       [{ name: "context.pdf", data: pdf }],
     )
-    if (!document) throw new Error("Missing PDF")
+    if (document?.mediaType !== "application/pdf") throw new Error("Missing PDF")
     value(
       await app.handlers.admitInput({
         sessionId: parent,

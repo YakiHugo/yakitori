@@ -183,7 +183,7 @@ describe("external ACP v1 process boundary", () => {
     const files = new Map<string, Buffer>()
     function attachment(
       name: string,
-      mediaType: UserAttachment["mediaType"],
+      mediaType: Exclude<UserAttachment["mediaType"], `video/${string}`>,
       base64: string,
     ): UserAttachment {
       const bytes = Buffer.from(base64, "base64")
@@ -223,6 +223,24 @@ describe("external ACP v1 process boundary", () => {
         content: createUserInput("", [red]),
         prompt: [
           { type: "image", mimeType: "image/png", data: pngImageBase64 },
+        ],
+      },
+      {
+        draft: "video with only its sampled sheet exposed to the engine",
+        text: "",
+        content: createUserInput("", [
+          {
+            name: "clip.mov",
+            mediaType: "video/quicktime",
+            sizeBytes: 8000,
+            file: { rolloutId: "app", path: "clip.mov" },
+            durationMs: 4000,
+            storyboard: { ...inline, mediaType: "image/jpeg" },
+          },
+        ]),
+        prompt: [
+          { type: "text", text: expect.stringMatching(/clip\.mov.*4s.*timestamps/) },
+          { type: "image", mimeType: "image/jpeg", data: jpegImageBase64 },
         ],
       },
       {

@@ -41,6 +41,7 @@ import { CopyIconButton, MessageTimestamp } from "../response-actions.tsx"
 import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
 import { ImageOutputCell } from "./image-output-cell.tsx"
+import { VideoAttachmentCard } from "../video-attachment.tsx"
 
 function openReferencedSession(
   kind: "session" | "side_chat",
@@ -325,6 +326,14 @@ export function UserMessageCell({
             if ("id" in part)
               return (
                 <ReplayedInput key={part.id} part={part} apiBase={apiBase} />
+              )
+            if (part.type === "video")
+              return (
+                <VideoAttachmentCard
+                  key={key}
+                  attachment={part}
+                  apiBase={apiBase}
+                />
               )
             if (part.type === "document")
               return (

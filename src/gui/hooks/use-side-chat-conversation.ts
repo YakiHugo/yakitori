@@ -92,7 +92,7 @@ export function useSideChatConversation({
   const selectedModel = selection ?? native?.currentModel
   const preview = useInputRoutePreview(
     engineId ? undefined : selectedModel,
-    tab.draft.attachments.some((file) => file.mediaType.startsWith("image/")),
+    tab.draft.attachments.some((file) => file.mediaType !== "application/pdf"),
     engineId ? undefined : sessionId,
     completionSeq,
   )

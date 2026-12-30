@@ -1,12 +1,13 @@
 import { type AssetSource, assetHttpUrl } from "../../protocol/asset-types.ts"
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
 import { InvalidImageDataError } from "../../kernel/image-metadata.ts"
+import { videoContainer } from "../../kernel/video-container.ts"
 import type {
   ModelDocumentBlock,
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
-  ModelToolContentBlock,
+  ModelUserContentBlock,
 } from "./model.ts"
 import { prepareModelImage } from "./prepare-model-image.ts"
 
@@ -22,6 +23,9 @@ export class MediaBudgetError extends AssetMediaError {
 }
 
 const ASSET_READ_SAFETY_BYTES = 50_000_000
+
+type VideoBlock = Extract<ModelUserContentBlock, { type: "video" }>
+export type ProviderFile = ModelDocumentBlock | VideoBlock
 
 export async function readAssetSource(
   source: AssetSource,
@@ -79,6 +83,8 @@ export async function prepareProviderMedia(
     ): Promise<ModelImageBlock>
     inlineImageUrls?: boolean
     inlineDocumentUrls?: boolean
+    inlineVideoLimit?: number
+    uploadVideo?(video: VideoBlock, bytes: Buffer): Promise<string>
     uploadDocument?(
       document: ModelDocumentBlock,
       bytes: Buffer,
@@ -86,10 +92,11 @@ export async function prepareProviderMedia(
   }> = {},
 ): Promise<{
   messages: readonly ModelMessage[]
-  uploadedFiles: ReadonlyMap<ModelDocumentBlock, string>
+  uploadedFiles: ReadonlyMap<ProviderFile, string>
 }> {
   request.signal?.throwIfAborted()
-  const uploadedFiles = new Map<ModelDocumentBlock, string>()
+  const uploadedFiles = new Map<ProviderFile, string>()
+  let inlineVideoBytes = 0
   const preparedImages = new Map<ModelImageBlock, ModelImageBlock>()
   // A compatibility endpoint has no verified API budget. Bound only our local
   // retained base64 image data, including repeat occurrences in history. This
@@ -174,11 +181,43 @@ export async function prepareProviderMedia(
       messages.push(message)
       continue
     }
-    const content: ModelToolContentBlock[] = []
+    const content: ModelUserContentBlock[] = []
     for (const block of message.content) {
       request.signal?.throwIfAborted()
       if (block.type === "image") {
         content.push(preparedImages.get(block) ?? block)
+        continue
+      }
+      if (block.type === "video") {
+        if (
+          block.originalFor !== request.target.provider ||
+          (!options.uploadVideo && !options.inlineVideoLimit) ||
+          !request.assets ||
+          "url" in block.file ||
+          block.sizeBytes > ASSET_READ_SAFETY_BYTES
+        )
+          throw new AssetMediaError("Video is unavailable for this connection.")
+        if (options.inlineVideoLimit) {
+          inlineVideoBytes += 4 * Math.ceil(block.sizeBytes / 3)
+          if (inlineVideoBytes >= options.inlineVideoLimit)
+            throw new MediaBudgetError(
+              "Videos exceed the inline request budget.",
+            )
+        }
+        // Read the exact local snapshot. Never hand out an asset URL for it.
+        const bytes = await request.assets.read(block.file, request.signal)
+        if (
+          bytes.length !== block.sizeBytes ||
+          videoContainer(bytes) !== block.mediaType
+        )
+          throw new AssetMediaError(
+            "Video does not match the saved attachment.",
+          )
+        request.signal?.throwIfAborted()
+        if (options.uploadVideo) {
+          uploadedFiles.set(block, await options.uploadVideo(block, bytes))
+          content.push(block)
+        } else content.push({ ...block, data: bytes.toString("base64") })
         continue
       }
       if (block.type === "text" || block.data !== undefined) {
@@ -203,7 +242,13 @@ export async function prepareProviderMedia(
         content.push(block)
       } else content.push({ ...block, data: bytes.toString("base64") })
     }
-    messages.push({ ...message, content })
+    if (message.role === "user") messages.push({ ...message, content })
+    else if (content.every((block) => block.type !== "video"))
+      messages.push({ ...message, content })
+    else
+      throw new AssetMediaError(
+        "Tool results cannot contain video attachments.",
+      )
   }
   return { messages, uploadedFiles }
 }

@@ -5,6 +5,7 @@ import type {
   Response,
   ResponseCreateParamsStreaming,
   ResponseInput,
+  ResponseInputContent,
   ResponseOutputMessage,
   ResponseOutputText,
 } from "openai/resources/responses/responses"
@@ -14,6 +15,7 @@ import {
   AssetMediaError,
   MediaBudgetError,
   prepareProviderMedia,
+  type ProviderFile,
 } from "../models/asset-media.ts"
 import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import { JsonRequestBudgetError } from "../models/json-request-budget.ts"
@@ -218,6 +220,29 @@ async function* streamOpenAIWire(
     validateModelRequestControls(request, "openai_responses")
     const model = request.target.model || defaultModel
     profile.validateRequest?.(request, model)
+    const hostedVideo = request.messages.some(
+      (message) =>
+        message.role === "user" &&
+        message.content.some((block) => block.type === "video"),
+    )
+    if (hostedVideo && warmup) return
+    // https://developers.openai.com/api/docs/guides/tools-video-understanding
+    // The hosted reader cannot share a request with client handoff tools.
+    if (
+      hostedVideo &&
+      (!upload ||
+        profile.id !== "openai" ||
+        URL.parse(client.baseURL)?.href.replace(/\/$/, "") !==
+          "https://api.openai.com/v1" ||
+        model !== "gpt-6.3-astra" ||
+        request.compaction !== undefined ||
+        request.toolPolicy === "chat_only" ||
+        request.tools.length > 0 ||
+        request.providerOptions?.body.tools !== undefined)
+    )
+      throw new ModelRequestControlsError(
+        "This request cannot use hosted video.",
+      )
     const reasoningSummary = profile.includeReasoningSummary?.(
       client.baseURL ?? "https://api.openai.com",
     )
@@ -257,7 +282,14 @@ async function* streamOpenAIWire(
             ? [{ type: "compaction_trigger" as const }]
             : []),
         ],
-        tools: toOpenAITools(request.tools, nativeDeferredLoading),
+        tools: hostedVideo
+          ? [
+              {
+                type: "video_read",
+                execution: "server",
+              } as unknown as OpenAITool,
+            ]
+          : toOpenAITools(request.tools, nativeDeferredLoading),
         ...(profile.omitParallelToolCalls
           ? {}
           : { parallel_tool_calls: request.parallelToolCalls ?? true }),
@@ -317,6 +349,12 @@ async function* streamOpenAIWire(
       ...(upload === undefined
         ? {}
         : {
+            ...(hostedVideo
+              ? {
+                  uploadVideo: (video: ProviderFile, bytes: Buffer) =>
+                    upload(video, bytes, request.signal),
+                }
+              : {}),
             uploadDocument: (document, bytes) =>
               upload(document, bytes, request.signal),
           }),
@@ -680,6 +718,8 @@ async function* streamOpenAIWire(
             )
             if (result.incompleteToolCalls) break
             nextOutputIndex += 1
+            if (result.replayOutput.length === 0 && result.content.length === 0)
+              continue
             yield {
               type: "output_item",
               itemId: item.id ?? `output_${nextOutputIndex - 1}`,
@@ -981,10 +1021,7 @@ export function toOpenAIInput(
   nativeDeferredLoading = true,
   provider = "openai",
   continuationScope?: string,
-  uploadedFiles: ReadonlyMap<
-    import("../models/model.ts").ModelDocumentBlock,
-    string
-  > = new Map(),
+  uploadedFiles: ReadonlyMap<ProviderFile, string> = new Map(),
   model?: string,
 ): ResponseInput {
   const input: ResponseInput = []
@@ -1031,6 +1068,16 @@ export function toOpenAIInput(
         content: message.content.every((block) => block.type === "text")
           ? message.content.map((block) => block.text).join("")
           : message.content.map((block) => {
+              if (block.type === "video") {
+                const fileId = uploadedFiles.get(block)
+                if (!fileId)
+                  throw new AssetMediaError("Missing OpenAI video file ID.")
+                return {
+                  type: "input_video_reference",
+                  execution: "server",
+                  file_id: fileId,
+                } as unknown as ResponseInputContent
+              }
               if (block.type === "text")
                 return { type: "input_text" as const, text: block.text }
               if (block.type === "image")
@@ -1572,6 +1619,19 @@ function fromOpenAIOutput(
   const rejectedItems = new Set<Response["output"][number]>()
   let incompleteToolCalls = false
   for (const item of output) {
+    // A subsequent turn uploads a fresh reference. Do not persist embedded
+    // frames/audio or replay calls against a deleted, turn-scoped file ID.
+    if (
+      [
+        "video_metadata_call",
+        "video_metadata_call_output",
+        "video_read_call",
+        "video_read_call_output",
+      ].includes(item.type)
+    ) {
+      rejectedItems.add(item)
+      continue
+    }
     if (
       item.type === "function_call" ||
       item.type === "custom_tool_call" ||

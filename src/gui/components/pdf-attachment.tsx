@@ -1,17 +1,10 @@
 import { FileText } from "lucide-react"
 import { useState } from "react"
 import type { PdfAttachment } from "../../protocol/asset-types.ts"
+import { formatAttachmentBytes } from "../composer-attachments.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { rolloutAssetUrl } from "../rollout-asset-url.ts"
-
-function formatAttachmentBytes(sizeBytes: number): string {
-  if (sizeBytes < 1024) return `${sizeBytes} B`
-  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`
-  if (sizeBytes < 1024 * 1024 * 1024)
-    return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(sizeBytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
-}
 
 export async function openPdfAttachment(
   attachment: PdfAttachment,

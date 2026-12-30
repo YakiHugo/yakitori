@@ -541,6 +541,13 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
 
 export const smokePdfBytes = pdfFixture(["Ordered PDF smoke original"])
 
+// Two 64x36 VP9 keyframes, red then blue, one second each. No system codec
+// install or timing-dependent screen recording is needed in CI.
+export const smokeWebmBytes = Buffer.from(
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAH8EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggHU7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhDuaygDgkLCBQLqBJJqBAlWwhFW5gQESVMNn1HNz0WPAi2PFiAAAAAAAAAABZ8icRaOHRU5DT0RFUkSHj0xhdmMgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDIuMDAwMDAwMDAwAB9DtnXj54EAo6+BAACAgkmDQgAD8AI2ADgkHBhKAAAwYAAAE7//+HMQAAj////3FNv////+rHWAAKOtgQPogIJJg0IAA/ACNgA4JBwYSgAAMGAAAFhL//9/pwP/////Udgv///9XxIAHFO7a6O7j7OBALeK94EB8YIBbPCBA7uQs4ID6LeK94EB8YIBbPCBNA==",
+  "base64",
+)
+
 // All model traffic stays on this local endpoint, including the connection test.
 export async function runProviderFlow(
   page: Page,

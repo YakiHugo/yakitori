@@ -295,6 +295,9 @@ export function createModelRouter(input: {
         : { toolPolicy: selected.model.toolPolicy }),
       available: selected !== undefined,
       ...(selected === undefined ? {} : { target: selected.target }),
+      ...(selected?.model?.nativeVideo === undefined
+        ? {}
+        : { nativeVideo: selected.model.nativeVideo }),
       ...(selected?.model?.defaultEffort === undefined
         ? {}
         : { defaultEffort: selected.model.defaultEffort }),

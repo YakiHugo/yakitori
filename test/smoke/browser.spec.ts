@@ -29,6 +29,7 @@ import {
   runIndependentSessionFlow,
   runProviderFlow,
   smokePdfBytes,
+  smokeWebmBytes,
 } from "./fixtures.ts"
 
 test("conversation history opens at the latest prompt and loads older search targets", async ({
@@ -132,7 +133,9 @@ test("browser attachment picker uploads bytes and removes abandoned staging file
     const bytes = await readFile(file)
     await page.getByRole("button", { name: "Add context" }).click()
     const chooser = page.waitForEvent("filechooser")
-    await page.getByRole("option", { name: "Add images or PDFs" }).click()
+    await page
+      .getByRole("option", { name: "Add images, videos or PDFs" })
+      .click()
     const upload = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
@@ -169,6 +172,79 @@ test("browser attachment picker uploads bytes and removes abandoned staging file
     ).toHaveCount(0)
     expect((await page.request.get(source)).status()).toBe(404)
     expect(errors).toEqual([])
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
+test("a dropped video keeps both the original and distinct sampled frames after reload", async ({
+  page,
+}) => {
+  const clip = smokeWebmBytes
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    const composer = page.getByRole("textbox", { name: "Message the Mate" })
+    await composer.evaluate(
+      (editor, bytes) => {
+        const transfer = new DataTransfer()
+        transfer.items.add(
+          new File([new Uint8Array(bytes)], "change.webm", {
+            type: "video/webm",
+          }),
+        )
+        editor.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        )
+      },
+      [...clip],
+    )
+    await expect(
+      page.getByRole("button", { name: "Preview change.webm" }),
+    ).toBeVisible()
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+    await expect(
+      page.getByText("Hello from faux.", { exact: true }).first(),
+    ).toBeVisible()
+    await page.reload()
+    const player = page.locator("video[controls]")
+    await expect(player).toHaveAttribute("src", /\/attachments\/requests\//)
+    const source = await player.getAttribute("src")
+    if (!source) throw new Error("Missing original clip")
+    const range = await page.request.get(source, {
+      headers: { Range: "bytes=17-96" },
+    })
+    expect(range.status()).toBe(206)
+    expect(await range.body()).toEqual(clip.subarray(17, 97))
+    await page.getByRole("button", { name: "Sampled frames" }).click()
+    const sheet = page.getByRole("img", { name: "Sampled frames" })
+    await expect(sheet).toHaveAttribute("src", /\/attachments\/requests\//)
+    const [start, end] = await sheet.evaluate(async (element) => {
+      const image = element as HTMLImageElement
+      await image.decode()
+      const canvas = document.createElement("canvas")
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("Cannot inspect frames")
+      ctx.drawImage(image, 0, 0, 100, 100)
+      return [25, 75].map((y) => {
+        const pixel = ctx.getImageData(25, y, 1, 1).data
+        return Number(pixel[0]) - Number(pixel[2])
+      })
+    })
+    expect(start).toBeGreaterThan(180)
+    expect(end).toBeLessThan(-180)
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -1288,7 +1364,9 @@ test("ACP negotiates image and quote input, configuration and available commands
     await composer.fill("Check the image")
     await page.getByRole("button", { name: "Add context" }).click()
     const chooser = page.waitForEvent("filechooser")
-    await page.getByRole("option", { name: "Add images or PDFs" }).click()
+    await page
+      .getByRole("option", { name: "Add images, videos or PDFs" })
+      .click()
     await (await chooser).setFiles(
       join(environment.root, "workspace", "smoke.png"),
     )

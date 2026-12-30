@@ -21,6 +21,7 @@ export type {
 import {
   isImageAttachment,
   isPdfAttachment,
+  isVideoAttachment,
   type UserAttachment,
 } from "../protocol/asset-types.ts"
 import type {
@@ -76,13 +77,15 @@ export function inputContentToModelMessage(
     role: "user",
     content: [
       ...content.attachments.map((attachment) =>
-        attachment.mediaType === "application/pdf"
-          ? { type: "document" as const, ...attachment }
-          : {
-              type: "image" as const,
-              ...attachment,
-              detail: attachment.detail ?? "high",
-            },
+        "storyboard" in attachment
+          ? { type: "video" as const, ...attachment }
+          : attachment.mediaType === "application/pdf"
+            ? { type: "document" as const, ...attachment }
+            : {
+                type: "image" as const,
+                ...attachment,
+                detail: attachment.detail ?? "high",
+              },
       ),
       ...(content.text === ""
         ? []
@@ -145,6 +148,8 @@ export function inputContentFromModelMessage(
   for (const block of message.content) {
     if (block.type === "text") {
       parts.push({ type: "text", text: block.text })
+    } else if (block.type === "video") {
+      parts.push(block)
     } else {
       if (block.file === undefined) return undefined
       parts.push({
@@ -188,6 +193,10 @@ function inputFromStoredParts(
       continue
     }
     const { type, ...attachment } = part
+    if (type === "video" && isVideoAttachment(attachment)) {
+      attachments.push(attachment)
+      continue
+    }
     if (type === "image" && isImageAttachment(attachment)) {
       attachments.push({ ...attachment, detail: attachment.detail ?? "high" })
       continue
