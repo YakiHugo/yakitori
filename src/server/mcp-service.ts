@@ -212,6 +212,13 @@ export function createMcpService(options: {
               : undefined
             const login = logins.get(identity(name, config))
             const error = login?.error ?? current?.error
+            const enabledCatalog = catalog?.filter((tool) =>
+              isMcpToolEnabled(config, tool.name),
+            )
+            const estimatedTokens = enabledCatalog?.reduce(
+              (sum, tool) => sum + (tool.estimatedTokens ?? 0),
+              0,
+            )
             return {
               name,
               transport:
@@ -231,9 +238,8 @@ export function createMcpService(options: {
               ...(current?.errorCode === "authentication_required"
                 ? { needsLogin: true }
                 : {}),
-              toolCount:
-                catalog?.filter((tool) => isMcpToolEnabled(config, tool.name))
-                  .length ?? 0,
+              toolCount: enabledCatalog?.length ?? 0,
+              ...(estimatedTokens ? { estimatedTokens } : {}),
               ...(catalog ? { catalog } : {}),
               required: config.required === true,
               authenticated:

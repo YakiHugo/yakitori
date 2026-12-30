@@ -313,6 +313,11 @@ export async function createYakitoriApplication(
         const root = await resolveProjectConfigRoot(projectStore, input.cwd)
         return createSessionUserConfig(root).readSnapshot(input)
       },
+      inspectHooks: async (input = {}) => {
+        if (input.cwd === undefined) return userConfig.inspectHooks(input)
+        const root = await resolveProjectConfigRoot(projectStore, input.cwd)
+        return createSessionUserConfig(root).inspectHooks(input)
+      },
       readFile: async (cwd) => {
         if (cwd === undefined) return userConfig.readFile()
         const root = await resolveProjectConfigRoot(projectStore, cwd)

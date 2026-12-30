@@ -2,10 +2,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { ExtensionsSettings } from "../../src/gui/components/extensions-settings.tsx"
 import { McpSettings } from "../../src/gui/components/mcp-settings.tsx"
 import {
   useSessionStore,
   useSidebarStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
@@ -94,6 +96,7 @@ afterEach(() => {
   vi.useRealTimers()
   useSidebarStore.setState({ projects: [] })
   useSessionStore.setState(createInitialSessionState())
+  useUiOverlayStore.setState({ extensionsTab: "skills" })
 })
 
 it("starts with the marketplace and only requests authorization after the service is saved", async () => {
@@ -386,4 +389,112 @@ it("reports failed browser opening and offers no login action for local processe
   expect(
     screen.getByRole("button", { name: "Check connection" }),
   ).toHaveProperty("disabled", true)
+})
+
+it("jumps from a skill's missing MCP dependency and forwards currentHash when trusting a hook", async () => {
+  const user = userEvent.setup()
+  const skill = {
+    name: "pdf-helper",
+    description: "Work with PDFs",
+    path: "/home/.agents/skills/pdf-helper/SKILL.md",
+    scope: "user" as const,
+    enabled: true,
+    allowImplicitInvocation: true,
+    mcpDependencies: [{ name: "docs", status: "missing" as const }],
+  }
+  const hook = {
+    key: "project:PreToolUse:0:0",
+    event: "PreToolUse" as const,
+    matcher: "shell",
+    command: "./scripts/check.sh",
+    timeoutMs: 10_000,
+    async: false,
+    source: "project" as const,
+    sourcePath: "/repo/.yakitori/config.toml",
+    enabled: false,
+    trustStatus: "untrusted" as const,
+    currentHash: "sha256-expected-hash",
+    projectUntrusted: false,
+  }
+  let hookTrusted = false
+  request.mockImplementation(async (method) => {
+    if (method === "extensions/skills/list")
+      return {
+        skills: [skill],
+        diagnostics: [],
+        extraPaths: [],
+        userConfigVersion: "u1",
+        userConfigPath: "/home/config.toml",
+      }
+    if (method === "extensions/skills/read")
+      return {
+        path: skill.path,
+        content: "# PDF Helper\nUse docs MCP.",
+        offset: 0,
+        nextOffset: 24,
+        truncated: false,
+      }
+    if (method === "extensions/hooks/list")
+      return {
+        hooks: [
+          {
+            ...hook,
+            enabled: hookTrusted,
+            trustStatus: hookTrusted ? "trusted" : "untrusted",
+          },
+        ],
+        warnings: [],
+        userConfigVersion: "u1",
+        userConfigPath: "/home/config.toml",
+      }
+    if (method === "extensions/hooks/state/write") {
+      hookTrusted = true
+      return {
+        hooks: [{ ...hook, enabled: true, trustStatus: "trusted" }],
+        warnings: [],
+        userConfigVersion: "u2",
+        userConfigPath: "/home/config.toml",
+      }
+    }
+    if (method === "config/read")
+      return {
+        layers: [
+          {
+            source: "user",
+            path: "/home/config.toml",
+            version: "u1",
+            mcpServers: { docs: { url: "https://docs.example/mcp" } },
+          },
+        ],
+      }
+    return {
+      servers: [
+        { ...docsServer, state: "ready", toolCount: 2, estimatedTokens: 450 },
+      ],
+    }
+  })
+
+  render(<ExtensionsSettings />)
+  await user.click(await screen.findByText("Pdf Helper"))
+  await user.click(await screen.findByRole("button", { name: "Configure" }))
+  expect(await screen.findByText("2 tools (~450 tokens)")).toBeDefined()
+  expect(
+    screen.getByRole("searchbox", { name: "Search MCP servers" }),
+  ).toHaveProperty("value", "docs")
+
+  await user.click(screen.getByRole("button", { name: "Hooks" }))
+  await user.click(await screen.findByRole("button", { name: "Review" }))
+  await user.click(
+    await screen.findByRole("button", { name: "Trust and enable" }),
+  )
+  expect(request).toHaveBeenCalledWith("extensions/hooks/state/write", {
+    key: hook.key,
+    expectedHash: "sha256-expected-hash",
+    trusted: true,
+    enabled: true,
+    expectedUserVersion: "u1",
+  })
+  expect(
+    await screen.findByRole("switch", { name: "Enable ./scripts/check.sh" }),
+  ).toHaveProperty("checked", true)
 })

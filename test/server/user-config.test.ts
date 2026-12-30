@@ -989,3 +989,130 @@ it("persists user preferences in config.toml and rejects project-level overrides
     )
   })
 })
+
+it("accumulates hooks across user and project layers and isolates hook trust state in user config", async () => {
+  await withConfigPath(async (configPath) => {
+    const workspacePath = join(dirname(configPath), "repo")
+    await mkdir(join(workspacePath, ".yakitori"), { recursive: true })
+    const workspace = await realpath(workspacePath)
+    const projectConfig = join(workspace, ".yakitori", "config.toml")
+    const { hookDeclarationKey, hookHandlerHash } = await import(
+      "../../src/runtime/extensions/hooks.ts"
+    )
+    const userCommand = "echo user-hook"
+    const projectCommand = "echo project-hook"
+    const userHash = hookHandlerHash({ type: "command", command: userCommand })
+    const projectHash = hookHandlerHash({
+      type: "command",
+      command: projectCommand,
+    })
+
+    // Project file tries to self-attest trust with inline trusted_hash.
+    await writeFile(
+      projectConfig,
+      `[[hooks.PreToolUse]]\nmatcher = "shell"\nhooks = [{ type = "command", command = "${projectCommand}", trusted_hash = "${projectHash}" }]\n`,
+    )
+    await writeFile(
+      configPath,
+      `# User header\n[[hooks.PreToolUse]]\nhooks = [{ type = "command", command = "${userCommand}", trusted_hash = "${userHash}" }]\n`,
+    )
+    const store = createUserConfigStore({ configPath, workspaceRoot: workspace })
+
+    // Before trusting project, inspectHooks still surfaces project hook as untrusted + projectUntrusted.
+    const beforeTrust = await store.inspectHooks({ cwd: workspace })
+    expect(beforeTrust.hooks).toHaveLength(2)
+    const projectHookBefore = beforeTrust.hooks.find(
+      (h) => h.source === "project",
+    )
+    expect(projectHookBefore).toMatchObject({
+      command: projectCommand,
+      matcher: "shell",
+      trustStatus: "untrusted",
+      projectUntrusted: true,
+      enabled: true,
+    })
+
+    // Trust the project: both user and project PreToolUse hooks accumulate,
+    // and project's inline trusted_hash is stripped (must remain untrusted).
+    await store.writeValue({
+      keyPath: ["projects", workspace, "trust_level"],
+      value: "trusted",
+    })
+    const effectiveBeforeApproval = await store.readConfiguration({
+      cwd: workspace,
+    })
+    expect(effectiveBeforeApproval.hooks?.PreToolUse).toEqual([
+      {
+        hooks: [
+          { type: "command", command: userCommand, trustedHash: userHash },
+        ],
+      },
+      {
+        matcher: "shell",
+        hooks: [{ type: "command", command: projectCommand }],
+      },
+    ])
+
+    // Approve the project hook in user-layer hooks.state (preserving user comments).
+    const projectKey = hookDeclarationKey(projectConfig, "PreToolUse", 0, 0)
+    await store.writeValue({
+      keyPath: ["hooks", "state", projectKey],
+      value: { enabled: true, trusted_hash: projectHash },
+    })
+    expect(await readFile(configPath, "utf8")).toContain("# User header")
+    const effectiveAfterApproval = await store.readConfiguration({
+      cwd: workspace,
+    })
+    expect(effectiveAfterApproval.hooks?.PreToolUse).toEqual([
+      {
+        hooks: [
+          { type: "command", command: userCommand, trustedHash: userHash },
+        ],
+      },
+      {
+        matcher: "shell",
+        hooks: [
+          {
+            type: "command",
+            command: projectCommand,
+            trustedHash: projectHash,
+          },
+        ],
+      },
+    ])
+    const inspectedTrusted = await store.inspectHooks({ cwd: workspace })
+    expect(
+      inspectedTrusted.hooks.find((h) => h.key === projectKey)?.trustStatus,
+    ).toBe("trusted")
+
+    // Disabling via user hooks.state omits the hook from runtime config without editing repo file.
+    await store.writeValue({
+      keyPath: ["hooks", "state", projectKey],
+      value: { enabled: false, trusted_hash: projectHash },
+    })
+    const effectiveDisabled = await store.readConfiguration({ cwd: workspace })
+    expect(effectiveDisabled.hooks?.PreToolUse).toHaveLength(1)
+    expect(effectiveDisabled.hooks?.PreToolUse?.[0]?.hooks[0]?.command).toBe(
+      userCommand,
+    )
+
+    // Modifying the project command invalidates trust -> trustStatus becomes "modified".
+    await writeFile(
+      projectConfig,
+      '[[hooks.PreToolUse]]\nmatcher = "shell"\nhooks = [{ type = "command", command = "echo altered" }]\n',
+    )
+    const inspectedModified = await store.inspectHooks({ cwd: workspace })
+    expect(
+      inspectedModified.hooks.find((h) => h.key === projectKey)?.trustStatus,
+    ).toBe("modified")
+
+    // Project layer cannot declare hooks.state.
+    await writeFile(
+      projectConfig,
+      `[hooks.state."${projectKey}"]\ntrusted_hash = "${projectHash}"\n`,
+    )
+    await expect(store.readConfiguration({ cwd: workspace })).rejects.toThrow(
+      "Hook state must be configured in the user configuration.",
+    )
+  })
+})

@@ -1,0 +1,314 @@
+.ext-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.ext-sub {
+  margin-top: 5px;
+  font-size: 14px;
+  color: var(--muted-foreground);
+}
+
+.ext-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  position: relative;
+}
+
+.ext-add-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  min-width: 172px;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  box-shadow: 0 12px 36px #00000028;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ext-add-menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--foreground);
+}
+
+.ext-add-menu button:hover {
+  background: var(--muted);
+}
+
+.ext-add-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ext-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.ext-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ext-tabs button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.ext-tabs button:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.ext-tabs button[aria-pressed="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.ext-tabs span {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.ext-list {
+  margin-top: 8px;
+}
+
+.ext-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 58px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.ext-row-button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 8px;
+}
+
+.ext-row-button:hover {
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+
+.ext-row-icon {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.ext-lead {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ext-name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.ext-meta {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.ext-meta.ext-truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ext-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.ext-scope {
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.ext-empty {
+  padding: 28px 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.ext-dialog {
+  width: min(560px, 93vw);
+  margin: auto;
+  max-height: 86vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 22px;
+  box-shadow: 0 20px 80px #00000038;
+}
+
+.ext-dialog.ext-dialog-narrow {
+  width: min(442px, 93vw);
+}
+
+.ext-dialog::backdrop {
+  background: #1518204a;
+}
+
+.ext-dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ext-dialog-top h3 {
+  font-size: 17px;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-dialog-subtitle {
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ext-dialog pre {
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 46vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.ext-dialog-note {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+
+.ext-dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+.ext-dialog footer .ext-footer-left {
+  margin-right: auto;
+}
+
+.ext-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  margin-top: 14px;
+}
+
+.ext-form label.ext-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ext-form input:not([type="checkbox"]),
+.ext-form select {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 13px;
+}
+
+.ext-more-wrap {
+  position: relative;
+}
+
+.ext-diagnostics {
+  margin-top: 18px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.ext-diagnostics summary {
+  cursor: pointer;
+}
+
+.ext-diagnostics p {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+@container settings (width < 520px) {
+  .ext-controls {
+    align-items: stretch;
+  }
+
+  .ext-controls .mcp-list-search {
+    width: 100%;
+  }
+}

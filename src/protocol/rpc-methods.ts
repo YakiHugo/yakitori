@@ -83,6 +83,10 @@ import type {
   InteractionRpcParams,
   InteractionRpcResponses,
 } from "./rpc-interaction.ts"
+import type {
+  ExtensionsRpcParams,
+  ExtensionsRpcResponses,
+} from "./extensions.ts"
 import type { McpRpcParams, McpRpcResponses } from "./rpc-mcp.ts"
 import type { ProviderRpcParams, ProviderRpcResponses } from "./rpc-provider.ts"
 import type {
@@ -308,7 +312,8 @@ export type RpcMethodParams = Readonly<
     ProviderRpcParams &
     WorkspaceRpcParams &
     InteractionRpcParams &
-    McpRpcParams & {
+    McpRpcParams &
+    ExtensionsRpcParams & {
       "automation/list": Record<string, never>
       "automation/change": AutomationCommand
       "computer/status": Readonly<Record<string, never>>
@@ -416,7 +421,8 @@ export type RpcMethodResponses = Readonly<
     ProviderRpcResponses &
     WorkspaceRpcResponses &
     InteractionRpcResponses &
-    McpRpcResponses & {
+    McpRpcResponses &
+    ExtensionsRpcResponses & {
       "automation/list": AutomationState
       "automation/change": AutomationState
       "computer/status": ComputerUseStatus
