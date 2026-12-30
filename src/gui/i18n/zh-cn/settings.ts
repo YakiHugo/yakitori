@@ -1061,4 +1061,5 @@ export const zhCNSettings = {
   "Working directory: {0}": "工作目录：{0}",
   "Source: {0}": "来源：{0}",
   "{0} (~{1} tokens)": "{0}（约 {1} 个 Token）",
+  "Last 1 year": "近 1 年",
 } as const
