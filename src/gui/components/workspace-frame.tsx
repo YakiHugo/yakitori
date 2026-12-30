@@ -753,6 +753,7 @@ export function WorkspaceFrame({
     return window.yakitoriDesktop?.browser?.onShortcut((action) => {
       if (action === "toggle-workspace") return toggleWorkspace()
       if (useUiOverlayStore.getState().settingsSection !== undefined) return
+      if (action === "search-sessions") return
       if (action === "open-files" && !plugins) return
       if (action === "new-side-chat") openSideEvent()
       else

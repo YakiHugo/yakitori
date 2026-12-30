@@ -437,9 +437,11 @@ test("keeps one new-session draft across projects and engines, opens mixed proje
       .click()
     const search = page.getByRole("dialog", { name: "Search sessions" })
     await search.getByRole("textbox").fill("Archived ACP example")
-    await expect(search.getByText("No matching sessions")).toBeVisible()
-    await search.getByRole("checkbox").check()
-    await search.getByRole("button", { name: /Archived ACP example/ }).click()
+    const archivedResult = search.getByRole("button", {
+      name: /Archived ACP example/,
+    })
+    await expect(archivedResult).toContainText("Archived")
+    await archivedResult.click()
     await page
       .getByRole("button", { name: "Restore conversation", exact: true })
       .click()
