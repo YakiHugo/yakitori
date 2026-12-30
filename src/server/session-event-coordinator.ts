@@ -1,8 +1,15 @@
+import { win32 } from "node:path"
 import { isUserSession } from "./session-navigation.ts"
 import type { AgentThread } from "../core/agent-thread.ts"
-import type { RolloutItem, StoredRolloutItem } from "../core/rollout.ts"
+import type {
+  RolloutItem,
+  StoredRolloutItem,
+  ThreadMetadata,
+} from "../core/rollout.ts"
 import type {
   QuestionOrigin,
+  SessionEvent,
+  SessionPermissionEvent,
   TurnInput,
   TurnInputSubmission,
 } from "../core/session-io.ts"
@@ -13,6 +20,7 @@ import {
 import { AttachmentConflictError } from "../core/rollout-assets.ts"
 import type { InputContent } from "../kernel/index.ts"
 import type { LiveSessionSnapshot } from "../protocol/rpc-methods.ts"
+import { parseUserQuestions } from "../protocol/user-interaction.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import { ActiveTurnDisplay } from "./active-turn-display.ts"
 import { InputQueue } from "./input-queue.ts"
@@ -79,6 +87,140 @@ function isInitialUserInput(
   )
 }
 
+function approvalPreview(action: string, subject?: string): string | undefined {
+  if (!subject) return
+  if (action === "file_change")
+    return subject
+      .split(", ")
+      .map((path) => win32.basename(path))
+      .join(", ")
+  if (action === "network_fetch") return URL.parse(subject)?.hostname
+  // Thread collaboration uses the MCP action with JSON arguments after the
+  // tool name. Other subjects (especially shell commands) can contain secrets.
+  if (action === "mcp_tool") return subject.match(/^[\w./-]+(?=\s|$)/)?.[0]
+}
+
+function sessionNotifications(
+  options: ThreadServerHandlerOptions,
+  thread: AgentThread,
+  metadata: ThreadMetadata,
+  owner: string,
+) {
+  if (!isUserSession(metadata)) return
+  const target = {
+    sessionId: thread.id,
+    ...(owner === thread.id ? {} : { parentSessionId: owner }),
+  }
+  const titled = () => {
+    const title = options.sidebar.title(thread.id) ?? metadata.title
+    return { ...target, ...(title === undefined ? {} : { title }) }
+  }
+  // Only track questions announced by this live actor. Opening or forking a
+  // session must never turn a historical tool result into a new prompt.
+  const questions = new Map<string, string>()
+  const resolved = (requestId: string, turnId: string) =>
+    options.onSessionAttention?.({
+      ...target,
+      kind: "resolved",
+      requestId,
+      turnId,
+    })
+  const resolveQuestions = (id?: string) => {
+    for (const [requestId, turnId] of questions) {
+      if (id !== undefined && id !== requestId) continue
+      questions.delete(requestId)
+      resolved(requestId, turnId)
+    }
+  }
+  return {
+    observeQuestion(item: RolloutItem) {
+      if (
+        item.type === "response_item" &&
+        item.item.item.role === "user" &&
+        item.item.item.context === undefined &&
+        item.item.submissionMetadata?.source !== "runtime"
+      ) {
+        const id = item.item.submissionMetadata?.metadata?.userQuestionId
+        resolveQuestions(typeof id === "string" ? id : undefined)
+      }
+      if (
+        item.type !== "item_completed" ||
+        item.turnId !== thread.activeTurnId ||
+        !("toolCallId" in item.item) ||
+        item.item.name !== "request_user_input_async" ||
+        item.item.error !== undefined ||
+        questions.has(item.item.toolCallId)
+      )
+        return
+      const preview = parseUserQuestions(item.item.output)?.questions[0]?.title
+      if (!preview) return
+      const requestId = item.item.toolCallId
+      questions.set(requestId, item.turnId)
+      options.onSessionAttention?.({
+        ...titled(),
+        kind: "question",
+        turnId: item.turnId,
+        requestId,
+        preview,
+      })
+    },
+    permission(event: SessionPermissionEvent) {
+      const { permissionRequestId: requestId, turnId } = event
+      if (event.type === "permission.resolved") {
+        resolved(requestId, turnId)
+        return
+      }
+      if (
+        options.listPendingPermissions &&
+        !options
+          .listPendingPermissions(thread.id)
+          .some((request) => request.permissionRequestId === requestId)
+      )
+        return
+      const preview = approvalPreview(event.action, event.subject)
+      options.onSessionAttention?.({
+        ...titled(),
+        kind: "approval",
+        requestId,
+        turnId,
+        action: event.action,
+        ...(preview ? { preview } : {}),
+      })
+    },
+    finish(
+      event: Extract<
+        SessionEvent,
+        { type: "turn.completed" | "turn.failed" | "turn.interrupted" }
+      >,
+    ) {
+      resolveQuestions()
+      if (event.input.executionPolicy?.automationAccess) return
+      const turnId = event.input.submissionId
+      if (event.type === "turn.failed") {
+        options.onSessionAttention?.({
+          ...titled(),
+          kind: "failed",
+          turnId,
+          preview: event.error.message,
+        })
+      } else if (
+        event.type === "turn.completed" &&
+        options.goals?.read(thread.id)?.status !== "active" &&
+        (thread.activeTurnId === undefined || thread.activeTurnId === turnId)
+      ) {
+        options.onRootTurnCompleted?.({
+          ...titled(),
+          turnId,
+          ...(event.completedText ? { preview: event.completedText } : {}),
+          ...(event.completion?.reason
+            ? { reason: event.completion.reason }
+            : {}),
+        })
+      }
+    },
+  }
+}
+
 export function createSessionEventCoordinator(
   options: ThreadServerHandlerOptions,
 ) {
@@ -128,23 +270,24 @@ export function createSessionEventCoordinator(
     threadId: string,
     append: import("../core/thread-store.ts").RolloutAppend,
     publication: RolloutPublication,
-  ): Promise<void> {
+  ): Promise<readonly StoredRolloutItem[]> {
     // A fork response can publish a replay before this pump consumes its
     // queued receipts. Side effects must still process each receipt once.
     const after = publication.processedThrough
-    let records = append.records.filter((record) => {
+    const appended = append.records.filter((record) => {
       const seq = hostSeq(record)
       return seq > after && seq <= append.throughSeq
     })
     // Auxiliary writers or a failed delivery can leave a gap. Replay only
     // then; ordinary Session appends already carry their persisted records.
+    let records = appended
     const first = records[0]
     if (
       append.throughSeq > after &&
       (first === undefined || hostSeq(first) !== after + 1)
     ) {
       const stored = await options.store.readThread(threadId)
-      if (stored === undefined) return
+      if (stored === undefined) return []
       const replayed = stored.rollout.filter(
         (record) =>
           hostSeq(record) > after && hostSeq(record) <= append.throughSeq,
@@ -157,7 +300,7 @@ export function createSessionEventCoordinator(
         ).values(),
       ].sort((left, right) => left.seq - right.seq)
     }
-    if (records.length === 0) return
+    if (records.length === 0) return []
     if (records.some((record, index) => hostSeq(record) !== after + index + 1))
       throw new Error("Rollout publication contains a sequence gap.")
     publication.activeDisplay.append(records)
@@ -187,6 +330,7 @@ export function createSessionEventCoordinator(
       }
       if (record.item.type === "turn_completed") {
         const requestId = record.item.turnId
+        options.onTurnRecorded?.(threadId, requestId)
         const key = `${threadId}\0${requestId}`
         const draft = pendingInitialDrafts.get(key)
         pendingInitialDrafts.delete(key)
@@ -244,6 +388,8 @@ export function createSessionEventCoordinator(
       for (const content of draft)
         void discardAdmittedDraftAttachments(threadId, requestId, content)
     }
+    // Replayed gap records restore the transcript but must not post alerts.
+    return appended
   }
 
   // Name an untitled conversation once, from its first user input, when the
@@ -299,6 +445,12 @@ export function createSessionEventCoordinator(
           ? (installed.metadata.parentThreadId ?? thread.id)
           : thread.id
       navigationOwners.set(thread, owner)
+      const notices = sessionNotifications(
+        options,
+        thread,
+        installed.metadata,
+        owner,
+      )
       const initialTurnId = installed.activeTurnId
       const publication = {
         activeDisplay,
@@ -333,8 +485,9 @@ export function createSessionEventCoordinator(
           if (event === undefined) break
           if (event.type === "rollout.appended") {
             presentation.flush()
+            let appended: readonly StoredRolloutItem[]
             try {
-              await publishNewRollout(thread.id, event, publication)
+              appended = await publishNewRollout(thread.id, event, publication)
             } catch (error) {
               reportOperationalFailure(reporter, {
                 component: "thread-event-pump",
@@ -355,12 +508,17 @@ export function createSessionEventCoordinator(
                 }`,
                 createdAt: new Date().toISOString(),
               })
+              continue
             }
+            for (const record of appended)
+              if (record.threadId === thread.id)
+                notices?.observeQuestion(record.item)
             continue
           }
           presentation.publish(event)
           if (event.type === "permission") {
             options.notifySidebarChanged?.(owner)
+            notices?.permission(event.event)
           }
           if (
             event.type === "turn.completed" ||
@@ -368,27 +526,7 @@ export function createSessionEventCoordinator(
             event.type === "turn.interrupted"
           ) {
             publication.activeDisplay.finish(event.input.submissionId)
-            if (event.type === "turn.completed") {
-              const snapshot = thread.snapshot()
-              if (
-                isUserSession(snapshot.metadata) &&
-                options.goals?.read(event.threadId)?.status !== "active" &&
-                (snapshot.activeTurnId === undefined ||
-                  snapshot.activeTurnId === event.input.submissionId)
-              ) {
-                const title =
-                  owner === thread.id
-                    ? snapshot.metadata.title
-                    : ((await options.sidebar.presentation(thread.id)).title ??
-                      snapshot.metadata.title)
-                options.onRootTurnCompleted?.({
-                  sessionId: event.threadId,
-                  turnId: event.input.submissionId,
-                  ...(owner === thread.id ? {} : { parentSessionId: owner }),
-                  ...(title === undefined ? {} : { title }),
-                })
-              }
-            }
+            notices?.finish(event)
           }
         }
         presentation.flush()

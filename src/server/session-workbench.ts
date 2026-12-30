@@ -55,10 +55,13 @@ function readExternalRows(
   limit: number,
 ) {
   const values: Record<string, SQLInputValue> = {
-    archived: Number(filter.archived === true),
     limit,
   }
-  const conditions = ["coalesce(e.archived,0)=$archived"]
+  const conditions: string[] = []
+  if (filter.archived !== undefined) {
+    values.archived = Number(filter.archived)
+    conditions.push("coalesce(e.archived,0)=$archived")
+  }
   if (filter.sectionId === null) conditions.push("e.section_id IS NULL")
   if (typeof filter.sectionId === "string") {
     values.section = filter.sectionId
@@ -107,9 +110,10 @@ function readExternalRows(
       : `CASE WHEN external_literal_match(e.title,$term) THEN e.title ELSE ${body} END`
     conditions.push("matched_text IS NOT NULL")
   }
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
   const rows = db
     .prepare(`SELECT e.*, ${match} AS matched_text FROM (${externalCatalogSql}) e
-    WHERE ${conditions.join(" AND ")}
+    ${where}
     ORDER BY ${ordered ? "e.section_position IS NULL,e.section_position,CASE WHEN e.section_position IS NOT NULL THEN e.id END," : ""}
       ${time} DESC,e.id DESC LIMIT $limit`)
     .all(values)
@@ -236,7 +240,7 @@ export async function searchSessions(
   const { cursor, ...filters } = request
   const resource = JSON.stringify([
     "sessions",
-    request.archived,
+    request.archived ?? null,
     request.toolActivity,
   ])
   const key = [resource, request.searchTerm, request.limit] as const

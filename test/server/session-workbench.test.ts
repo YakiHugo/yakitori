@@ -331,7 +331,11 @@ it("searches the displayed title and authored text of archived sessions without 
     "micro",
   )
   append(id, chunk("scope"))
-  expect((await search("microscope")).data).toEqual([])
+  expect((await search("microscope", { archived: false })).data).toEqual([])
+  expect((await search("microscope")).data[0]).toMatchObject({
+    session: { id, archived: true },
+    snippet: "microscope",
+  })
   expect(
     (await search("MICROSCOPE", { archived: true })).data[0]?.snippet,
   ).toBe("microscope")

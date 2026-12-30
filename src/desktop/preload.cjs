@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
         ipcRenderer.removeListener("yakitori:notification-open", handler)
     },
     permission: () => ipcRenderer.invoke("yakitori:notification-permission"),
+    dismiss: (key) => ipcRenderer.send("yakitori:notification-dismiss", key),
     show: (input) => ipcRenderer.invoke("yakitori:notification-show", input),
   },
   writeClipboardText(text) {

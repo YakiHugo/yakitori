@@ -1,3 +1,4 @@
+import { deepFreeze } from "../kernel/deep-freeze.ts"
 import type {
   FileObservation,
   JsonObject,
@@ -10,6 +11,7 @@ import type {
   HistoryOutputBudget,
   ModelContextSettings,
   ResponseItemEnvelope,
+  RolloutItem,
   StoredThread,
 } from "./rollout.ts"
 import { transcriptRecords } from "./thread-status.ts"
@@ -26,6 +28,54 @@ export type ContextSnapshot = Readonly<{
   history: readonly ResponseItemEnvelope[]
   worldStateBaseline?: JsonObject
 }>
+
+export type InheritedTokenAnchor = Readonly<{
+  messageIndex: number
+  provider: string
+  model: string
+  historyAnchorTokens?: number
+  autoCompactPrefillTokens?: number
+  autoCompactPrefillEstimated?: boolean
+}>
+
+// Resolve against only the retained parent messages, never a later child
+// message. Side chats choose their target at preflight; agents know it at fork.
+export function inheritedTokenAnchor(
+  snapshot: ContextSnapshot,
+  retainedLength: number,
+  target?: ModelContextSettings,
+): InheritedTokenAnchor | undefined {
+  const {
+    contextTokenHistoryAnchorItemId: id,
+    contextTokenHistoryAnchorTokens: historyAnchorTokens,
+    contextTokenProvider: provider,
+    contextTokenModel: model,
+    autoCompactPrefillTokens,
+    autoCompactPrefillEstimated,
+  } = snapshot
+  if (
+    snapshot.activeContextTokens === undefined ||
+    id === undefined ||
+    provider === undefined ||
+    model === undefined ||
+    (target && (target.provider !== provider || target.model !== model))
+  )
+    return undefined
+  const messageIndex = snapshot.history.findIndex((entry) => entry.id === id)
+  if (messageIndex < 0 || messageIndex >= retainedLength) return undefined
+  return {
+    messageIndex,
+    provider,
+    model,
+    ...(historyAnchorTokens === undefined ? {} : { historyAnchorTokens }),
+    ...(autoCompactPrefillTokens === undefined
+      ? {}
+      : { autoCompactPrefillTokens }),
+    ...(autoCompactPrefillEstimated
+      ? { autoCompactPrefillEstimated: true }
+      : {}),
+  }
+}
 
 // SessionState owns model-visible history. Rollout storage reconstructs this
 // value on resume but never defines what transient Session state may exist.
@@ -56,7 +106,7 @@ export class ContextManager {
       snapshot.contextTokenHistoryAnchorTokens
     this.#contextTokenProvider = snapshot.contextTokenProvider
     this.#contextTokenModel = snapshot.contextTokenModel
-    this.#history = structuredClone([...snapshot.history])
+    this.#history = structuredClone(snapshot.history).map(deepFreeze)
     this.#worldStateBaseline =
       snapshot.worldStateBaseline === undefined
         ? undefined
@@ -73,13 +123,8 @@ export class ContextManager {
     let history: ResponseItemEnvelope[] = []
     let inheritedLength = 0
     let worldStateBaseline: JsonObject | undefined
-    let activeContextTokens: number | undefined
-    let autoCompactPrefillTokens: number | undefined
-    let autoCompactPrefillEstimated = false
-    let contextTokenHistoryAnchorItemId: string | undefined
-    let contextTokenHistoryAnchorTokens: number | undefined
-    let contextTokenProvider: string | undefined
-    let contextTokenModel: string | undefined
+    let count: Extract<RolloutItem, { type: "token_count" }> | undefined
+    let inheritedCount = false
     let previousModel: ModelContextSettings | undefined
     for (const record of thread.rollout) {
       const item = record.item
@@ -91,23 +136,13 @@ export class ContextManager {
       } else if (item.type === "compacted") {
         // A child checkpoint already contains the exact retained prefix.
         inheritedLength = 0
-        activeContextTokens = undefined
-        autoCompactPrefillTokens = undefined
-        autoCompactPrefillEstimated = false
-        contextTokenHistoryAnchorItemId = undefined
-        contextTokenHistoryAnchorTokens = undefined
-        contextTokenProvider = undefined
-        contextTokenModel = undefined
+        count = undefined
+        inheritedCount = false
         history = item.replacement.map(projectHistoryItem)
         worldStateBaseline = undefined
       } else if (item.type === "token_count") {
-        activeContextTokens = item.activeContextTokens
-        autoCompactPrefillTokens = item.autoCompactPrefillTokens
-        autoCompactPrefillEstimated = item.autoCompactPrefillEstimated ?? false
-        contextTokenHistoryAnchorItemId = item.historyAnchorItemId
-        contextTokenHistoryAnchorTokens = item.historyAnchorTokens
-        contextTokenProvider = item.provider
-        contextTokenModel = item.model
+        count = item
+        inheritedCount = record.seq < inherited
       } else if (item.type === "world_state" && record.seq >= inherited) {
         if (item.full) {
           worldStateBaseline = structuredClone(item.state)
@@ -123,34 +158,45 @@ export class ContextManager {
     // Replay checkpoints and tool projections exactly as for an ordinary fork.
     // Only the surviving parent messages need the read-only boundary.
     if (inheritedLength > 0) {
-      history = [
-        ...frozenParentReferences(
-          history.slice(0, inheritedLength),
-          thread.rollout.filter((entry) => entry.seq < inherited),
-        ),
-        ...history.slice(inheritedLength),
-      ]
+      const retained = frozenParentReferences(
+        history.slice(0, inheritedLength),
+        thread.rollout.filter((entry) => entry.seq < inherited),
+      )
+      history = [...retained, ...history.slice(inheritedLength)]
+      inheritedLength = retained.length
     }
-    return new ContextManager({
+    const base = {
+      history,
       ...(previousModel === undefined ? {} : { previousModel }),
-      ...(activeContextTokens === undefined ? {} : { activeContextTokens }),
-      ...(autoCompactPrefillTokens === undefined
+      ...(worldStateBaseline === undefined ? {} : { worldStateBaseline }),
+      ...(count === undefined
         ? {}
-        : { autoCompactPrefillTokens }),
-      ...(autoCompactPrefillEstimated
+        : { activeContextTokens: count.activeContextTokens }),
+    }
+    if (!count) return new ContextManager(base)
+    const snapshot: ContextSnapshot = {
+      ...base,
+      ...(count.autoCompactPrefillTokens === undefined
+        ? {}
+        : { autoCompactPrefillTokens: count.autoCompactPrefillTokens }),
+      ...(count.autoCompactPrefillEstimated
         ? { autoCompactPrefillEstimated: true }
         : {}),
-      ...(contextTokenHistoryAnchorItemId === undefined
+      ...(count.historyAnchorItemId === undefined
         ? {}
-        : { contextTokenHistoryAnchorItemId }),
-      ...(contextTokenHistoryAnchorTokens === undefined
+        : { contextTokenHistoryAnchorItemId: count.historyAnchorItemId }),
+      ...(count.historyAnchorTokens === undefined
         ? {}
-        : { contextTokenHistoryAnchorTokens }),
-      ...(contextTokenProvider === undefined ? {} : { contextTokenProvider }),
-      ...(contextTokenModel === undefined ? {} : { contextTokenModel }),
-      history,
-      ...(worldStateBaseline === undefined ? {} : { worldStateBaseline }),
-    })
+        : { contextTokenHistoryAnchorTokens: count.historyAnchorTokens }),
+      ...(count.provider === undefined
+        ? {}
+        : { contextTokenProvider: count.provider }),
+      ...(count.model === undefined ? {} : { contextTokenModel: count.model }),
+    }
+    // Keep the displayed total but discard orphaned prefill and calibration.
+    if (inheritedCount && !inheritedTokenAnchor(snapshot, inheritedLength))
+      return new ContextManager(base)
+    return new ContextManager(snapshot)
   }
 
   get lastItemId(): string | undefined {
@@ -161,7 +207,7 @@ export class ContextManager {
     return new Set(this.#history.map(({ id }) => id))
   }
 
-  snapshot(): ContextSnapshot {
+  snapshot(mode: "copy" | "execution" = "copy"): ContextSnapshot {
     return {
       ...(this.#previousModel === undefined
         ? {}
@@ -193,7 +239,12 @@ export class ContextManager {
       ...(this.#contextTokenModel === undefined
         ? {}
         : { contextTokenModel: this.#contextTokenModel }),
-      history: structuredClone(this.#history),
+      // Appends and tool projections replace slots. A new array of immutable
+      // entries keeps in-flight requests stable even when a result is revised.
+      history:
+        mode === "execution"
+          ? this.#history.slice()
+          : structuredClone(this.#history),
       ...(this.#worldStateBaseline === undefined
         ? {}
         : { worldStateBaseline: structuredClone(this.#worldStateBaseline) }),
@@ -252,12 +303,16 @@ export class ContextManager {
       (identityChanged ||
         this.#autoCompactPrefillTokens === undefined ||
         (this.#autoCompactPrefillEstimated && input.estimatedPrefill !== true))
+    // A capacity-only update during a model change cannot calibrate the new
+    // model. Wait for its first input measurement.
     const autoCompactPrefillTokens = replacePrefill
       ? input.inputTokens
-      : this.#autoCompactPrefillTokens
+      : identityChanged
+        ? undefined
+        : this.#autoCompactPrefillTokens
     const autoCompactPrefillEstimated = replacePrefill
       ? input.estimatedPrefill === true
-      : this.#autoCompactPrefillEstimated
+      : !identityChanged && this.#autoCompactPrefillEstimated
     return {
       activeContextTokens: input.activeContextTokens,
       ...(autoCompactPrefillTokens === undefined
@@ -370,7 +425,12 @@ const HISTORY_TRUNCATION_MARKER = "[Output truncated.]"
 function projectHistoryItem(
   envelope: ResponseItemEnvelope,
 ): ResponseItemEnvelope {
-  const copied = structuredClone(envelope)
+  return deepFreeze(projectOwnedHistoryItem(structuredClone(envelope)))
+}
+
+function projectOwnedHistoryItem(
+  copied: ResponseItemEnvelope,
+): ResponseItemEnvelope {
   if (
     copied.submissionMetadata?.source === "agent" &&
     copied.submissionMetadata.purpose === "message" &&

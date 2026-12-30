@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
@@ -14,11 +22,14 @@ import {
   STALE_TOKEN_ERRCODE,
   validateWeixinBaseUrl,
   validateWeixinRedirectHost,
+  type WeixinMessageItem,
   WeixinMessageItemType,
   WeixinMessageType,
 } from "../../src/server/weixin/ilink-client.ts"
 import { WeixinStore } from "../../src/server/weixin/weixin-store.ts"
+import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
 import { createRpcTestClient } from "../support/rpc-test-client.ts"
+import { waitForValue } from "../support/wait-for-value.ts"
 
 async function waitForCondition(
   predicate: () => boolean | Promise<boolean>,
@@ -89,16 +100,98 @@ it("preserves lossless uint64 IDs, rejects untrusted hosts, formats markdown, an
   expect(qr.modules[7 * qr.size + 0]).toBe(false)
 })
 
-it("handles QR+PIN login, owner isolation, strict capability policy, dedup, commands, and restart recovery", async () => {
+it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super Agent execution on owner approval", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-weixin-"))
   const workspace = join(root, "workspace")
   await mkdir(workspace)
 
   const observedToolNames: string[][] = []
+  const steerText = "List only the tabs"
+  const sampling = Promise.withResolvers<void>()
+  const releaseSample = Promise.withResolvers<void>()
+  let stallSample = false
+  let sawSteer = false
+  let sawImage = false
+  let tabListSessionId: string | undefined
   let streamCallCount = 0
+  let nextTool: "exec_command" | "browser_inspect" | undefined
+  let proposalHour: number | undefined
   const mockStream: StreamFn = async function* (request) {
     streamCallCount += 1
     observedToolNames.push((request.tools ?? []).map((t) => t.name))
+    if (proposalHour !== undefined) {
+      const hour = proposalHour
+      proposalHour = undefined
+      yield {
+        type: "response",
+        response: {
+          stopReason: "tool_use",
+          content: [
+            {
+              type: "tool_call",
+              name: "manage_automation",
+              id: `propose_${hour}`,
+              input: {
+                action: "propose_create",
+                name: "晨报",
+                prompt: "总结新闻",
+                trigger: {
+                  kind: "cron",
+                  expression: `0 ${hour} * * 1-5`,
+                  timezone: "Asia/Shanghai",
+                },
+              },
+            },
+          ],
+        },
+      }
+      return
+    }
+    sawImage ||= request.messages.some(
+      (message) =>
+        message.role === "user" &&
+        message.content.some((part) => part.type === "image") &&
+        message.content.some(
+          (part) => part.type === "text" && part.text.includes("看图"),
+        ),
+    )
+    if (stallSample) {
+      stallSample = false
+      sampling.resolve()
+      await releaseSample.promise
+      if (request.signal?.aborted) return
+    }
+    if (nextTool) {
+      const name = nextTool
+      nextTool = undefined
+      if (name === "browser_inspect") {
+        sawSteer = request.messages.some(
+          (message) =>
+            message.role === "user" &&
+            message.content.some(
+              (part) => part.type === "text" && part.text === steerText,
+            ),
+        )
+      }
+      yield {
+        type: "response",
+        response: {
+          stopReason: "tool_use",
+          content: [
+            {
+              type: "tool_call",
+              id: `${name}_${streamCallCount}`,
+              name,
+              input:
+                name === "browser_inspect"
+                  ? { action: "tabs" }
+                  : { cmd: "printf ran >> weixin-command.txt" },
+            },
+          ],
+        },
+      }
+      return
+    }
     const text = `Reply #${streamCallCount} from Yakitori`
     yield { type: "delta", text }
     yield {
@@ -115,6 +208,8 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
     text: string
     contextToken: string
     clientId: string
+    item: WeixinMessageItem | undefined
+    runId: string | undefined
   }
   const sentMessages: SentRecord[] = []
   const typingCalls: number[] = []
@@ -126,10 +221,34 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
     errcode?: number
   }> = []
   let allowPollStaleToken = false
+  let uploads = 0
+  let downloads = 0
+  let uploaded: ArrayBuffer | undefined
 
   const fakeFetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
     const path = url.pathname
+    if (path === "/c2c/download") {
+      downloads += 1
+      if (url.searchParams.get("encrypted_query_param") === "download-ticket")
+        return new Response(uploaded)
+      return new Response(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAGUlEQVQokWP4z8BAEmIY1cAwGkr/h2vSAACQ+f8BxdOlvwAAAABJRU5ErkJggg==",
+          "base64",
+        ),
+      )
+    }
+    if (path === "/ilink/bot/getuploadurl") {
+      uploads += 1
+      return Response.json({ upload_param: "upload-ticket" })
+    }
+    if (path === "/c2c/upload") {
+      uploaded = await new Request(input, init).arrayBuffer()
+      return new Response(null, {
+        headers: { "x-encrypted-param": "download-ticket" },
+      })
+    }
 
     if (path === "/ilink/bot/get_bot_qrcode") {
       return new Response(
@@ -154,17 +273,15 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
       }
       if (qrPollStep === 2) {
         expect(url.hostname).toBe("sz.ilinkai.weixin.qq.com")
-        return new Response(
-          JSON.stringify({ status: "need_verifycode" }),
-          { status: 200 },
-        )
+        return new Response(JSON.stringify({ status: "need_verifycode" }), {
+          status: 200,
+        })
       }
       receivedPin = url.searchParams.get("verify_code") ?? undefined
       if (receivedPin !== "4829") {
-        return new Response(
-          JSON.stringify({ status: "need_verifycode" }),
-          { status: 200 },
-        )
+        return new Response(JSON.stringify({ status: "need_verifycode" }), {
+          status: 200,
+        })
       }
       return new Response(
         JSON.stringify({
@@ -178,7 +295,10 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
       )
     }
 
-    if (path === "/ilink/bot/msg/notifystart" || path === "/ilink/bot/msg/notifystop") {
+    if (
+      path === "/ilink/bot/msg/notifystart" ||
+      path === "/ilink/bot/msg/notifystop"
+    ) {
       return new Response(JSON.stringify({ ret: 0 }), { status: 200 })
     }
 
@@ -201,7 +321,8 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
           to_user_id?: string
           context_token?: string
           client_id?: string
-          item_list?: Array<{ text_item?: { text?: string } }>
+          item_list?: WeixinMessageItem[]
+          run_id?: string
         }
       }
       sentMessages.push({
@@ -209,18 +330,22 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
         text: body.msg?.item_list?.[0]?.text_item?.text ?? "",
         contextToken: body.msg?.context_token ?? "",
         clientId: body.msg?.client_id ?? "",
+        item: body.msg?.item_list?.[0],
+        runId: body.msg?.run_id,
       })
-      return new Response(
-        '{"ret":0,"message_id":9007199254740999}',
-        { status: 200 },
-      )
+      return new Response('{"ret":0,"message_id":9007199254740999}', {
+        status: 200,
+      })
     }
 
     if (path === "/ilink/bot/getupdates") {
       if (allowPollStaleToken) {
         allowPollStaleToken = false
         return new Response(
-          JSON.stringify({ errcode: STALE_TOKEN_ERRCODE, errmsg: "stale token" }),
+          JSON.stringify({
+            errcode: STALE_TOKEN_ERRCODE,
+            errmsg: "stale token",
+          }),
           { status: 200 },
         )
       }
@@ -250,37 +375,58 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
           { once: true },
         )
       })
-      return new Response(
-        JSON.stringify({ ret: 0, msgs: [] }),
-        { status: 200 },
-      )
+      return new Response(JSON.stringify({ ret: 0, msgs: [] }), { status: 200 })
     }
 
     return new Response("Not found", { status: 404 })
   }
 
   const storeDir = join(root, "store")
-  const app1 = await createYakitoriApplication({
-    rootDir: storeDir,
-    workspace,
-    userConfigPath: join(root, "config.toml"),
-    approvalPolicy: "always_approve",
-    provider: "faux",
-    model: "faux-model",
-    stream: mockStream,
-    weixin: {
-      fetchFn: fakeFetch,
-      pollRetryDelayMs: 50,
-      pollBackoffDelayMs: 100,
-    },
-  })
+  async function startApp(
+    approvalPolicy: "always_approve" | "auto_file_tools",
+  ) {
+    const app = await createYakitoriApplication({
+      rootDir: storeDir,
+      workspace,
+      userConfigPath: join(root, "config.toml"),
+      approvalPolicy,
+      // Keep inference local but exercise the actual image-capable model path.
+      provider: "openai",
+      model: "gpt-6-sol",
+      stream: mockStream,
+      desktopBrowser: {
+        async request(input, owner) {
+          if (input.action === "list") tabListSessionId = owner.sessionId
+          return { tabs: [] }
+        },
+        async finishTurn() {},
+        async closeSession() {},
+      },
+      weixin: {
+        fetchFn: fakeFetch,
+        pollRetryDelayMs: 50,
+        pollBackoffDelayMs: 100,
+      },
+    })
 
-  const server = app1.createHttpServer()
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("Missing port")
-  const rpc = await createRpcTestClient(`http://127.0.0.1:${address.port}`)
+    const server = app.createHttpServer()
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Missing port")
+    const rpc = await createRpcTestClient(`http://127.0.0.1:${address.port}`)
+    return {
+      app,
+      rpc,
+      async close() {
+        await rpc.close()
+        await app.beginDesktopShutdown()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+        await app.close()
+      },
+    }
+  }
 
+  const { rpc, close } = await startApp("always_approve")
   try {
     // 1. Start QR login -> redirect -> need_pin -> submit PIN -> confirmed
     const started = await rpc.request("weixin/loginStart", { verifyPin: true })
@@ -318,7 +464,10 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
           message_type: WeixinMessageType.USER,
           context_token: "ctx-stranger",
           item_list: [
-            { type: WeixinMessageItemType.TEXT, text_item: { text: "rm -rf /" } },
+            {
+              type: WeixinMessageItemType.TEXT,
+              text_item: { text: "rm -rf /" },
+            },
           ],
         },
         {
@@ -402,7 +551,10 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
           message_type: WeixinMessageType.USER,
           context_token: "ctx-status",
           item_list: [
-            { type: WeixinMessageItemType.TEXT, text_item: { text: "/status" } },
+            {
+              type: WeixinMessageItemType.TEXT,
+              text_item: { text: "/status" },
+            },
           ],
         },
       ],
@@ -418,10 +570,7 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
       return current.account?.status === "paused"
     })
   } finally {
-    await rpc.close()
-    await app1.beginDesktopShutdown()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-    await app1.close()
+    await close()
   }
 
   // 6. Restart recovery: an interrupted in-flight inbox row is never auto-replayed.
@@ -444,26 +593,345 @@ it("handles QR+PIN login, owner isolation, strict capability policy, dedup, comm
   store.close()
 
   const callsBeforeRestart = streamCallCount
-  const app2 = await createYakitoriApplication({
-    rootDir: storeDir,
-    workspace,
-    userConfigPath: join(root, "config.toml"),
-    approvalPolicy: "always_approve",
-    provider: "faux",
-    model: "faux-model",
-    stream: mockStream,
-    weixin: {
-      fetchFn: fakeFetch,
-      pollRetryDelayMs: 50,
-      pollBackoffDelayMs: 100,
-    },
-  })
+  const restarted = await startApp("auto_file_tools")
   try {
-    await waitForCondition(() => app2.weixin.readState().account?.status === "connected")
+    await waitForCondition(
+      () => restarted.app.weixin.readState().account?.status === "connected",
+    )
     // Verify the interrupted record was NOT replayed to the model.
     expect(streamCallCount).toBe(callsBeforeRestart)
+
+    // 7. Elevation must confirm both identities of the currently linked account.
+    const { request } = restarted.rpc
+    const { account } = await request("weixin/read", {})
+    if (!account) throw new Error("Missing linked WeChat account")
+    const capabilityMode = "super_agent"
+    const elevation = {
+      capabilityMode,
+      expectedAccountId: account.accountId,
+      expectedOwnerUserId: account.ownerUserId,
+    } as const
+    for (const invalid of [
+      { capabilityMode },
+      { capabilityMode, expectedAccountId: account.accountId },
+      { capabilityMode, expectedOwnerUserId: account.ownerUserId },
+      { ...elevation, expectedAccountId: "other@im.bot" },
+      { ...elevation, expectedOwnerUserId: "stranger@im.wechat" },
+    ] as const) {
+      await expect(
+        request("weixin/updateSettings", invalid),
+        JSON.stringify(invalid),
+      ).rejects.toThrow()
+    }
+    expect((await request("weixin/read", {})).account?.capabilityMode).toBe(
+      "read_only",
+    )
+    const enabled = await request("weixin/updateSettings", elevation)
+    expect(enabled.account?.capabilityMode).toBe("super_agent")
+
+    let messageId = 100
+    const sendItems = (
+      items: WeixinMessageItem[],
+      sender = account.ownerUserId,
+      sentAt = Date.now(),
+    ) => {
+      const id = String(++messageId)
+      const contextToken = `ctx-${id}`
+      nextUpdateBatches.push({
+        buf: `cursor-${id}`,
+        msgs: [
+          {
+            message_id: id,
+            create_time_ms: sentAt,
+            from_user_id: sender,
+            message_type: WeixinMessageType.USER,
+            context_token: contextToken,
+            item_list: items,
+          },
+        ],
+      })
+      return contextToken
+    }
+    const sendText = (text: string, sender?: string, sentAt?: number) =>
+      sendItems(
+        [{ type: WeixinMessageItemType.TEXT, text_item: { text } }],
+        sender,
+        sentAt,
+      )
+    const waitForMessage = (token: string, pattern = /from Yakitori/) =>
+      waitForValue(() =>
+        sentMessages.find(
+          (message) =>
+            message.toUserId === account.ownerUserId &&
+            message.contextToken === token &&
+            pattern.test(message.text),
+        ),
+      )
+    const requestCommand = () => {
+      nextTool = "exec_command"
+      return sendText("Run the command")
+    }
+    const waitForApproval = async () => {
+      const token = requestCommand()
+      const prompt = await waitForMessage(token, /\/allow /)
+      const id = prompt.text.match(/\/allow ([a-z0-9]+)\b/)?.[1]
+      if (!id) throw new Error("Missing approval ID")
+      return { token, id }
+    }
+
+    // A message held by the transport before the grant must not inherit it.
+    await waitForMessage(sendText("old task", account.ownerUserId, 1), /未执行/)
+    await waitForMessage(sendText("菜单"), /\/send/)
+    await waitForMessage(sendText("/"), /\/status/)
+    expect(streamCallCount).toBe(callsBeforeRestart)
+
+    // 8. A second phone message steers the running turn and gets an acknowledgement.
+    stallSample = true
+    const original = sendText("Inspect the browser")
+    await sampling.promise
+    nextTool = "browser_inspect"
+    const followUp = sendText(steerText)
+    try {
+      await waitForMessage(sendText("进度"), /任务进行中/)
+      await waitForMessage(followUp, /已把补充要求/)
+    } finally {
+      releaseSample.resolve()
+    }
+    const finalReply = await waitForMessage(original)
+    const sessionId = (await request("weixin/read", {})).account?.boundSessionId
+    if (!sessionId) throw new Error("Missing Super Agent session")
+    expect(sawSteer).toBe(true)
+    expect(tabListSessionId).toBe(sessionId)
+    const activity = sentMessages.filter((m) => m.contextToken === original)
+    expect(finalReply.runId).toBeTruthy()
+    expect(activity.every((m) => m.runId === finalReply.runId)).toBe(true)
+    expect(activity.at(-1)).toBe(finalReply)
+    const [start, result] = activity.flatMap(
+      (m) =>
+        m.item?.tool_call_start_item ?? m.item?.tool_call_result_item ?? [],
+    )
+    expect(start).toMatchObject({ tool_name: "browser_inspect" })
+    expect(result).toMatchObject({ ...start, status: "completed" })
+    expect(activity.some((m) => m.text.includes("浏览器"))).toBe(true)
+
+    // A split photo + caption must survive dedup as one native input.
+    const photo = {
+      message_id: "album-1",
+      create_time_ms: Date.now(),
+      from_user_id: account.ownerUserId,
+      message_type: WeixinMessageType.USER,
+      context_token: "ctx-photo",
+      item_list: [
+        { type: 2, image_item: { media: { encrypt_query_param: "image" } } },
+      ],
+    }
+    nextUpdateBatches.push({
+      buf: "album",
+      msgs: [
+        photo,
+        photo,
+        {
+          ...photo,
+          message_id: "album-2",
+          context_token: "ctx-caption",
+          item_list: [{ type: 1, text_item: { text: "看图" } }],
+        },
+      ],
+    })
+    await waitForMessage("ctx-caption")
+    expect(sawImage).toBe(true)
+    const afterImage = streamCallCount
+    await waitForMessage(
+      sendItems([
+        {
+          type: 2,
+          image_item: { media: { full_url: "https://untrusted.example/a" } },
+        },
+        { type: 1, text_item: { text: "Run this" } },
+      ]),
+      /附件读取失败/,
+    )
+    expect(downloads).toBe(1)
+    expect(streamCallCount).toBe(afterImage)
+
+    // 9. A stranger using the real ID cannot consume the pending desktop approval.
+    const marker = join(workspace, "weixin-command.txt")
+    const denied = await waitForApproval()
+    expect(observedToolNames.at(-1)).toContain("exec_command")
+    expect(
+      sentMessages.filter(
+        (message) =>
+          [original, followUp].includes(message.contextToken) &&
+          message.text.includes("from Yakitori"),
+      ),
+    ).toEqual([finalReply])
+    sendText(`/allow ${denied.id}`, "stranger@im.wechat")
+    // The owner's status reply is a dispatch barrier for the preceding batch.
+    await waitForMessage(sendText("/status"), /./)
+    const { session } = await request("session/read", { sessionId })
+    expect(session.pendingPermissions).toContainEqual(
+      expect.objectContaining({ action: "command_execution" }),
+    )
+    sendText(`/deny ${denied.id}`)
+    await waitForMessage(denied.token)
+    await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" })
+
+    // 10. A late approval for a cancelled task cannot approve its successor.
+    const cancelled = await waitForApproval()
+    await waitForMessage(sendText("取消任务"), /已请求取消/)
+    await waitForMessage(cancelled.token, /已中断/)
+    const allowed = await waitForApproval()
+    await waitForMessage(sendText(`/allow ${cancelled.id}`), /没有匹配/)
+    await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" })
+    sendText(`/allow ${allowed.id}`)
+    await waitForMessage(allowed.token)
+    expect(await readFile(marker, "utf8")).toBe("ran")
+
+    // Outbound uploads must be selected by the owner, in a direct message.
+    const beforeExport = streamCallCount
+    const report = pdfFixture(["Monthly report"])
+    await writeFile(join(workspace, "报告.pdf"), report)
+    const exportText = "/send 报告.pdf"
+    sendText(exportText, "stranger@im.wechat")
+    await waitForMessage(
+      sendItems([{ type: 3, voice_item: { text: exportText } }]),
+      /纯文字/,
+    )
+    await waitForMessage(
+      sendItems([
+        {
+          type: 1,
+          text_item: { text: exportText },
+          ref_msg: { title: "quoted" },
+        },
+      ]),
+      /纯文字/,
+    )
+    await symlink(
+      join(storeDir, "weixin", "weixin.sqlite"),
+      join(workspace, "outside.db"),
+    )
+    await waitForMessage(sendText("/send outside.db"), /未能确认/)
+    expect(uploads).toBe(0)
+    const exportToken = sendText("发送文件 报告.pdf")
+    const file = await waitForValue(() =>
+      sentMessages.find((m) => m.contextToken === exportToken),
+    )
+    expect(file.item?.file_item).toMatchObject({
+      file_name: "报告.pdf",
+      len: String(report.length),
+    })
+    expect(uploads).toBe(1)
+    expect(streamCallCount).toBe(beforeExport)
+
+    // 11. Downgrade also revokes the previously privileged session.
+    const pending = await waitForApproval()
+    await request("weixin/updateSettings", { capabilityMode: "read_only" })
+    await waitForMessage(sendText(exportText), /需要启用/)
+    expect(uploads).toBe(1)
+    await waitForMessage(sendText(`/allow ${pending.id}`), /没有匹配/)
+    // The read-only channel uses the non-interactive admission path. The
+    // round-tripped PDF must stay readable once the temporary draft is gone.
+    if (!file.item) throw new Error("Missing uploaded PDF")
+    await waitForMessage(sendItems([file.item]))
+    const readOnlySession = (await request("weixin/read", {})).account
+      ?.boundSessionId
+    if (!readOnlySession) throw new Error("Missing read-only session")
+    const stored = await restarted.app.threadStore.readThread(readOnlySession)
+    const pdf = stored?.rollout.flatMap(({ item }) =>
+      item.type === "response_item" && item.item.item.role === "user"
+        ? item.item.item.content.filter((part) => part.type === "document")
+        : [],
+    )[0]
+    if (!pdf) throw new Error("Missing stored PDF")
+    expect(await restarted.app.rolloutAssets.read(pdf.file)).toEqual(report)
+    expect(["chat_only", "read_only"]).toContain(
+      restarted.app.weixin.resolveSessionCapabilityPolicy(sessionId),
+    )
+    // The model still tries the same command even if it is no longer offered.
+    await waitForMessage(requestCommand())
+    expect(await readFile(marker, "utf8")).toBe("ran")
+    expect(observedToolNames.at(-1)?.toSorted()).toEqual([
+      "glob",
+      "grep",
+      "read_file",
+    ])
+    // The automation grant is separate from workspace access. Only a direct
+    // text command from the linked owner may accept the most recent proposal.
+    await expect(
+      request("weixin/updateSettings", { capabilityMode: "automation" }),
+    ).rejects.toThrow()
+    await request("weixin/updateSettings", {
+      ...elevation,
+      capabilityMode: "automation",
+    })
+    const propose = async (hour: number) => {
+      proposalHour = hour
+      const prompt = await waitForMessage(
+        sendText(`工作日${hour}点总结新闻`),
+        /待确认创建/,
+      )
+      const reply = prompt.text.match(/确认创建 [a-f0-9]{8}/)?.[0]
+      if (!reply) throw new Error("Missing automation confirmation code")
+      return reply
+    }
+    const old = await propose(9)
+    expect(observedToolNames.at(-1)).toEqual(["manage_automation"])
+    const latest = await propose(10)
+    await waitForMessage(sendText(old), /不匹配/)
+    await waitForMessage(
+      sendItems([
+        { type: WeixinMessageItemType.VOICE, voice_item: { text: latest } },
+      ]),
+      /纯文字/,
+    )
+    expect((await request("automation/list", {})).plans).toHaveLength(0)
+    await waitForMessage(sendText(latest), /已创建/)
+    await waitForMessage(sendText(latest), /没有待确认/)
+    const [plan] = (await request("automation/list", {})).plans
+    if (!plan) throw new Error("Missing confirmed plan")
+    expect(plan.trigger).toMatchObject({ expression: "0 10 * * 1-5" })
+    await request("automation/change", {
+      action: "run",
+      id: plan.id,
+      revision: plan.revision,
+    })
+    await waitForCondition(
+      async () =>
+        (await request("automation/list", {})).runs[0]?.delivery === "sent",
+    )
+    expect(sentMessages.at(-1)?.text).toContain("晨报")
+    expect(observedToolNames.at(-1)).toEqual([])
+    await request("weixin/updateSettings", elevation)
+    expect((await request("automation/list", {})).plans[0]?.enabled).toBe(false)
+    await request("weixin/disconnect", {})
+    const disconnected = new WeixinStore(join(storeDir, "weixin"))
+    try {
+      expect(disconnected.readState()).toMatchObject({
+        capabilityMode: "chat_only",
+        boundSessionId: undefined,
+      })
+      const replacement = {
+        accountId: account.accountId,
+        ownerUserId: account.ownerUserId,
+        botToken: "test-replacement",
+        baseUrl: "https://sz.ilinkai.weixin.qq.com",
+      }
+      disconnected.saveCredentials(replacement)
+      disconnected.updateSettings({ capabilityMode, boundSessionId: sessionId })
+      disconnected.saveCredentials({
+        ...replacement,
+        ownerUserId: "other@im.wechat",
+      })
+      expect(disconnected.readState()).toMatchObject({
+        capabilityMode: "chat_only",
+        boundSessionId: undefined,
+      })
+    } finally {
+      disconnected.close()
+    }
   } finally {
-    await app2.close()
+    await restarted.close()
     await rm(root, { recursive: true, force: true })
   }
 })

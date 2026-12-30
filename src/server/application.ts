@@ -6,7 +6,10 @@ import {
   ThreadManager,
   type ThreadStore,
 } from "../core/index.ts"
-import type { createRolloutAssets } from "../core/rollout-assets.ts"
+import {
+  type createRolloutAssets,
+  rolloutAssetDirectory,
+} from "../core/rollout-assets.ts"
 import { SessionDatabase } from "../core/session-database.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import { resolveYakitoriHome } from "../kernel/env-file.ts"
@@ -28,7 +31,6 @@ import {
   browserOwnerChangedMethod,
   configChangedMethod,
   goalChangedMethod,
-  sessionCompletedMethod,
   sessionHistoryResetMethod,
   sessionElicitationChangedMethod,
   sessionQueueChangedMethod,
@@ -68,6 +70,7 @@ import { createAcpGoalReviewer } from "./engines/goal-review.ts"
 import { createGoalReviewer } from "./goal-review.ts"
 import { createSessionEventHub } from "./event-hub.ts"
 import { createThreadServerHandlers } from "./handlers.ts"
+import { Automations } from "./automations.ts"
 import { createYakitoriHttpServer } from "./http.ts"
 import { InputQueue } from "./input-queue.ts"
 import { createMcpService, McpServiceError } from "./mcp-service.ts"
@@ -80,6 +83,8 @@ import { MessageProcessor } from "./rpc/message-processor.ts"
 import { createUsageService } from "./usage/usage-service.ts"
 import type { RequestGate } from "./request-gate.ts"
 import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
+import { isUserSession } from "./session-navigation.ts"
+import { createSessionNotifications } from "./session-notifications.ts"
 import {
   createSessionGoalService,
   type SessionGoalService,
@@ -206,21 +211,21 @@ export async function createYakitoriApplication(
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let computerPreview: ComputerPreviewService | undefined
   let weixinServiceForCleanup: WeixinService | undefined
+  let automations: Automations | undefined
   let resolveWeixinCapabilityPolicy:
     | ((sessionId: string) => WeixinCapabilityMode | undefined)
     | undefined
   let publishActivity: (() => void) | undefined
-  const elicitations = createElicitationBroker((sessionId) => {
-    publishActivity?.()
-    broadcastNotification(sessionElicitationChangedMethod, { sessionId })
-  })
+  let elicitationsForCleanup:
+    | ReturnType<typeof createElicitationBroker>
+    | undefined
   const mcpOAuth = createMcpOAuth({ storePath: join(rootDir, "mcp-auth") })
   const closeExtensions = async () => {
     const results = await Promise.allSettled([
       computerPreview?.close(),
       (async () => {
         await goals?.stop()
-        elicitations.close()
+        elicitationsForCleanup?.close()
         await mcpOAuth.close()
         await providerRuntime?.closeConnections()
       })(),
@@ -242,16 +247,14 @@ export async function createYakitoriApplication(
     await mkdir(configuredSessionStoreRoot, { recursive: true })
     const sessionStoreRoot = await realpath(configuredSessionStoreRoot)
     const userConfigDir = dirname(userConfigPath)
-    const assetAccess = createAssetAccess({
-      internalRoots: [
-        rootDir,
-        sessionStoreRoot,
-        userConfigPath,
-        join(userConfigDir, "provider-keys"),
-        join(userConfigDir, "subscription-accounts"),
-        join(userConfigDir, "chatgpt-connections"),
-      ],
-    })
+    const internalRoots = [
+      rootDir,
+      sessionStoreRoot,
+      userConfigPath,
+      join(userConfigDir, "provider-keys"),
+      join(userConfigDir, "subscription-accounts"),
+      join(userConfigDir, "chatgpt-connections"),
+    ]
     sessionDatabase = await SessionDatabase.open(sessionStoreRoot, {
       ...(options.lockMode === undefined ? {} : { lockMode: options.lockMode }),
     })
@@ -402,6 +405,41 @@ export async function createYakitoriApplication(
       options.onProjectionProgress,
     )
     threadStoreForCleanup = threadStore
+    const notifySession = createSessionNotifications(
+      broadcastNotification,
+      () => preferences,
+    )
+    const elicitations = createElicitationBroker(
+      (sessionId, request, pending) => {
+        publishActivity?.()
+        broadcastNotification(sessionElicitationChangedMethod, { sessionId })
+        const identity = {
+          sessionId,
+          requestId: request.requestId,
+          ...(request.turn ? { turnId: request.turn.id } : {}),
+        }
+        if (!pending) {
+          notifySession({ kind: "resolved", ...identity })
+          return
+        }
+        const native = threadManager.getThread(sessionId)?.snapshot().metadata
+        const external = native ? undefined : engines?.sessionSummary(sessionId)
+        if (native ? !isUserSession(native) : !external) return
+        const title =
+          sidebar.title(sessionId) ??
+          native?.title ??
+          external?.title ??
+          external?.sideActivity?.title
+        notifySession({
+          kind: "question",
+          ...identity,
+          preview: request.params.message,
+          ...(title ? { title } : {}),
+          ...(external ? { engineId: external.engineId } : {}),
+        })
+      },
+    )
+    elicitationsForCleanup = elicitations
     // Native and external turns share one physical desktop.
     const computerControl = new ComputerControl()
     const engineRegistry = new EngineRegistry({
@@ -523,8 +561,8 @@ export async function createYakitoriApplication(
           ...(sessionId === undefined ? {} : { sessionId }),
           ...(listChanged ? { listChanged } : {}),
         }),
-      completed: (event) =>
-        broadcastNotification(sessionCompletedMethod, event),
+      completed: notifySession,
+      attention: notifySession,
       reportReloadError: (cause) =>
         reportOperationalFailure(reporter, {
           component: "acp-engines",
@@ -581,6 +619,15 @@ export async function createYakitoriApplication(
       sessionStoreRoot,
       options.attachmentUploadOrigins,
     )
+    const assetAccess = createAssetAccess({
+      internalRoots,
+      async resolveSessionFilesRoot(sessionId) {
+        const rolloutId = await resolveSessionRolloutId(sessionId)
+        return rolloutId === undefined
+          ? undefined
+          : rolloutAssetDirectory(sessionStoreRoot, rolloutId)
+      },
+    })
     const agentGraphStore = createSqliteAgentGraphStore(database)
     const goalRuntime = new GoalRuntime({
       store: new SqliteGoalStore(database),
@@ -669,6 +716,10 @@ export async function createYakitoriApplication(
           })
         : undefined
     const createSessionProcessor = createSessionTurnFactory({
+      automationManager: (id) => {
+        const owner = weixinServiceForCleanup?.automationOwner(id)
+        return owner && automations ? { owner, plans: automations } : undefined
+      },
       options,
       defaultUserShellEnv,
       workspace,
@@ -791,8 +842,10 @@ export async function createYakitoriApplication(
       inputQueue: new InputQueue(database),
       eventHub,
       sessionDefaults,
-      onRootTurnCompleted: (event) =>
-        broadcastNotification(sessionCompletedMethod, event),
+      onTurnRecorded: (sessionId, turnId) =>
+        automations?.completed(sessionId, turnId),
+      onRootTurnCompleted: notifySession,
+      onSessionAttention: notifySession,
       notifySidebarChanged: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, { sessionId }),
       notifySessionHistoryReset: (sessionId) =>
@@ -857,12 +910,14 @@ export async function createYakitoriApplication(
     )
     const weixin = createWeixinService({
       directory: join(rootDir, "weixin"),
+      workspace,
+      internalRoots,
+      rolloutAssets,
       handlers,
+      listPendingPermissions: (sessionId) => permissionGate.list(sessionId),
       threadStore,
       eventHub,
-      onCapabilityPolicyChanged: async (sessionId) => {
-        await threadManager.closeThread(sessionId)
-      },
+      onCapabilityPolicyChanged: (sessionId) => agentRuntime.closeTree(sessionId),
       notifyChanged: () => broadcastNotification(weixinChangedMethod, {}),
       log,
       botAgent: serverUserAgent,
@@ -871,6 +926,31 @@ export async function createYakitoriApplication(
     weixinServiceForCleanup = weixin
     resolveWeixinCapabilityPolicy = (sessionId) =>
       weixin.resolveSessionCapabilityPolicy(sessionId)
+    automations = new Automations(join(rootDir, "automations.sqlite"), {
+      handlers,
+      store: threadStore,
+      projects: projectStore,
+      log,
+      channel: (id) => weixin.resolveSessionCapabilityPolicy(id) !== undefined,
+      authorized: (owner) => weixin.automationOwner() === owner,
+      deliver: (owner, run, summary) =>
+        weixin.deliverAutomation(owner, run.id, summary),
+      notify: (run, name) => {
+        if (
+          run.status !== "completed" &&
+          run.status !== "failed" &&
+          run.status !== "interrupted"
+        )
+          return
+        notifySession({
+          sessionId: run.sessionId ?? "",
+          turnId: run.id,
+          title: name,
+          automationStatus: run.status,
+        })
+      },
+    })
+    handlers.automations = automations
     const mcp = createMcpService({
       oauth: mcpOAuth,
       managers: mcpManagers,
@@ -1009,9 +1089,11 @@ export async function createYakitoriApplication(
     }
 
     let closePromise: Promise<void> | undefined
+    automations.start()
     return {
       desktopActivity: readActivity,
       async beginDesktopShutdown() {
+        await automations?.close()
         weixin.beginShutdown()
         threadManager.beginShutdown()
         await Promise.all([coordinator.queuedItems.close(), goalRuntime.stop()])
@@ -1127,6 +1209,7 @@ export async function createYakitoriApplication(
       },
       async close() {
         assetAccess.revokeAll()
+        await automations?.close()
         providerRuntime?.stopTimers()
         closePromise ??= closeApplicationResources(
           threadManager,
@@ -1146,6 +1229,7 @@ export async function createYakitoriApplication(
   } catch (error) {
     providerRuntime?.stopTimers()
     try {
+      await automations?.close()
       await closeApplicationResources(
         threadManagerForCleanup,
         threadStoreForCleanup,

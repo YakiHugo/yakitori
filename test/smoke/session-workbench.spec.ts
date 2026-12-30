@@ -9,6 +9,38 @@ import {
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
 
+test("opens the actual result conversation from a scheduled task's run history", async ({
+  page,
+}) => {
+  const env = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: { ...env.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    await page.getByRole("button", { name: "Automations", exact: true }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByRole("button", { name: "New automation" }).click()
+    await dialog.getByLabel("Task description").fill("Morning summary")
+    await dialog.getByLabel("Repeat").selectOption("Interval")
+    await dialog.getByLabel("Run in").selectOption("dedicated")
+    await dialog.getByRole("button", { name: "Create", exact: true }).click()
+    await dialog.getByRole("button", { name: "Run now" }).click()
+    await expect(dialog.getByText("Finished", { exact: true })).toBeVisible()
+    await dialog.getByRole("button", { name: "Open conversation" }).click()
+    await expect(
+      page.getByRole("main").getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+  } finally {
+    await server?.stop()
+    await env.cleanup()
+  }
+})
+
 test("hides a deleting ACP conversation while the engine confirms cancellation", async ({
   page,
 }) => {
@@ -405,9 +437,11 @@ test("keeps one new-session draft across projects and engines, opens mixed proje
       .click()
     const search = page.getByRole("dialog", { name: "Search sessions" })
     await search.getByRole("textbox").fill("Archived ACP example")
-    await expect(search.getByText("No matching sessions")).toBeVisible()
-    await search.getByRole("checkbox").check()
-    await search.getByRole("button", { name: /Archived ACP example/ }).click()
+    const archivedResult = search.getByRole("button", {
+      name: /Archived ACP example/,
+    })
+    await expect(archivedResult).toContainText("Archived")
+    await archivedResult.click()
     await page
       .getByRole("button", { name: "Restore conversation", exact: true })
       .click()

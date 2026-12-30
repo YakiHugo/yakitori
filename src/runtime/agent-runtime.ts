@@ -1,9 +1,13 @@
 import type { AgentGraphStore } from "../core/agent-graph-store.ts"
 import type { AgentThread } from "../core/agent-thread.ts"
+import { inheritedTokenAnchor } from "../core/context-manager.ts"
 import type { StoredThread, ThreadMetadata } from "../core/rollout.ts"
 import { agentStatusFromStoredThread } from "../core/session.ts"
 import type { AgentStatus } from "../core/session-io.ts"
-import type { ThreadManager } from "../core/thread-manager.ts"
+import type {
+  InitialThreadContext,
+  ThreadManager,
+} from "../core/thread-manager.ts"
 import { createUserInput } from "../core/user-input.ts"
 import type { ModelSelection } from "../kernel/events.ts"
 import type { ModelMessage } from "./models/model.ts"
@@ -11,6 +15,7 @@ import { createSessionId } from "../kernel/ids.ts"
 import {
   type AgentControl,
   type AgentControlAdapter,
+  type AgentModelTarget,
   type AgentRegistration,
   agentRunOutcomeFromStatus,
   type AgentSummary,
@@ -28,6 +33,7 @@ export type AgentRuntime = Readonly<{
     stored: StoredThread,
     rolloutBudget?: RolloutBudgetConfig,
   ): AgentControl
+  closeTree(rootThreadId: string): Promise<void>
   discardThread(threadId: string): Promise<void>
   close(): Promise<void>
 }>
@@ -91,26 +97,7 @@ export function createAgentRuntime(input: {
           },
           ...(request.forkedContext === undefined
             ? {}
-            : {
-                initialContext: {
-                  sourceThreadId: request.forkedContext.sourceSessionId,
-                  messages: request.forkedContext.messages,
-                  ...(request.forkedContext.previousModel === undefined
-                    ? {}
-                    : { previousModel: request.forkedContext.previousModel }),
-                  ...(request.forkedContext.activeContextTokens === undefined
-                    ? {}
-                    : {
-                        activeContextTokens:
-                          request.forkedContext.activeContextTokens,
-                      }),
-                  ...(request.forkedContext.worldState === undefined
-                    ? {}
-                    : {
-                        worldStateBaseline: request.forkedContext.worldState,
-                      }),
-                },
-              }),
+            : { initialContext: request.forkedContext }),
         })
         await input.graphStore.upsertThreadSpawnEdge({
           parentThreadId: request.parentSessionId,
@@ -264,6 +251,7 @@ export function createAgentRuntime(input: {
         input.getThreadManager().getThread(request.parentSessionId),
         request.parentSessionId,
         request.forkTurns,
+        request.target,
       )
     },
   }
@@ -396,6 +384,21 @@ export function createAgentRuntime(input: {
       return control
     },
 
+    async closeTree(rootThreadId) {
+      // Revoke running descendants and wait for in-flight spawns without
+      // removing any conversation history or graph edges.
+      const manager = input.getThreadManager()
+      const control = controls.get(rootThreadId)
+      if (!control) {
+        await manager.closeThread(rootThreadId)
+        return
+      }
+      const ids = await control.closeAgent(rootThreadId)
+      await Promise.all(ids.map((id) => manager.closeThread(id)))
+      controls.delete(rootThreadId)
+      for (const id of ids) threadRoots.delete(id)
+    },
+
     async discardThread(threadId) {
       const manager = input.getThreadManager()
       const metadata = await manager.readThreadMetadata(threadId)
@@ -507,23 +510,26 @@ async function requireThread(
 
 function captureForkContext(
   thread: AgentThread | undefined,
-  sourceSessionId: string,
+  sourceThreadId: string,
   forkTurns: ForkTurns,
-) {
+  target: AgentModelTarget,
+): InitialThreadContext | undefined {
   if (thread === undefined || forkTurns !== "all") return undefined
   const snapshot = thread.snapshot().context
   const messages = completedForkPrefix(snapshot.history.map(({ item }) => item))
+  const tokenAnchor = inheritedTokenAnchor(snapshot, messages.length, target)
   return {
-    sourceSessionId,
+    sourceThreadId,
     messages,
     ...(snapshot.previousModel === undefined
       ? {}
       : { previousModel: snapshot.previousModel }),
     activeContextTokens:
       snapshot.activeContextTokens ?? estimateHistoryTokens(messages),
+    ...(tokenAnchor === undefined ? {} : { tokenAnchor }),
     ...(snapshot.worldStateBaseline === undefined
       ? {}
-      : { worldState: snapshot.worldStateBaseline }),
+      : { worldStateBaseline: snapshot.worldStateBaseline }),
   }
 }
 

@@ -7,6 +7,27 @@ import type {
 import { requireTrustedSender } from "./resource-opener.ts"
 
 export function registerCompletionNotifications(window: BrowserWindow): void {
+  const pending = new Map<string, Notification>()
+  const clear = () => {
+    for (const notification of pending.values()) notification.close()
+    pending.clear()
+  }
+  window.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) clear()
+  })
+  window.once("closed", clear)
+  window.webContents.ipc.on(
+    "yakitori:notification-dismiss",
+    (event, key: unknown) => {
+      if (
+        event.senderFrame !== window.webContents.mainFrame ||
+        typeof key !== "string"
+      )
+        return
+      pending.get(key)?.close()
+      pending.delete(key)
+    },
+  )
   ipcMain.handle("yakitori:notification-permission", (event) => {
     requireTrustedSender(event.sender, event.senderFrame, window)
     // Electron has no API for reading the OS's per-app notification setting.
@@ -30,6 +51,17 @@ export function registerCompletionNotifications(window: BrowserWindow): void {
           ? { sound: "yakitori-serve.wav" }
           : {}),
       })
+      const { pendingKey } = request
+      if (pendingKey) {
+        pending.get(pendingKey)?.close()
+        pending.set(pendingKey, notification)
+        const forget = () => {
+          if (pending.get(pendingKey) === notification)
+            pending.delete(pendingKey)
+        }
+        notification.once("close", forget)
+        notification.once("failed", forget)
+      }
       notification.on("click", () => {
         if (window.isDestroyed()) return
         if (window.isMinimized()) window.restore()
@@ -65,6 +97,9 @@ function requireNotificationRequest(
     throw new TypeError("Invalid completion notification.")
   }
   let target: CompletionNotificationTarget | undefined
+  const pendingKey = "pendingKey" in input ? input.pendingKey : undefined
+  if (pendingKey !== undefined && typeof pendingKey !== "string")
+    throw new TypeError("Invalid notification request key.")
   if ("target" in input && input.target !== undefined) {
     const raw = input.target
     if (
@@ -87,6 +122,7 @@ function requireNotificationRequest(
   }
   return {
     ...(target ? { target } : {}),
+    ...(pendingKey ? { pendingKey } : {}),
     title: input.title,
     body: input.body,
     mode: input.mode,

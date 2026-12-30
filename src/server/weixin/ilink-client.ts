@@ -2,6 +2,12 @@
 // Protocol details follow Tencent's MIT-licensed @tencent-weixin/openclaw-weixin
 // (2.4.10 / 3.0.0-beta-1) and docs/protocol_zh_CN.md.
 import { randomBytes } from "node:crypto"
+import {
+  downloadCdnMedia,
+  uploadCdnMedia,
+  type WeixinCdnMedia,
+  type WeixinUploadUrl,
+} from "./ilink-media.ts"
 
 export const ILINK_DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com"
 export const ILINK_BOT_TYPE = "3"
@@ -60,10 +66,50 @@ export type WeixinMessageItem = Readonly<{
   msg_id?: string
   ref_msg?: WeixinRefMessage
   text_item?: Readonly<{ text?: string }>
-  image_item?: Readonly<{ url?: string }>
-  voice_item?: Readonly<{ text?: string; playtime?: number }>
-  file_item?: Readonly<{ file_name?: string; len?: string }>
-  video_item?: Readonly<{ play_length?: number }>
+  image_item?: Readonly<{
+    media?: WeixinCdnMedia
+    thumb_media?: WeixinCdnMedia
+    aeskey?: string
+    url?: string
+    mid_size?: number
+    thumb_size?: number
+    thumb_height?: number
+    thumb_width?: number
+    hd_size?: number
+  }>
+  voice_item?: Readonly<{
+    media?: WeixinCdnMedia
+    encode_type?: number
+    bits_per_sample?: number
+    sample_rate?: number
+    text?: string
+    playtime?: number
+  }>
+  file_item?: Readonly<{
+    media?: WeixinCdnMedia
+    file_name?: string
+    md5?: string
+    len?: string
+  }>
+  video_item?: Readonly<{
+    media?: WeixinCdnMedia
+    video_size?: number
+    play_length?: number
+    video_md5?: string
+    thumb_media?: WeixinCdnMedia
+    thumb_size?: number
+    thumb_height?: number
+    thumb_width?: number
+  }>
+  tool_call_start_item?: Readonly<{
+    tool_name?: string
+    tool_call_id?: string
+  }>
+  tool_call_result_item?: Readonly<{
+    tool_name?: string
+    tool_call_id?: string
+    status?: string
+  }>
 }>
 
 export type WeixinMessage = Readonly<{
@@ -175,9 +221,7 @@ function isLoopbackHost(hostname: string): boolean {
 
 function isTrustedWeixinHost(hostname: string): boolean {
   const normalized = hostname.toLowerCase()
-  return (
-    normalized === "weixin.qq.com" || normalized.endsWith(".weixin.qq.com")
-  )
+  return normalized === "weixin.qq.com" || normalized.endsWith(".weixin.qq.com")
 }
 
 export function validateWeixinBaseUrl(
@@ -202,9 +246,7 @@ export function validateWeixinBaseUrl(
       throw new Error(`Weixin API base URL must use HTTPS: ${parsed.origin}`)
     }
     if (!isTrustedWeixinHost(parsed.hostname)) {
-      throw new Error(
-        `Untrusted Weixin API host rejected: ${parsed.hostname}`,
-      )
+      throw new Error(`Untrusted Weixin API host rejected: ${parsed.hostname}`)
     }
   }
   return parsed.toString().replace(/\/+$/, "")
@@ -301,9 +343,7 @@ function combineSignals(
   externalSignal: AbortSignal | undefined,
 ): { signal: AbortSignal | undefined; cleanup: () => void } {
   const timeoutController =
-    timeoutMs !== undefined && timeoutMs > 0
-      ? new AbortController()
-      : undefined
+    timeoutMs !== undefined && timeoutMs > 0 ? new AbortController() : undefined
   const timer =
     timeoutController !== undefined && timeoutMs !== undefined
       ? setTimeout(() => timeoutController.abort(), timeoutMs)
@@ -430,12 +470,14 @@ export function createILinkClient(options: ILinkClientOptions = {}) {
     validateRedirectHost: (host: string) =>
       validateWeixinRedirectHost(host, allowLoopback),
 
-    async fetchBotQrCode(params: {
-      baseUrl?: string
-      localTokenList?: readonly string[]
-      verifyPin?: boolean | undefined
-      signal?: AbortSignal | undefined
-    } = {}): Promise<WeixinQrCodeResponse> {
+    async fetchBotQrCode(
+      params: {
+        baseUrl?: string
+        localTokenList?: readonly string[]
+        verifyPin?: boolean | undefined
+        signal?: AbortSignal | undefined
+      } = {},
+    ): Promise<WeixinQrCodeResponse> {
       const body: Record<string, unknown> = {
         local_token_list: [...(params.localTokenList ?? [])],
       }
@@ -518,16 +560,97 @@ export function createILinkClient(options: ILinkClientOptions = {}) {
       }
     },
 
+    async downloadMedia(params: {
+      item: WeixinMessageItem
+      maxBytes: number
+      signal?: AbortSignal | undefined
+    }): Promise<Buffer> {
+      const { item, maxBytes, signal } = params
+      const image =
+        item.type === WeixinMessageItemType.IMAGE ? item.image_item : undefined
+      const media =
+        item.type === WeixinMessageItemType.FILE
+          ? item.file_item?.media
+          : item.type === WeixinMessageItemType.VIDEO
+            ? item.video_item?.media
+            : image?.media
+      if (!media) throw new Error("Missing or unsupported Weixin media.")
+      return downloadCdnMedia({ fetchFn, media, image, maxBytes, signal })
+    },
+
+    async uploadMedia(params: {
+      baseUrl: string
+      token: string
+      toUserId: string
+      kind: "image" | "file" | "video"
+      fileName: string
+      bytes: Buffer
+      signal?: AbortSignal | undefined
+    }): Promise<WeixinMessageItem> {
+      const { kind, bytes, signal } = params
+      // getuploadurl uses a different enum from message item types.
+      const mediaType = { image: 1, video: 2, file: 3 }[kind]
+      const { media, ciphertextSize } = await uploadCdnMedia({
+        fetchFn,
+        bytes,
+        signal,
+        async getUploadUrl(metadata) {
+          const rawText = await postText({
+            baseUrl: params.baseUrl,
+            endpoint: "ilink/bot/getuploadurl",
+            body: {
+              ...metadata,
+              media_type: mediaType,
+              to_user_id: params.toUserId,
+              base_info: buildBaseInfo(),
+            },
+            token: params.token,
+            timeoutMs: DEFAULT_API_TIMEOUT_MS,
+            signal,
+            label: "getUploadUrl",
+          })
+          return parseWeixinApiJson<WeixinUploadUrl>(rawText)
+        },
+      })
+      if (kind === "image") {
+        return {
+          type: WeixinMessageItemType.IMAGE,
+          image_item: { media, mid_size: ciphertextSize },
+        }
+      }
+      if (kind === "video") {
+        return {
+          type: WeixinMessageItemType.VIDEO,
+          video_item: { media, video_size: ciphertextSize },
+        }
+      }
+      return {
+        type: WeixinMessageItemType.FILE,
+        file_item: {
+          media,
+          file_name: params.fileName,
+          len: String(bytes.length),
+        },
+      }
+    },
+
     async sendMessage(params: {
       baseUrl: string
       token: string
       toUserId: string
-      text: string
+      text?: string | undefined
+      item?: WeixinMessageItem | undefined
+      runId?: string | undefined
       contextToken: string
       clientId: string
       timeoutMs?: number | undefined
       signal?: AbortSignal | undefined
     }): Promise<WeixinSendMessageResponse> {
+      if ((params.text === undefined) === (params.item === undefined)) {
+        throw new Error(
+          "Weixin sendMessage requires exactly one of text or item.",
+        )
+      }
       const rawText = await postText({
         baseUrl: params.baseUrl,
         endpoint: "ilink/bot/sendmessage",
@@ -539,12 +662,13 @@ export function createILinkClient(options: ILinkClientOptions = {}) {
             message_type: WeixinMessageType.BOT,
             message_state: WeixinMessageState.FINISH,
             item_list: [
-              {
+              params.item ?? {
                 type: WeixinMessageItemType.TEXT,
                 text_item: { text: params.text },
               },
             ],
             context_token: params.contextToken,
+            run_id: params.runId,
           },
           base_info: buildBaseInfo(),
         },

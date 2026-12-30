@@ -29,6 +29,7 @@ import type {
   ProjectChangedNotification,
   RpcMethodParams,
   RpcMethodResponses,
+  SessionAttentionNotification,
   SessionCompletedNotification,
   SessionEventNotification,
   SessionPermissionRequestParams,
@@ -45,6 +46,7 @@ import {
   mcpStatusChangedMethod,
   projectChangedMethod,
   providerConfigurationChangedMethod,
+  sessionAttentionMethod,
   sessionCompletedMethod,
   sessionElicitationChangedMethod,
   sessionEventMethod,
@@ -250,6 +252,9 @@ export type AppRpcClient = {
   subscribeToCompletions(
     listener: (notification: SessionCompletedNotification) => void,
   ): () => void
+  subscribeToAttention(
+    listener: (notification: SessionAttentionNotification | undefined) => void,
+  ): () => void
   request<M extends AppMethod>(
     method: M,
     params: RpcMethodParams[M],
@@ -441,6 +446,9 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
   >()
   const completionListeners = new Set<
     (notification: SessionCompletedNotification) => void
+  >()
+  const attentionListeners = new Set<
+    (notification: SessionAttentionNotification | undefined) => void
   >()
 
   function send(frame: unknown): void {
@@ -654,6 +662,8 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     transport = undefined
     ready = false
     clearBrowserOwners()
+    // Pending requests can settle while disconnected. Never replay their alerts.
+    for (const listener of attentionListeners) listener(undefined)
     if (heartbeatTimer !== undefined) clearTimeout(heartbeatTimer)
     if (heartbeatDeadline !== undefined) clearTimeout(heartbeatDeadline)
     heartbeatTimer = undefined
@@ -816,6 +826,11 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     if (message.method === sessionCompletedMethod) {
       const params = message.params as SessionCompletedNotification
       for (const listener of completionListeners) listener(params)
+      return
+    }
+    if (message.method === sessionAttentionMethod) {
+      const params = message.params as SessionAttentionNotification
+      for (const listener of attentionListeners) listener(params)
       return
     }
     if (message.method === "engineSession/event") {
@@ -1123,6 +1138,12 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
         completionListeners.delete(listener)
       }
     },
+    subscribeToAttention(listener) {
+      attentionListeners.add(listener)
+      return () => {
+        attentionListeners.delete(listener)
+      }
+    },
     subscribeToSidebarChanges(listener) {
       sidebarChangeListeners.add(listener)
       return () => {
@@ -1254,6 +1275,7 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     close() {
       closed = true
       clearBrowserOwners()
+      for (const listener of attentionListeners) listener(undefined)
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer)
       if (heartbeatTimer !== undefined) clearTimeout(heartbeatTimer)
       if (heartbeatDeadline !== undefined) clearTimeout(heartbeatDeadline)

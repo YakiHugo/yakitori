@@ -138,6 +138,7 @@ async function start(
   let id = 0
   const notifications: unknown[] = []
   const completions: unknown[] = []
+  const attention: unknown[] = []
   const events: import("../../src/protocol/engine.ts").EngineSessionChange[] =
     []
   const summaries: import("../../src/protocol/engine.ts").EngineSessionSummary[] =
@@ -148,6 +149,7 @@ async function start(
       summaries.push(frame.params.session)
     if (frame.method === "engineSession/event") events.push(frame.params)
     if (frame.method === "session/completed") completions.push(frame.params)
+    if (frame.method === "session/attention") attention.push(frame.params)
     if (frame.method === "engineSession/changed")
       notifications.push(frame.params)
   })
@@ -182,6 +184,7 @@ async function start(
     events,
     summaries,
     completions,
+    attention,
     call: <M extends keyof EngineRpcParams>(
       method: M,
       params: EngineRpcParams[M],
@@ -1221,6 +1224,16 @@ it("shows unsolicited text as background activity and accepts a new foreground p
   await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
     sessions: [{ id: sessionId, active: false, activity: idle }],
   })
+  expect(rpc.completions).toEqual([
+    { sessionId, engineId: "fixture", turnId: expect.any(String) },
+    {
+      sessionId,
+      engineId: "fixture",
+      turnId: expect.any(String),
+      preview: "Here you go",
+    },
+  ])
+  expect(rpc.attention).toEqual([])
 })
 
 it("runs configured ACP through production RPC, persists observed history, and retains it when unconfigured", async () => {
@@ -1581,6 +1594,15 @@ it("routes permission replies and cancellation without claiming an immediate sto
   )?.event
   if (permission?.type !== "permission.requested")
     throw new Error("Expected permission")
+  const request = {
+    sessionId,
+    engineId: "fixture",
+    turnId: permission.turnId,
+    requestId: permission.requestId,
+  }
+  expect(rpc.attention).toEqual([
+    { ...request, kind: "approval", action: "command_execution" },
+  ])
   expect(
     await rpc.call("engineSession/respondPermission", {
       sessionId,
@@ -1603,6 +1625,7 @@ it("routes permission replies and cancellation without claiming an immediate sto
     requestId: "cancel-1",
     text: "cancel",
   })
+  expect(rpc.attention.at(-1)).toEqual({ ...request, kind: "resolved" })
   if (sent.status !== "accepted") throw new Error("Expected accepted input")
   expect(
     await rpc.call("engineSession/cancel", { sessionId, turnId: sent.turnId }),
@@ -1618,6 +1641,8 @@ it("routes permission replies and cancellation without claiming an immediate sto
       ),
     ).toBe(true)
   })
+  expect(rpc.completions).toHaveLength(1)
+  expect(rpc.attention).toHaveLength(2)
 }, 20_000)
 
 it("rejects executable configuration mistakes instead of silently changing engines", () => {

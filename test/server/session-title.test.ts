@@ -216,6 +216,7 @@ describe("admitInput title trigger", () => {
         turnId: "side-turn",
         parentSessionId: sessionId,
         title: "Named once",
+        preview: "done",
       }),
     )
     expect(generated).toEqual(["first request", "child question"])

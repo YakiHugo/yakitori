@@ -133,6 +133,7 @@ describe("SQLite client state store", () => {
             appearance: "dark",
             send_shortcut: "mod-enter",
             notification_mode: "off",
+            notification_previews: false,
             notification_sound: false,
             dock_badge: false,
             dock_bounce: false,
@@ -166,6 +167,7 @@ describe("SQLite client state store", () => {
         expect(html).toContain("window.__YAKITORI_INITIAL_PREFERENCES__=")
         expect(html).toContain('"appearance":"dark"')
         expect(html).toContain('"language":"zh-CN"')
+        expect(html).toContain('"notificationPreviews":false')
       } finally {
         clientA.close()
         clientB.close()
@@ -192,6 +194,10 @@ describe("SQLite client state store", () => {
           appearance: "dark",
           sendShortcut: "mod-enter",
           notificationMode: "off",
+          notificationReplies: true,
+          notificationRequests: true,
+          notificationFailures: true,
+          notificationPreviews: false,
           notificationSound: false,
           dockBadge: false,
           dockBounce: false,

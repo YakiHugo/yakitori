@@ -448,9 +448,14 @@ describe("durable Turn execution contracts", () => {
     expect((await throughTerminal(parent)).at(-1)?.type).toBe("turn.completed")
 
     const side = await runtime.createSideThread(parent)
-    expect(side.snapshot().context.activeContextTokens).toBe(
-      parent.snapshot().context.activeContextTokens,
+    const inherited = side.snapshot().context
+    const measured = parent.snapshot().context
+    expect(inherited.activeContextTokens).toBe(measured.activeContextTokens)
+    expect(inherited.contextTokenHistoryAnchorItemId).toBeDefined()
+    expect(inherited.contextTokenHistoryAnchorItemId).toBe(
+      measured.contextTokenHistoryAnchorItemId,
     )
+    expect(inherited.autoCompactPrefillTokens).toBe(400)
     await side.startIfIdle(input("Side request", "side"))
     expect((await throughTerminal(side)).at(-1)?.type).toBe("turn.completed")
     const request = JSON.stringify(provider.requests.at(-1)?.messages)

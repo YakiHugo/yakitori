@@ -12,6 +12,7 @@ import type { StoredEventEnvelope } from "../kernel/index.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
+  SessionAttentionNotification,
   SessionCompletedNotification,
   SessionExecResponse,
   SessionInputStatusResponse,
@@ -121,6 +122,8 @@ export type ThreadServerHandlerOptions = Readonly<{
   notifyQueueChanged?: (sessionId: string) => void
   reportOperationalFailure?: OperationalFailureReporter
   onRootTurnCompleted?: (event: SessionCompletedNotification) => void
+  onSessionAttention?: (event: SessionAttentionNotification) => void
+  onTurnRecorded?: (sessionId: string, turnId: string) => void
   notifySidebarChanged?: (sessionId: string) => void
   notifySessionHistoryReset?: (sessionId: string) => void
   hasExternalSession?: (sessionId: string) => boolean
@@ -130,6 +133,7 @@ export type ThreadServerHandlerOptions = Readonly<{
 }>
 
 export type ServerHandlers = {
+  automations?: import("./automations.ts").Automations
   listWorkbench(
     input?: unknown,
   ): Promise<ApplicationResult<WorkbenchListResponse>>
@@ -188,8 +192,12 @@ export type ServerHandlers = {
   ): Promise<ApplicationResult<ApiRevertSessionResponse>>
   admitInput(
     input: unknown,
+    admission?: "start_if_idle",
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
-  execSession?(input: unknown): Promise<ApplicationResult<SessionExecResponse>>
+  execSession?(
+    input: unknown,
+    automationAccess?: import("../protocol/automation.ts").AutomationAccess,
+  ): Promise<ApplicationResult<SessionExecResponse>>
   admitQuestionAnswer(
     input: ApiAdmitInputRequest & { readonly questionOrigin: QuestionOrigin },
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>

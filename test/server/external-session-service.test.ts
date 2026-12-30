@@ -963,6 +963,71 @@ describe("external app session persistence", () => {
     }
   })
 
+  it("notifies only the live final reply and expires unanswered approvals when a turn fails", async () => {
+    const external = testEngine()
+    const notices: unknown[] = []
+    const service = createExternalSessionService({
+      engine: external.engine,
+      database: ":memory:",
+      completed: (event) => notices.push(event),
+      attention: (event) => notices.push(event),
+    })
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      const target = { engineId: external.engine.id, sessionId: id }
+      const emit = external.emit
+      const turnId = "first"
+      emit({ type: "turn.status", turnId, status: "running" })
+      const delta = { type: "message.delta", turnId } as const
+      emit({ ...delta, channel: "assistant", text: "Checking…" })
+      emit({ ...delta, channel: "reasoning", text: "Private" })
+      emit({ ...delta, channel: "assistant", text: "Result" })
+      emit({
+        type: "session.update",
+        replayed: true,
+        turnId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Old answer" },
+        },
+      })
+      emit({
+        type: "turn.status",
+        turnId,
+        status: "completed",
+        stopReason: "max_tokens",
+      })
+      emit({ type: "turn.status", turnId, status: "completed" })
+      emit({ type: "turn.status", turnId: "next", status: "running" })
+      const request = { turnId: "next", requestId: "pending" }
+      emit({
+        ...request,
+        type: "permission.requested",
+        description: "Command: echo secret",
+        options: [{ id: "deny", label: "Deny" }],
+      })
+      emit({
+        type: "turn.status",
+        turnId: "next",
+        status: "failed",
+        message: "Timeout",
+      })
+      expect(notices).toEqual([
+        { ...target, turnId, reason: "truncated", preview: "Result" },
+        {
+          ...target,
+          ...request,
+          kind: "approval",
+          action: "command_execution",
+        },
+        { ...target, ...request, kind: "resolved" },
+        { ...target, turnId: "next", kind: "failed", preview: "Timeout" },
+      ])
+    } finally {
+      await service.close()
+    }
+  })
+
   it("keeps engine ownership isolated in a shared database", async () => {
     const path = await databasePath()
     const first = createExternalSessionService({

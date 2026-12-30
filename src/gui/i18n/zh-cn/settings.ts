@@ -1,4 +1,6 @@
 export const zhCNSettings = {
+  "Automation assistant": "自动化助手",
+  "Propose schedules in WeChat. Only your confirmation can enable a plan. Local tools stay disabled.": "在微信里拟定计划，需你确认后才会启用。无法使用本地工具。",
   "Computer Use": "Computer Use",
   "Computer Use settings": "Computer Use 设置",
   "macOS permissions": "macOS 权限",
@@ -613,7 +615,14 @@ export const zhCNSettings = {
     "当应用未聚焦且有会话等待审批或输入超过 30 分钟时，持续跳动 Dock 图标。",
   "Dock icon badge": "Dock 图标角标",
   "Notification settings": "通知设置",
+  "Send notifications": "发送通知",
   "Notification sound": "通知声音",
+  "Show notification previews": "显示通知预览",
+  "Conversation titles and message details may appear on your lock screen.":
+    "开启后，锁定屏幕上也可能显示会话标题和消息详情。",
+  "New replies": "收到新回复",
+  "Approval and input requests": "需要审批或回答",
+  "Execution failures": "执行失败",
   "Show the number of sessions that need attention on the Dock icon.":
     "在 Dock 图标上显示待处理、未读完成或失败的会话数量。",
   Notifications: "通知",
@@ -800,18 +809,15 @@ export const zhCNSettings = {
   "Waiting for sign-in in your system browser…": "等待在系统浏览器中登录…",
   "When away": "窗口未聚焦时",
   "When work finishes": "任务完成时",
-  "Yakitori — task complete": "Yakitori — 任务完成",
   "Yakitori — test notification": "Yakitori — 测试通知",
   Year: "年",
   "You can keep this identity connection and reconnect later to allow plan usage.":
     "你可以保留此身份连接，之后重新连接并授权使用套餐。",
-  "You'll be notified when a task finishes.": "任务完成时，你会收到通知。",
   "You’re using your ChatGPT plan": "你正在使用 ChatGPT 套餐",
   "Your identity is connected. Reconnect and allow plan usage to use models from this account.":
     "账号身份已连接。重新连接并授权使用套餐后，即可使用此账号的模型。",
   "Your preferences could not be saved. Check available storage.":
     "无法保存偏好设置，请检查可用存储空间。",
-  "Your task has finished.": "你的任务已完成。",
   "12a": "零时",
   "6a": "6 时",
   "12p": "12 时",
@@ -936,8 +942,8 @@ export const zhCNSettings = {
   "WeChat ClawBot": "微信 ClawBot",
   "Connection error": "连接异常",
   Disconnected: "未连接",
-  "Connect your personal WeChat via Tencent's official ClawBot plugin (Me → Settings → Plugins → WeChat ClawBot). Only messages from your own scanned WeChat account are accepted, and local tools stay restricted.":
-    "通过腾讯官方微信 ClawBot 插件（微信「我 → 设置 → 插件 → 微信 ClawBot」）接入个人微信。仅接受你本人扫码账号发送的消息，并默认限制本地工具权限。",
+  "Connect via Tencent's official ClawBot plugin (WeChat → Me → Settings → Plugins → WeChat ClawBot). Only messages from the account that scanned the QR code are accepted.":
+    "在微信「我 → 设置 → 插件 → 微信 ClawBot」中启用腾讯官方插件。仅接收扫码绑定的微信账号发来的消息。",
   "Yakitori stays online in WeChat while this server is running.":
     "当前 Yakitori 服务运行期间，微信通道保持在线。",
   "Scan a QR code with WeChat to chat with Yakitori from your phone.":
@@ -964,12 +970,22 @@ export const zhCNSettings = {
   "Pause polling without removing your saved WeChat connection.":
     "暂停消息轮询，但保留已保存的微信连接凭证。",
   "Tool access for WeChat": "微信会话工具权限",
-  "Allows read-only workspace inspection (read_file, grep, glob). Shell, file edits, browser, computer use, and MCP stay disabled.":
-    "仅开放工作区只读工具（read_file、grep、glob）。Shell、文件修改、浏览器、桌面控制和 MCP 均保持禁用。",
-  "Chat only. All local tools, shell commands, browser automation, and MCP servers are disabled for WeChat sessions.":
-    "纯对话模式。微信会话禁用所有本地工具、Shell 命令、浏览器自动化和 MCP 服务。",
+  "All tools are disabled for WeChat.": "微信会话不能使用任何工具。",
+  "WeChat can only read and search workspace files (read_file, grep, glob).":
+    "微信会话只能读取和搜索工作区文件（read_file、grep、glob）。",
+  "WeChat uses the same tools and approval policy as the desktop app. Some actions may run automatically.":
+    "微信会话使用与桌面端相同的工具和审批策略，部分操作可能自动执行。",
+  "After a mode change, your next message starts a new WeChat session.":
+    "切换模式后，下一条消息会开启新的微信会话。",
   "Chat only": "仅对话",
   "Read-only workspace": "工作区只读",
+  "Super Agent": "Super Agent",
+  "Enable Super Agent for WeChat?": "为微信启用 Super Agent？",
+  "Yakitori may act on messages from {0} without asking first. It can edit files, run shell commands, control your browser and computer, and use MCP tools.":
+    "收到 {0} 的微信消息后，Yakitori 可能不经确认就修改文件、执行 Shell 命令、操作浏览器和电脑，或调用 MCP 工具。",
+  "WeChat uses the desktop app’s tools and approval policy. Browser control needs the desktop app. Computer control needs a connected Mac and system permissions.":
+    "工具和审批策略与桌面端相同。操作浏览器需要运行桌面应用，操作电脑需要连接 Mac 并授予系统权限。",
+  "Enable Super Agent": "启用 Super Agent",
   "WeChat conversation": "微信专属会话",
   "Inspect replies and full history in Yakitori's dedicated WeChat session.":
     "在 Yakitori 专属微信会话中查看回复与完整记录。",

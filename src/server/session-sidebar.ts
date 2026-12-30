@@ -275,7 +275,8 @@ export function sessionInView(
   filter: Readonly<{ archived?: boolean; sectionId?: string | null }>,
 ): boolean {
   return (
-    (session.archived === true) === (filter.archived === true) &&
+    (filter.archived === undefined ||
+      (session.archived === true) === filter.archived) &&
     (filter.sectionId === undefined ||
       (session.sectionId ?? null) === filter.sectionId)
   )

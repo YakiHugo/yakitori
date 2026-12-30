@@ -45,6 +45,10 @@ export type Preferences = Readonly<{
   sendShortcut: SendShortcut
   developerTools: boolean
   notificationMode: NotificationMode
+  notificationReplies: boolean
+  notificationRequests: boolean
+  notificationFailures: boolean
+  notificationPreviews: boolean
   notificationSound: boolean
   dockBadge: boolean
   dockBounce: boolean
@@ -64,6 +68,10 @@ export type TomlPreferences = Readonly<{
   send_shortcut: SendShortcut
   developer_tools: boolean
   notification_mode: NotificationMode
+  notification_replies: boolean
+  notification_requests: boolean
+  notification_failures: boolean
+  notification_previews: boolean
   notification_sound: boolean
   dock_badge: boolean
   dock_bounce: boolean
@@ -84,6 +92,10 @@ export const defaultPreferences: Preferences = {
   developerTools: false,
   // Follow Codex's notification condition: only interrupt when unfocused.
   notificationMode: "unfocused",
+  notificationReplies: true,
+  notificationRequests: true,
+  notificationFailures: true,
+  notificationPreviews: true,
   notificationSound: true,
   dockBadge: true,
   dockBounce: true,
@@ -129,6 +141,14 @@ export function normalizePreferences(value: unknown): Preferences {
   const sendShortcut = record.sendShortcut ?? record.send_shortcut
   const developerTools = record.developerTools ?? record.developer_tools
   const notificationMode = record.notificationMode ?? record.notification_mode
+  const notificationReplies =
+    record.notificationReplies ?? record.notification_replies
+  const notificationRequests =
+    record.notificationRequests ?? record.notification_requests
+  const notificationFailures =
+    record.notificationFailures ?? record.notification_failures
+  const notificationPreviews =
+    record.notificationPreviews ?? record.notification_previews
   const notificationSound =
     record.notificationSound ?? record.notification_sound
   const dockBadge = record.dockBadge ?? record.dock_badge
@@ -162,6 +182,22 @@ export function normalizePreferences(value: unknown): Preferences {
     notificationMode: isNotificationMode(notificationMode)
       ? notificationMode
       : defaultPreferences.notificationMode,
+    notificationReplies:
+      typeof notificationReplies === "boolean"
+        ? notificationReplies
+        : defaultPreferences.notificationReplies,
+    notificationRequests:
+      typeof notificationRequests === "boolean"
+        ? notificationRequests
+        : defaultPreferences.notificationRequests,
+    notificationFailures:
+      typeof notificationFailures === "boolean"
+        ? notificationFailures
+        : defaultPreferences.notificationFailures,
+    notificationPreviews:
+      typeof notificationPreviews === "boolean"
+        ? notificationPreviews
+        : defaultPreferences.notificationPreviews,
     notificationSound:
       typeof notificationSound === "boolean"
         ? notificationSound
@@ -206,6 +242,10 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
     send_shortcut: preferences.sendShortcut,
     developer_tools: preferences.developerTools,
     notification_mode: preferences.notificationMode,
+    notification_replies: preferences.notificationReplies,
+    notification_requests: preferences.notificationRequests,
+    notification_failures: preferences.notificationFailures,
+    notification_previews: preferences.notificationPreviews,
     notification_sound: preferences.notificationSound,
     dock_badge: preferences.dockBadge,
     dock_bounce: preferences.dockBounce,

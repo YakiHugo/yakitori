@@ -22,12 +22,14 @@ export type CompletionNotificationRequest = Readonly<{
   body: string
   mode: "unfocused" | "always"
   sound: boolean
+  pendingKey?: string
   target?: CompletionNotificationTarget
 }>
 
 export type CompletionNotificationBridge = Readonly<{
   onOpen(listener: (target: CompletionNotificationTarget) => void): () => void
   permission(): Promise<NotificationPermissionState>
+  dismiss(pendingKey: string): void
   show(
     input: CompletionNotificationRequest,
   ): Promise<NotificationDeliveryResult>

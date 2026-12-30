@@ -68,7 +68,7 @@ import type {
 import type { ComputerUseStatus } from "./connections.ts"
 import type { BrowserOwner } from "./desktop-browser.ts"
 import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
-import type { AppSessionEventEnvelope } from "./events.ts"
+import type { AppSessionEventEnvelope, TurnCompletion } from "./events.ts"
 import type { ThreadGoal } from "./goal.ts"
 import type { QueuedInput } from "./input-queue.ts"
 import type {
@@ -78,6 +78,7 @@ import type {
 import type { AssetRpcParams, AssetRpcResponses } from "./asset-access.ts"
 import type { ChatGPTRpcParams, ChatGPTRpcResponses } from "./rpc-chatgpt.ts"
 import type { WeixinRpcParams, WeixinRpcResponses } from "./weixin.ts"
+import type { AutomationCommand, AutomationState } from "./automation.ts"
 import type {
   InteractionRpcParams,
   InteractionRpcResponses,
@@ -234,13 +235,31 @@ export type SessionEventNotification = Readonly<{
   event: AppSessionEventEnvelope
 }>
 
-export type SessionCompletedNotification = Readonly<{
+type SessionNotice = Readonly<{
   parentSessionId?: string
   engineId?: string
   sessionId: string
-  turnId: string
   title?: string
+  preview?: string
 }>
+
+export type SessionCompletedNotification = SessionNotice &
+  Readonly<{
+    turnId: string
+    reason?: NonNullable<TurnCompletion["reason"]>
+    automationStatus?: "completed" | "failed" | "interrupted"
+  }>
+
+export type SessionAttentionNotification = SessionNotice &
+  (
+    | Readonly<{ kind: "failed"; turnId: string }>
+    | Readonly<{
+        kind: "approval" | "question" | "resolved"
+        requestId: string
+        turnId?: string
+        action?: string
+      }>
+  )
 
 export type BrowserOwnerChangedNotification = Readonly<{
   tabId: string
@@ -290,6 +309,8 @@ export type RpcMethodParams = Readonly<
     WorkspaceRpcParams &
     InteractionRpcParams &
     McpRpcParams & {
+      "automation/list": Record<string, never>
+      "automation/change": AutomationCommand
       "computer/status": Readonly<Record<string, never>>
       "computer/connect": Readonly<Record<string, never>>
       "computer/disconnect": Readonly<Record<string, never>>
@@ -396,6 +417,8 @@ export type RpcMethodResponses = Readonly<
     WorkspaceRpcResponses &
     InteractionRpcResponses &
     McpRpcResponses & {
+      "automation/list": AutomationState
+      "automation/change": AutomationState
       "computer/status": ComputerUseStatus
       "computer/connect": ComputerUseStatus
       "computer/disconnect": ComputerUseStatus
