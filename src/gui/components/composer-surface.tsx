@@ -361,7 +361,14 @@ export function ComposerSurface({
   const hasSelection = selection.from !== selection.to
 
   useLayoutEffect(() => {
-    if (focusRevision > 0) editorRef.current?.focus()
+    if (
+      focusRevision > 0 &&
+      !(
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.closest("[data-inline-rename]")
+      )
+    )
+      editorRef.current?.focus()
   }, [focusRevision])
 
   useEffect(() => {
@@ -599,10 +606,7 @@ export function ComposerSurface({
     atBaseSuggestions.length > 0
   const suggestions: ComposerSuggestion[] =
     trigger === "@"
-      ? [
-          ...atBaseSuggestions,
-          ...(showTrailingFileHint ? [] : fileSuggestions),
-        ]
+      ? [...atBaseSuggestions, ...(showTrailingFileHint ? [] : fileSuggestions)]
       : [
           ...(trigger === "/" &&
           tokenStart === 0 &&

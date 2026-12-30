@@ -84,7 +84,6 @@ export function SidebarActivityView() {
       }),
     [],
   )
-  const [renaming, setRenaming] = useState<WorkbenchSession>()
   const [pendingDelete, setPendingDelete] = useState<WorkbenchSession>()
   const [archiveIds, setArchiveIds] = useState<ReadonlySet<string>>()
   const [readingAll, setReadingAll] = useState(false)
@@ -453,7 +452,6 @@ export function SidebarActivityView() {
                 layoutKey="activity:active"
                 draggable={false}
                 secondaryLabel={secondaryLabelFor(session)}
-                onRename={setRenaming}
                 onDelete={setPendingDelete}
               />
             ))
@@ -482,7 +480,6 @@ export function SidebarActivityView() {
               layoutKey="activity:attention"
               draggable={false}
               secondaryLabel={secondaryLabelFor(session)}
-              onRename={setRenaming}
               onDelete={setPendingDelete}
             />
           ))}
@@ -509,7 +506,6 @@ export function SidebarActivityView() {
               sectionId="pinned"
               draggable={false}
               secondaryLabel={secondaryLabelFor(session)}
-              onRename={setRenaming}
               onDelete={setPendingDelete}
             />
           ))}
@@ -543,7 +539,6 @@ export function SidebarActivityView() {
               layoutKey={`activity:${group.key}`}
               draggable={false}
               secondaryLabel={secondaryLabelFor(session)}
-              onRename={setRenaming}
               onDelete={setPendingDelete}
             />
           ))}
@@ -582,9 +577,7 @@ export function SidebarActivityView() {
       />
 
       <SidebarSessionDialogs
-        renaming={renaming}
         pendingDelete={pendingDelete}
-        onCloseRename={() => setRenaming(undefined)}
         onCloseDelete={() => setPendingDelete(undefined)}
       />
 

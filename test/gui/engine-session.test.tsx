@@ -14,7 +14,10 @@ import {
   resetClientStateForTests,
   setClientState,
 } from "../../src/gui/store/client-state-store.ts"
-import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
+import {
+  EngineConversation,
+  EngineSessionHeading,
+} from "../../src/gui/components/engine-session.tsx"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
@@ -344,12 +347,18 @@ describe("external engine workspace", () => {
     ])
     request.mockResolvedValue(current)
     await selectEngineSession(current.session)
-    render(<EngineConversation />)
+    render(
+      <>
+        <EngineSessionHeading />
+        <EngineConversation />
+      </>,
+    )
     const editor = screen.getByRole("textbox", { name: "Message the Mate" })
     await pastePrompt(editor, "/rename", true)
     await user.keyboard("{Enter}")
+    expect(screen.queryByRole("dialog")).toBeNull()
     expect(
-      screen.getByRole("dialog", { name: "Rename conversation" }),
+      screen.getByRole("textbox", { name: "Rename conversation" }),
     ).toBeDefined()
     expect(request).not.toHaveBeenCalledWith(
       "engineSession/send",

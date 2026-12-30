@@ -140,6 +140,7 @@ export const zhCNShell = {
   "Describe what you want to work on": "说说你想做什么",
   "Dismiss reminder": "关闭提醒",
   Done: "完成",
+  "Double-click to rename": "双击重命名",
   "Drop here to pin": "拖到此处固定",
   Earlier: "更早",
   "Edit project": "编辑项目",
