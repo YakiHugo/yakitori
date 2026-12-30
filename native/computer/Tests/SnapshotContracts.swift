@@ -106,6 +106,18 @@ func snapshotCompletenessContracts() throws {
         precondition(!leaf.truncated)
     }
     try refusesProofs(observe(attribute: kAXTitleAttribute, status: .success, value: [] as CFArray))
+    // Non-finite AX numeric values (e.g. NaN/Infinity from WebKit controls)
+    // must be marked unreadable rather than crashing NSJSONSerialization.
+    for value in [Double.nan, Double.infinity, -Double.infinity] {
+        let nonFinite = try observe(attribute: kAXValueAttribute, status: .success, value: NSNumber(value: value))
+        precondition(nonFinite.truncated)
+        precondition(nonFinite.rows[2]["value"] == nil)
+        precondition((nonFinite.rows[2]["unreadable_attributes"] as? [String])?.contains("value") == true)
+    }
+    let finiteValue = try observe(attribute: kAXValueAttribute, status: .success, value: NSNumber(value: 42.5))
+    precondition(!finiteValue.truncated && (finiteValue.rows[2]["value"] as? NSNumber)?.doubleValue == 42.5)
+    let boolValue = try observe(attribute: kAXValueAttribute, status: .success, value: kCFBooleanTrue)
+    precondition(!boolValue.truncated && boolValue.rows[2]["value"] as? Bool == true)
     let unknownRole = try observe(attribute: kAXRoleAttribute, status: .cannotComplete, value: nil)
     precondition(unknownRole.truncated && absent.satisfied(by: unknownRole))
     _ = try unknownRole.target(["selector": ["title": "Save", "role": kAXButtonRole]])
