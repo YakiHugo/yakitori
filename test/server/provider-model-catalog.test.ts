@@ -15,13 +15,11 @@ afterEach(async () => {
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "yakitori-provider-catalog-"))
   let models = [{ id: "coder", context_length: 32000 }]
-  let status = 200
-  let now = 1_000_000
   const requests: { key: string | undefined; path: string | undefined }[] = []
   const endpoint = createServer((request, response) => {
     requests.push({ key: request.headers.authorization, path: request.url })
     if (request.url?.split("?")[0] === "/v1/models") {
-      response.writeHead(status, { "content-type": "application/json" })
+      response.writeHead(200, { "content-type": "application/json" })
       response.end(JSON.stringify({ data: models }))
       return
     }
@@ -53,8 +51,6 @@ async function fixture() {
         configPath: join(directory, "config.toml"),
       }),
       credentialDirectory: join(directory, "keys"),
-      now: () => now,
-      catalogTtlMs: 1000,
       apply: (providers) => {
         void registrySource.replace(providers)
       },
@@ -69,12 +65,6 @@ async function fixture() {
     requests,
     models: (next: typeof models) => {
       models = next
-    },
-    status: (value: number) => {
-      status = value
-    },
-    advance: () => {
-      now += 1001
     },
   }
 }
