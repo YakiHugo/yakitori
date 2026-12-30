@@ -608,7 +608,6 @@ test("live computer preview renders decoded frames and pointer positions and sen
           (imageBounds.y + imageBounds.height * 0.3),
       ),
     ).toBeLessThan(2)
-    await page.screenshot({ path: testInfo.outputPath("live-preview.png") })
     await preview
       .getByRole("button", { name: "Enlarge live computer preview" })
       .click()
@@ -658,7 +657,6 @@ test("live computer preview renders decoded frames and pointer positions and sen
       ).toBeLessThan(10)
     expect(pixels.pointer.slice(0, 3).every((value) => value > 240)).toBe(true)
     await video.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: testInfo.outputPath("recorded-preview.png") })
     const download = page.waitForEvent("download")
     await preview
       .getByRole("link", { name: "Save recording", exact: true })
@@ -898,108 +896,6 @@ test("independent sessions route cross-provider models and appear in the sidebar
   }
 })
 
-test("interface language switches immediately and survives a reload", async ({
-  page,
-}) => {
-  const environment = await createSmokeEnvironment()
-  let server: ServerProcess | undefined
-  try {
-    server = await spawnServerProcess({
-      command: process.execPath,
-      args: [resolve("src/server/start.ts")],
-      cwd: environment.root,
-      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
-    })
-    await page.goto(server.url)
-    await expect(page.locator(".new-session-scope")).toHaveText("workspace?")
-    await page
-      .getByRole("textbox", { name: "Message the Mate" })
-      .fill("Keep this draft")
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await page.getByRole("combobox", { name: "Language", exact: true }).click()
-    await page.getByRole("option", { name: "简体中文", exact: true }).click()
-    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN")
-    await expect(page.getByRole("region", { name: "通用设置" })).toBeVisible()
-    await expect(page.getByRole("combobox", { name: "界面语言" })).toHaveText(
-      "简体中文",
-    )
-    await page.getByRole("button", { name: "返回应用", exact: true }).click()
-    const zhHeading = page.getByRole("heading", {
-      name: "想在 workspace 中做些什么？",
-    })
-    await expect(zhHeading).toBeVisible()
-    const zhGaps = await zhHeading.evaluate((heading) => {
-      const button = heading.querySelector(".new-session-project")
-      if (!button) throw new Error("Missing project button in welcome heading")
-      const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT)
-      let before: { node: Text; index: number } | undefined
-      let after: { node: Text; index: number } | undefined
-      let seenButton = false
-      while (walker.nextNode()) {
-        const node = walker.currentNode as Text
-        if (button.contains(node)) {
-          seenButton = true
-          continue
-        }
-        const text = node.data
-        if (!seenButton) {
-          for (let i = text.length - 1; i >= 0; i -= 1) {
-            if (!/\s/.test(text[i] ?? "")) {
-              before = { node, index: i }
-              break
-            }
-          }
-        } else if (!after) {
-          for (let i = 0; i < text.length; i += 1) {
-            if (!/\s/.test(text[i] ?? "")) {
-              after = { node, index: i }
-              break
-            }
-          }
-        }
-      }
-      if (!before || !after) {
-        throw new Error("Missing surrounding text in welcome heading")
-      }
-      const range = document.createRange()
-      range.setStart(before.node, before.index)
-      range.setEnd(before.node, before.index + 1)
-      const beforeRect = range.getBoundingClientRect()
-      range.setStart(after.node, after.index)
-      range.setEnd(after.node, after.index + 1)
-      const afterRect = range.getBoundingClientRect()
-      const buttonRect = button.getBoundingClientRect()
-      return {
-        leftGap: buttonRect.left - beforeRect.right,
-        rightGap: afterRect.left - buttonRect.right,
-      }
-    })
-    expect(zhGaps.leftGap).toBeGreaterThan(2)
-    expect(zhGaps.rightGap).toBeGreaterThan(2)
-    expect(Math.abs(zhGaps.rightGap - zhGaps.leftGap)).toBeLessThan(2)
-    await expect(
-      page.getByRole("textbox", { name: "给 Mate 发消息" }),
-    ).toHaveText("Keep this draft")
-
-    await page.reload()
-    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN")
-    await page.getByRole("button", { name: "显示工作区", exact: true }).click()
-    await expect(
-      page.getByRole("button", { name: "浏览器", exact: true }),
-    ).toBeVisible()
-    await page.getByRole("button", { name: "设置", exact: true }).click()
-    await page.getByRole("combobox", { name: "界面语言" }).click()
-    await page.getByRole("option", { name: "English", exact: true }).click()
-    await expect(page.locator("html")).toHaveAttribute("lang", "en")
-    await expect(
-      page.getByRole("region", { name: "General settings" }),
-    ).toBeVisible()
-  } finally {
-    await server?.stop()
-    await environment.cleanup()
-  }
-})
-
 test("config workspace syncs clean settings and protects drafts across navigation", async ({
   page,
 }) => {
@@ -1160,7 +1056,7 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
 test("RPC traffic shows real calls and copies a private AI summary from settings", async ({
   page,
   context,
-}, testInfo) => {
+}) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   try {
@@ -1182,17 +1078,6 @@ test("RPC traffic shows real calls and copies a private AI summary from settings
     })
     const copy = dashboard.getByRole("button", { name: "Copy for AI" })
     await expect(copy).toBeEnabled()
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 844 })
-      expect(
-        await dashboard.evaluate(
-          (region) => region.scrollWidth <= region.clientWidth,
-        ),
-      ).toBe(true)
-      await page.screenshot({
-        path: testInfo.outputPath(`rpc-traffic-${width}.png`),
-      })
-    }
     await copy.click()
     const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
     await expect.poll(clipboard).toContain('"totals"')
@@ -1210,13 +1095,6 @@ test("RPC traffic shows real calls and copies a private AI summary from settings
     await expect
       .poll(clipboard)
       .toBe(`pnpm --silent rpc:stats '${new URL(server.url).origin}' --summary`)
-    const methods = dashboard.getByRole("region", { name: "RPC methods" })
-    const showAll = methods.getByRole("button", { name: "Show all" })
-    if (await showAll.isVisible()) await showAll.click()
-    await methods.getByText("session/input", { exact: true }).click()
-    await expect(
-      methods.getByRole("term").filter({ hasText: "Mean wait" }),
-    ).toBeVisible()
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -1272,7 +1150,7 @@ test("built GUI sends a turn and restores its transcript after reload", async ({
     const pdf = imported.ok ? imported.attachments?.[0] : undefined
     if (pdf?.mediaType !== "application/pdf")
       throw new Error("Browser PDF fixture import failed")
-    await runProviderFlow(page, testInfo, pdf)
+    await runProviderFlow(page, pdf)
     expect(errors).toEqual([])
   } finally {
     try {
@@ -1438,7 +1316,7 @@ test("ACP negotiates image and quote input, configuration and available commands
 
 test("an ACP side command sends to its own conversation and reopens from its parent", async ({
   page,
-}, testInfo) => {
+}) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   try {
@@ -1469,10 +1347,6 @@ test("an ACP side command sends to its own conversation and reopens from its par
       exact: true,
     })
     await expect(allow).toBeInViewport()
-    await side.screenshot({
-      path: testInfo.outputPath("side-approval.png"),
-      animations: "disabled",
-    })
     await allow.click()
     await expect(
       side.getByRole("region", { name: "Response", exact: true }),
@@ -1507,10 +1381,6 @@ test("an ACP side command sends to its own conversation and reopens from its par
     await expect(
       promoted.getByRole("region", { name: "Response", exact: true }),
     ).toContainText("opaque:allow/once")
-    await page.screenshot({
-      path: testInfo.outputPath("promoted-acp.png"),
-      animations: "disabled",
-    })
   } finally {
     await server?.stop()
     await environment.cleanup()

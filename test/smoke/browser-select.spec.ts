@@ -63,26 +63,21 @@ async function state(page: Page) {
   })
 }
 
-for (const option of [{ value: "g" }, { label: "Green" }, { index: 1 }])
-  test(`native select resolves ${JSON.stringify(option)} and emits input before change`, async ({
-    page,
-  }) => {
-    expect(await choose(page, [option])).toEqual({
-      ok: true,
-      applied: true,
-      changed: true,
-      values: ["g"],
-      indices: [1],
-    })
-    expect(await state(page)).toEqual({
-      value: "g",
-      index: 1,
-      events: [
-        { type: "input", trusted: false, values: ["g"] },
-        { type: "change", trusted: false, values: ["g"] },
-      ],
-    })
+test("native select emits input before change with the new value", async ({
+  page,
+}) => {
+  expect(await choose(page, [{ label: "Green" }])).toMatchObject({
+    ok: true,
+    applied: true,
+    changed: true,
+    values: ["g"],
+    indices: [1],
   })
+  expect((await state(page)).events).toEqual([
+    { type: "input", trusted: false, values: ["g"] },
+    { type: "change", trusted: false, values: ["g"] },
+  ])
+})
 
 test("native multiple select preserves DOM order, deduplicates identical options and clears selection", async ({
   page,

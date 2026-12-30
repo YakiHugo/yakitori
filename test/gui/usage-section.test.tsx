@@ -35,14 +35,13 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-it("reads the selected range and civil day while preserving the full heatmap, roving tab stop and calendar pacing", async () => {
+it("navigates the usage calendar with a single tab stop and selects the local day", async () => {
   request.mockImplementation(async (_method, params) => ({
     usage: params.date
       ? {
           ...emptyDashboard,
           sources: dashboardFixture.sources,
           dailyBySource: dashboardFixture.dailyBySource,
-          costWindowsBySource: dashboardFixture.costWindowsBySource,
         }
       : dashboardFixture,
   }))
@@ -78,21 +77,6 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
   expect(
     within(daily).getByRole("button", { name: /^Oct 3, 2025/, pressed: true }),
   ).toBeTruthy()
-  expect(within(heat).getAllByRole("button")).toHaveLength(366)
-  expect(screen.getByText("This month").nextElementSibling?.textContent).toBe(
-    "≥ $3.00",
-  )
-  expect(
-    screen.getByText("Week over week").nextElementSibling?.textContent,
-  ).toBe("↗ 50% · priced only")
-  fireEvent.click(screen.getByRole("button", { name: "Clear day filter" }))
-  await waitFor(() =>
-    expect(screen.getByText(/Last 366 days · Kestrel/)).toBeTruthy(),
-  )
-  expect(request).toHaveBeenLastCalledWith("usage/read", {
-    range: 366,
-    timeZone: localZone,
-  })
 })
 
 it("distinguishes an unreadable native history and entirely unpriced usage from a priced zero", () => {

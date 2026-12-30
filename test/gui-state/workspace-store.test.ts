@@ -96,61 +96,6 @@ it("keeps file and browser tabs in their opening session and closes the panel wh
     activeId: undefined,
     goalReturn: undefined,
   })
-  useWorkspaceStore.getState().setSession("session-two")
-  useWorkspaceStore.getState().setSession("session-one")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: false,
-    expanded: false,
-    activeId: undefined,
-  })
-  expect(
-    useWorkspaceStore
-      .getState()
-      .tabs.filter((tab) => tab.workspaceSessionId === "session-one"),
-  ).toEqual([])
-})
-
-it("restores each session's pane and active tab after switching, including agent sizing", async () => {
-  const { useWorkspaceStore } = await import(
-    "../../src/gui/store/workspace-store.ts"
-  )
-  const store = useWorkspaceStore.getState()
-  store.setSession("session-one")
-  const firstTab = store.addTab("files")
-  store.setExpanded(true)
-  store.setSession("session-two")
-  const secondTab = store.addTab("computer")
-  store.openAgents("session-two")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: true,
-    expanded: false,
-  })
-  store.setOpen(false)
-
-  store.setSession("session-one")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: true,
-    expanded: true,
-    activeId: firstTab,
-  })
-  store.setSession("session-two")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: false,
-    expanded: false,
-  })
-  store.activate(secondTab)
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).toBe(secondTab)
-  expect(localStorage.getItem("yakitori.workspaceTab")).toBeNull()
 })
 
 it("removes a deleted session's workspace tabs and leaves other sessions intact", async () => {

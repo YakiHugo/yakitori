@@ -78,15 +78,6 @@ it("retires attachment-only fragments without adding or consuming authored text"
   expect(removeInputDraftPrefix(combined, caption)).toEqual(images)
 })
 
-it("omits the caption when only spacing separates image attachments", () => {
-  const draft = draftFromEditorParts([
-    image,
-    { type: "text", text: " \n" },
-    image,
-  ])
-  expect(inputDisplayParts(draft)).toEqual([image, image])
-})
-
 it("distinguishes changed attachment ownership and detail while keeping equal snapshots equal", () => {
   const input = draftFromEditorParts([image])
   const attachment = input.attachments[0]

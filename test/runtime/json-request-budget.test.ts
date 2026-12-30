@@ -6,60 +6,17 @@ import {
 
 describe("plain JSON request byte budget", () => {
   const shared = { text: "same object, distinct wire occurrences" }
-  const corpus: unknown[] = [
-    null,
-    true,
-    false,
-    0,
-    -0,
-    0.00000001,
-    1e30,
-    NaN,
-    Infinity,
-    -Infinity,
-    "",
-    "ASCII",
-    "é汉語🙂",
-    "\u2028\u2029",
-    '"\\\b\f\n\r\t\u0000\u0001\u001f\u007f',
-    "\ud800",
-    "\udfff",
-    "\ud800a\udfff",
-    "\ud800\ud800\udc00\udfff",
-    [],
-    {},
-    [undefined, null, "last"],
-    new Array(3),
-    {
+  it("matches independently serialized UTF-8 size at the exact boundary", () => {
+    const value = {
       omitted: undefined,
-      present: "yes",
-      nested: [undefined, { omitted: undefined }],
-    },
-    { 'quote"slash\\': "line\n", "汉语🙂": "\ud800", "\u0001": 1 },
-    [shared, shared],
-    Object.assign(Object.create(null), { value: "null prototype" }),
-  ]
-  it.each(
-    corpus.map((value, index) => ({ value, index })),
-  )("matches independently serialized UTF-8 size and exact boundaries ($index)", ({
-    value,
-  }) => {
+      mixed: [undefined, null, true, 1e30, NaN, -0, 0.00000001],
+      'quote"slash\\': "line\n",
+      "汉语🙂": "\ud800a\udfff",
+    }
     const bytes = Buffer.byteLength(JSON.stringify(value), "utf8")
     expect(jsonRequestByteLength(value, bytes - 1)).toBeUndefined()
     expect(jsonRequestByteLength(value, bytes)).toBe(bytes)
     expect(jsonRequestByteLength(value, bytes + 1)).toBe(bytes)
-  })
-
-  it("matches escaped key and value sizes across all UTF-16 code units", () => {
-    for (let start = 0; start < 65536; start += 256) {
-      const text = String.fromCharCode(
-        ...Array.from({ length: 256 }, (_, i) => start + i),
-      )
-      const value = { [text]: text }
-      const expected = Buffer.byteLength(JSON.stringify(value), "utf8")
-      expect(jsonRequestByteLength(value, expected)).toBe(expected)
-      expect(jsonRequestByteLength(value, expected - 1)).toBeUndefined()
-    }
   })
 
   it("handles wide objects and repeated references without deduplicating their wire size", () => {

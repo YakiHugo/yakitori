@@ -15,8 +15,7 @@ const dragId = "browser_drag_00000000-0000-4000-8000-000000000001"
 
 function fixture() {
   const events = new EventEmitter(),
-    closed = new AbortController(),
-    mutations = new BrowserPendingMutations(() => destroyed),
+    mutations = new BrowserPendingMutations(() => false),
     drag = new BrowserDrag({
       on: events.on.bind(events),
       off: events.off.bind(events),
@@ -27,11 +26,9 @@ function fixture() {
       sessionId?: string
     }[] = [],
     pending = Promise.withResolvers<void>()
-  let destroyed = false,
-    deadline = new AbortController(),
+  let deadline = new AbortController(),
     blockCancel = false,
-    blockFocusRestore = false,
-    native = true
+    blockFocusRestore = false
   const emit = (method: string, params: object, sessionId = "source_session") =>
     events.emit("message", {}, method, params, sessionId)
   const scope = {
@@ -41,7 +38,7 @@ function fixture() {
       url: "https://owned.test/",
     },
     frame: { reference: "frame_ticket", sessionId: "source_session" },
-    closed: closed.signal,
+    closed: new AbortController().signal,
   }
   const command = async (
     method: string,
@@ -62,7 +59,7 @@ function fixture() {
         })
       if (method === "Runtime.callFunctionOn") {
         if (params.functionDeclaration === "function(){return this.finish()}")
-          result = { result: { value: native } }
+          result = { result: { value: true } }
         else if (params.functionDeclaration === "function(){this.cleanup()}")
           result = {}
         else result = { result: { objectId: "original_drag_hook" } }
@@ -85,12 +82,9 @@ function fixture() {
   }
   return {
     drag,
-    scope,
-    command,
     calls,
     emit,
     events,
-    closed,
     pending,
     mutations,
     arm: () => drag.arm(scope, "source_node", "owned_group", command),
@@ -106,15 +100,9 @@ function fixture() {
     renew: () => {
       deadline = new AbortController()
     },
-    pointerOnly: () => {
-      native = false
-    },
-    destroy: () => {
-      destroyed = true
-    },
     cleanup: async () => {
       mutations.assertCompleted()
-      await drag.cleanup(destroyed)
+      await drag.cleanup(false)
     },
   }
 }

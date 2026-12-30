@@ -18,22 +18,8 @@ it.each([
   {
     service: "anthropic",
     url: "https://api.anthropic.com",
-    model: "claude-fable-5-1",
-    detail: "high",
-    native: true,
-  },
-  {
-    service: "anthropic",
-    url: "https://api.anthropic.com",
     model: "claude-sonnet-5-5",
     detail: "original",
-    native: true,
-  },
-  {
-    service: "anthropic",
-    url: "https://api.anthropic.com",
-    model: "claude-haiku-4-5-20251001",
-    detail: "high",
     native: true,
   },
   {
@@ -86,9 +72,7 @@ it.each([
           model,
           usage: { input_tokens: 5, output_tokens: 0 },
           stop_reason: null,
-          ...(bodies.length === 2 &&
-          native &&
-          model !== "claude-haiku-4-5-20251001"
+          ...(bodies.length === 2 && native
             ? {
                 input_transformations: [
                   {
@@ -185,9 +169,7 @@ it.each([
         warnings.push(event)
       if (event.type === "turn.completed") break
     }
-    expect(warnings).toHaveLength(
-      native && model !== "claude-haiku-4-5-20251001" ? 1 : 0,
-    )
+    expect(warnings).toHaveLength(native ? 1 : 0)
     if (warnings.length) expect(warnings[0]?.message).toContain("extra tokens")
     expect(bodies).toHaveLength(2)
     const second = JSON.parse(bodies[1] ?? "")

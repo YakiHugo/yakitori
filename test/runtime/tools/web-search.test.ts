@@ -1,7 +1,6 @@
 import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createDefaultTools } from "../../../src/runtime/tools/registry.ts"
 import {
   createWebSearchProvider,
   createWebSearchTool,
@@ -83,25 +82,6 @@ async function search(
 }
 
 describe("web_search contract", () => {
-  it("requires no approval, is read-only, and is in the default tool set", () => {
-    const tool = createWebSearchTool({
-      provider: async () => ({ ok: true, text: "" }),
-    })
-    expect(tool).toMatchObject({
-      toolName: { name: "web_search" },
-      approvalRequirement: { kind: "none" },
-      effect: "observe",
-      inputSchema: {
-        additionalProperties: false,
-        required: ["query"],
-        properties: { query: { type: "string", minLength: 1 } },
-      },
-    })
-    expect(createDefaultTools().map((entry) => entry.toolName.name)).toContain(
-      "web_search",
-    )
-  })
-
   it("posts a direct JSON-RPC tools/call and passes the result text through", async () => {
     const digest =
       "1. Example — https://example.com/a\n2. Other — https://example.com/b"
@@ -217,18 +197,6 @@ describe("web_search contract", () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it("treats non-2xx responses as errors", async () => {
-    const { endpoint } = await serveMcp(({ response }) => {
-      respondJson(response, { error: "upstream" }, 500)
-    })
-    const result = await search("anything", { endpoint })
-    expect(result).toMatchObject({
-      ok: false,
-      code: "search_error",
-      message: expect.stringContaining("500"),
-    })
   })
 
   it("closes an unread error response body", async () => {

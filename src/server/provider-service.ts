@@ -142,8 +142,6 @@ export function createProviderService(
     credentialDirectory: string
     registry?: () => ProviderRegistry | undefined
     modelSettingsChanged?(settings: ModelSettingsConfiguration): void
-    now?: () => number
-    catalogTtlMs?: number
     changed?(): void
     subscriptions?: () => SubscriptionConnections | undefined
     apply(
@@ -156,7 +154,6 @@ export function createProviderService(
   const modelsCache = join(input.credentialDirectory, "..", "models-cache")
   const versions = createCodexClientVersions({
     directory: join(modelsCache, "versions"),
-    ...(input.now ? { now: input.now } : {}),
   })
   const history = createProviderConfigurationHistory(
     join(input.credentialDirectory, "..", "provider-history"),
@@ -198,10 +195,6 @@ export function createProviderService(
         discover: (signal) =>
           discoverProviderModels(configuration, key, signal),
         changed: () => input.changed?.(),
-        ...(input.now ? { now: input.now } : {}),
-        ...(input.catalogTtlMs === undefined
-          ? {}
-          : { ttlMs: input.catalogTtlMs }),
       })
       catalogs.set(identity, catalog)
     }
@@ -337,7 +330,7 @@ export function createProviderService(
                   identity: `${createProviderContinuationScope(id, configuration.baseURL, key)}:${configuration.wireApi}`,
                   status: {
                     state,
-                    checkedAt: (input.now ?? Date.now)(),
+                    checkedAt: Date.now(),
                     ...(message ? { message } : {}),
                   },
                 })
@@ -943,7 +936,7 @@ export function createProviderService(
           identity: `${createProviderContinuationScope(id, configuration.baseURL, key)}:${configuration.wireApi}`,
           status: {
             state,
-            checkedAt: (input.now ?? Date.now)(),
+            checkedAt: Date.now(),
             ...(message ? { message } : {}),
           },
         })

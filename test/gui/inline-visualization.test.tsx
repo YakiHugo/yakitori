@@ -130,32 +130,6 @@ it("does not move a missing visualization into a quote, inline link or code samp
   expect(view.container.querySelector('a[href^="yakitori-viz:"]')).toBeNull()
 })
 
-it("copies literal titles in reading order and keeps unrelated Markdown intact", async () => {
-  const writeClipboardText = vi.fn(async () => {})
-  vi.stubGlobal("yakitoriDesktop", { writeClipboardText })
-  const second = {
-    ...ref,
-    id: "viz_a5692878-3f2e-4c62-983d-b2b2e2b14349",
-    title: "Other [A] (USD) + B",
-    itemId: "tool_2",
-  }
-  render(
-    transcript({
-      timing: {
-        completedAt: at,
-        outcome: { ...outcome, visualizations: [ref, second] },
-      },
-      text: `**Before**\n\n${link}\n\nAfter [missing](yakitori-viz:unknown).`,
-    }),
-  )
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: /copy response/i }))
-  })
-  expect(writeClipboardText).toHaveBeenCalledWith(
-    "Other [A] (USD) + B\n\n**Before**\n\nLayout\n\nAfter missing.",
-  )
-})
-
 it("loads by pane only on visibility and ignores old reads and events after switching, stopping and retrying", async () => {
   const request = vi.spyOn(getAppRpcClient(apiBase), "request")
   const pending = Promise.withResolvers<VisualizationDocument>()

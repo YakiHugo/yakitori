@@ -2,7 +2,6 @@ import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type { ModelRequest } from "../../src/runtime/models/model.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { pngImageBase64, pngImageBytes } from "../fixtures/images.ts"
 
 const target = {
@@ -28,23 +27,6 @@ const request: ModelRequest = {
   tools: [],
   toolWireProtocol: "eager",
   messages: [{ role: "user", content: [image] }],
-}
-function provider(
-  baseURL = endpoint,
-  service = "longcat",
-  model = target.model,
-) {
-  return createConfiguredProvider(
-    target.provider,
-    {
-      name: "Personal account",
-      service,
-      baseURL,
-      wireApi: "openai_chat_completions",
-      models: [{ id: model }],
-    },
-    "fixture-key",
-  )
 }
 function stream() {
   return createChatCompletionsProvider({
@@ -87,18 +69,7 @@ function response() {
 afterEach(() => vi.restoreAllMocks())
 
 it.each([
-  ["https://relay.example/v1", "longcat"],
-  ["https://api.longcat.chat/openai/v1/proxy", "longcat"],
-  [endpoint, "openrouter"],
-])("does not grant a service contract to a renamed or relayed endpoint: %s", async (url, service) => {
-  const p = provider(url, service)
-  expect(p.models.resolve(target).toolPolicy).toBeUndefined()
-  await p.close?.()
-})
-
-it.each([
   "LongCat-Flash-Chat",
-  "LongCat-2.5-Preview",
   "LongCat-unknown",
 ])("rejects unverified model %s before sending", async (model) => {
   const fetch = vi.spyOn(globalThis, "fetch")

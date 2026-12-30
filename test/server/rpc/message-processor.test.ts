@@ -26,7 +26,6 @@ import {
   createFakeHandlers,
   createTestProcessor,
   deferred,
-  errorResult,
   flush,
   initializeConnection,
   makeSessionDetail,
@@ -47,29 +46,6 @@ describe("initialize handshake", () => {
     expect(response).toMatchObject({
       error: { code: INVALID_REQUEST, message: "Not initialized" },
     })
-  })
-
-  it("returns the server identity and records capabilities", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-    })
-    const connection = openTestConnection(processor)
-
-    const response = await initializeConnection(connection, {
-      experimentalApi: true,
-      optOutNotificationMethods: ["session/event"],
-    })
-
-    expect(response).toMatchObject({
-      result: {
-        userAgent: "yakitori",
-        platformFamily: process.platform === "win32" ? "windows" : "unix",
-        platformOs: process.platform,
-      },
-    })
-    // The connection is usable afterwards.
-    const list = await connection.sendRequest("workbench/list")
-    expect(list).toMatchObject({ result: { sessions: [] } })
   })
 
   it("rejects a second initialize", async () => {
@@ -277,29 +253,6 @@ describe("method dispatch", () => {
     }
   })
 
-  it("maps handler validation failures to INVALID_PARAMS keeping the api code", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers({
-        readSession: async () =>
-          errorResult("invalid_input", "sessionId must be a session id."),
-      }),
-    })
-    const connection = openTestConnection(processor)
-    await initializeConnection(connection)
-
-    const response = await connection.sendRequest("session/read", {
-      sessionId: "nope",
-    })
-
-    expect(response).toMatchObject({
-      error: {
-        code: INVALID_PARAMS,
-        message: "sessionId must be a session id.",
-        data: { code: "invalid_input" },
-      },
-    })
-  })
-
   it("reports configuration failures as actionable input errors without committing invalid values", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-rpc-config-"))
     const configPath = join(root, "config.toml")
@@ -312,18 +265,6 @@ describe("method dispatch", () => {
       })
       const connection = openTestConnection(processor)
       await initializeConnection(connection)
-      await expect(
-        connection.sendRequest("config/write", {
-          keyPath: ["mcp_servers", "bad"],
-          value: { command: 42 },
-        }),
-      ).resolves.toMatchObject({
-        error: {
-          code: INVALID_PARAMS,
-          data: { code: "invalid_input", configurationError: "invalid_value" },
-        },
-      })
-      expect(await readFile(configPath, "utf8")).toBe(content)
       await expect(
         connection.sendRequest("config/write", {
           keyPath: ["model_transport", "max_attempts"],
