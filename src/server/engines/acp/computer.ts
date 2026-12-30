@@ -82,13 +82,16 @@ export function createAcpComputer(
   let client: McpClient | undefined
   let closing = false
   async function connect(signal: AbortSignal) {
-    if (client) return client
+    if (client?.isRunning()) return client
+    client = undefined
     const next = new McpClient(
       computerUseServerName,
       config,
       () => {},
       () => {},
-      () => {},
+      () => {
+        if (client === next) client = undefined
+      },
     )
     try {
       const actual = await next.start(signal)
@@ -103,7 +106,7 @@ export function createAcpComputer(
             "The installed computer tools changed. Reconnect this session.",
           )
       }
-      client = next
+      if (next.isRunning()) client = next
       return next
     } catch (cause) {
       await next.close()
@@ -120,6 +123,7 @@ export function createAcpComputer(
     const pending = new Set<Promise<CallToolResult>>()
     const epoch = control.epoch
     let used: McpClient | undefined
+    let usedForInput = false
     let finishing: Promise<void> | undefined
     async function call(
       tool: McpToolDescription,
@@ -167,6 +171,13 @@ export function createAcpComputer(
             input,
             images,
             async () => {
+              // Do not replace a helper that exited after acquiring write ownership;
+              // turn cleanup must remain unconfirmed until the session reconnects.
+              if (used && !used.isRunning() && usedForInput)
+                return refusal(
+                  "computer_cleanup_pending",
+                  "Computer cleanup was not confirmed. Reconnect this session.",
+                )
               const helper = await connect(signal)
               signal.throwIfAborted()
               // Both approval and cold helper startup can outlive a config edit.
@@ -180,7 +191,8 @@ export function createAcpComputer(
                   "Computer use was disconnected.",
                 )
               signal.throwIfAborted()
-              if (!used) {
+              if (used !== helper) {
+                used?.onComputerEvents(undefined)
                 used = helper
                 helper.onComputerEvents({
                   windowInput: () => control.yieldWindow(owner),
@@ -188,6 +200,7 @@ export function createAcpComputer(
                     control.setPreviewTarget(owner, params),
                 })
               }
+              if (tool.name !== "observe") usedForInput = true
               return helper.bindObjectTool(tool)(input, signal)
             },
             refusal,
@@ -213,12 +226,15 @@ export function createAcpComputer(
       used?.onComputerEvents(undefined)
       await Promise.allSettled(pending)
       try {
-        if (used) {
+        // An exited helper that only served observations retains no live tickets
+        // or desktop mutations; only live helpers and write owners require turn_ended.
+        if (used && (used.isRunning() || usedForInput)) {
           const internal = catalog.find(
             (tool) => tool.name === computerInternalTool,
           )
           if (
             !internal ||
+            !used.isRunning() ||
             (await used.bindObjectTool(internal)({ action: "turn_ended" }))
               .isError
           )
@@ -285,6 +301,11 @@ export function createAcpComputer(
           return refusal(
             "invalid_arguments",
             "Unknown computer tool or arguments.",
+          )
+        if (failedOwner && !closing && !lifetime.aborted)
+          return refusal(
+            "computer_cleanup_pending",
+            "Computer cleanup was not confirmed. Reconnect this session.",
           )
         if (!active || closing || lifetime.aborted)
           return refusal(
