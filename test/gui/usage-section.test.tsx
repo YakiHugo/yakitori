@@ -43,15 +43,34 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
           ...emptyDashboard,
           sources: dashboardFixture.sources,
           dailyBySource: dashboardFixture.dailyBySource,
-          costWindowsBySource: dashboardFixture.costWindowsBySource,
+          costWindowsBySource: {
+            all: {
+              todayUsd: 3,
+              thisWeekUsd: 3,
+              previousWeekUsd: 2,
+              thisMonthUsd: 3,
+              previousMonthUsd: 2,
+              allTimeUsd: 5,
+              unpricedWindows: ["today", "thisWeek", "thisMonth", "allTime"],
+              activeDaysAllTime: 2,
+              dayOfMonth: 3,
+              daysInMonth: 31,
+            },
+          },
         }
       : dashboardFixture,
   }))
   render(<UsageSection />)
+  const topbar = screen
+    .getByRole("heading", { name: "Usage" })
+    .closest("header")
+  if (!topbar) throw new Error("Missing usage header")
+  const header = within(topbar)
   fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }))
-  await waitFor(() =>
-    expect(screen.getByText("Last 7 days")).toBeTruthy(),
-  )
+  await header.findByText("Last 7 days")
+  expect(
+    header.getByRole("button", { name: "Last 7 days", pressed: true }),
+  ).toBeTruthy()
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: 7,
     timeZone: localZone,
@@ -88,7 +107,10 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
   ).toBe("$3.00+")
   expect(screen.getByText("WoW").querySelector("b")?.textContent).toBe("↗ 50%")
   fireEvent.click(screen.getByRole("button", { name: "Clear day filter" }))
-  await waitFor(() => expect(screen.getByText("Last 1 year")).toBeTruthy())
+  await header.findByText("Last 1 year")
+  expect(
+    header.getByRole("button", { name: "Last 1 year", pressed: true }),
+  ).toBeTruthy()
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: 366,
     timeZone: localZone,
