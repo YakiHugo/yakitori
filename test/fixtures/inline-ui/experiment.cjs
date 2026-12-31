@@ -665,7 +665,14 @@ async function checkCharts({
   step("zoom keeps both guest surfaces aligned with their hosts")
   win.setContentSize(1080, 1000)
   win.webContents.setZoomFactor(1.25)
+  // Window resize and guest reflow are asynchronous. A scroll computed with
+  // the old line wraps can never reach its target after the transcript reflows.
+  await until(
+    () => hostJs("innerWidth === 1080 / 1.25 && innerHeight === 1000 / 1.25"),
+    "zoomed conversation viewport",
+  )
   for (const [pane, card] of views) {
+    await waitForChartBounds(card, 1.25)
     await align(pane, 70)
     await waitForChartBounds(card, 1.25)
   }
