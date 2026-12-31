@@ -80,6 +80,7 @@ import {
   type HookMatcherGroup,
 } from "../runtime/extensions/hooks.ts"
 import type {
+  ExtensionHookInput,
   ExtensionHookSummary,
   ExtensionHooksListResponse,
   HookTrustStatus,
@@ -105,6 +106,7 @@ export type UserConfigStore = {
   readConfiguration(input?: ConfigReadInput): Promise<UserConfiguration>
   readSnapshot(input?: ConfigReadInput): Promise<ConfigurationSnapshot>
   inspectHooks(input?: ConfigReadInput): Promise<ExtensionHooksListResponse>
+  writeHook(input: UserHookWrite): Promise<void>
   readFile(cwd?: string): Promise<ConfigFileSnapshot>
   write(preference: ApiUserModelPreference): Promise<ApiUserModelPreference>
   writeValue(input: ConfigValueWrite): Promise<ConfigurationSnapshot>
@@ -112,6 +114,13 @@ export type UserConfigStore = {
 }
 
 export type ConfigReadInput = Readonly<{ cwd?: string; includeMcp?: boolean }>
+
+type UserHookWrite = Readonly<
+  { expectedVersion: string } & (
+    | { previous?: ExtensionHookSummary; hook: ExtensionHookInput }
+    | { previous: ExtensionHookSummary; hook?: never }
+  )
+>
 
 export type ConfigValueWrite = Readonly<{
   keyPath: readonly string[]
@@ -216,6 +225,9 @@ export function createUserConfigStore(
         ...input,
         ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       })
+    },
+    writeHook(input) {
+      return enqueueWrite(() => writeUserHook(configPath, input))
     },
     async readFile(cwd) {
       if (cwd === undefined) return readEditorFile(configPath)
@@ -1809,6 +1821,120 @@ function instructionsFromConfig(
   })
   result.skills = paths === undefined ? { config } : { paths, config }
   return result
+}
+
+type RawHookGroup = TomlTable & { hooks: TomlTable[] }
+
+function removeHookAndShiftState(
+  path: string,
+  groups: RawHookGroup[],
+  states: TomlTable,
+  previous: ExtensionHookSummary,
+) {
+  const { event, groupIndex, handlerIndex } = previous
+  const group = groups[groupIndex]
+  if (!group?.hooks[handlerIndex])
+    throw new ConfigurationError("User hook entry no longer exists.")
+  delete states[previous.key]
+  group.hooks.splice(handlerIndex, 1)
+
+  // Move left in order, including absent states. Matching by command would
+  // conflate identical handlers with different approvals.
+  const key = (index: number, slot: number) =>
+    hookDeclarationKey(path, event, index, slot)
+  const move = (from: string, to: string) => {
+    const state = states[from]
+    if (state === undefined) delete states[to]
+    else states[to] = state
+    delete states[from]
+  }
+  if (group.hooks.length) {
+    for (let slot = handlerIndex; slot < group.hooks.length; slot++)
+      move(key(groupIndex, slot + 1), key(groupIndex, slot))
+  } else {
+    groups.splice(groupIndex, 1)
+    for (const [index, remaining] of groups.entries()) {
+      if (index < groupIndex) continue
+      for (const slot of remaining.hooks.keys())
+        move(key(index + 1, slot), key(index, slot))
+    }
+  }
+}
+
+async function writeUserHook(
+  path: string,
+  { expectedVersion, previous, hook }: UserHookWrite,
+): Promise<void> {
+  const document = await readConfigDocument(path)
+  if ((document?.version ?? fingerprint("")) !== expectedVersion)
+    throw new ConfigVersionConflictError()
+
+  // Validate before editing the raw tables so unknown fields and TOML types
+  // survive. Runtime configuration omits disabled handlers and their indices.
+  const value = document?.value ?? {}
+  hooksFromConfig(value)
+  hookStatesFromConfig(value)
+  const hooks = (value.hooks ?? {}) as TomlTable
+  const states = (hooks.state ?? {}) as TomlTable
+  const groupsFor = (event: HookEvent) => (hooks[event] ?? []) as RawHookGroup[]
+  let editedGroup: RawHookGroup | undefined
+  let editedHandler: TomlTable = {}
+  let editedState: TomlTable = {}
+
+  if (previous) {
+    const { event, groupIndex, handlerIndex } = previous
+    const groups = groupsFor(event)
+    const group = groups[groupIndex]
+    const handler = group?.hooks[handlerIndex]
+    if (
+      previous.source !== "user" ||
+      previous.key !== hookDeclarationKey(path, event, groupIndex, handlerIndex) ||
+      !group ||
+      !handler
+    )
+      throw new ConfigurationError("User hook entry no longer exists.")
+    editedHandler = handler
+    editedState = (states[previous.key] ?? {}) as TomlTable
+    if (hook?.event === event && group.hooks.length === 1) {
+      editedGroup = group
+    } else {
+      removeHookAndShiftState(path, groups, states, previous)
+      if (!groups.length) delete hooks[event]
+    }
+  }
+
+  if (hook) {
+    const groups = groupsFor(hook.event)
+    if (!editedGroup) {
+      editedGroup = { hooks: [editedHandler] }
+      groups.push(editedGroup)
+      hooks[hook.event] = groups
+    }
+    if (hook.matcher === undefined) delete editedGroup.matcher
+    else editedGroup.matcher = hook.matcher
+    editedHandler.type = "command"
+    editedHandler.command = hook.command
+    if (hook.timeoutMs === undefined) delete editedHandler.timeout_ms
+    else editedHandler.timeout_ms = hook.timeoutMs
+    if (hook.async === undefined) delete editedHandler.async
+    else editedHandler.async = hook.async
+    delete editedHandler.trusted_hash
+    const key = hookDeclarationKey(
+      path,
+      hook.event,
+      groups.indexOf(editedGroup),
+      0,
+    )
+    states[key] = {
+      ...editedState,
+      enabled: editedState.enabled ?? true,
+      trusted_hash: hookHandlerHash({ type: "command", ...hook }),
+    }
+    hooks.state = states
+  }
+  const candidate = await updatedDocument(path, document, { ...value, hooks })
+  await readConfigurationSnapshot(path, {}, candidate)
+  await writeAtomically(path, candidate.content, expectedVersion)
 }
 
 type HookStateEntry = Readonly<{
