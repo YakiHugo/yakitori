@@ -304,7 +304,8 @@ function matches(
   try {
     return new RegExp(pattern).test(value)
   } catch (cause) {
-    throw new Error(`Invalid hook matcher: ${pattern}`, { cause })
+    if (!(cause instanceof SyntaxError)) throw cause
+    throw new HookCommandError(`Invalid hook matcher: ${pattern}`, { cause })
   }
 }
 

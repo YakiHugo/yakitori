@@ -1,5 +1,5 @@
 import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
@@ -16,11 +16,18 @@ import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
 
+const diagnostics = {
+  interruption: "PostToolUse was interrupted",
+  timeout: "hook timed out",
+  invalidMatcher: "Invalid hook matcher",
+}
+
 it.each([
   { toolFails: false, hookFailure: "interruption" },
   { toolFails: true, hookFailure: "interruption" },
   { toolFails: true, hookFailure: "timeout" },
-])("persists a completed tool effect after post hook $hookFailure (toolFails=$toolFails)", async ({
+  { toolFails: false, hookFailure: "invalidMatcher" },
+] as const)("persists a completed tool effect after post hook $hookFailure (toolFails=$toolFails)", async ({
   toolFails,
   hookFailure,
 }) => {
@@ -28,7 +35,8 @@ it.each([
     ready = join(root, "hook-ready"),
     effect = join(root, "effect"),
     script = join(root, "hook.mjs"),
-    store = await openTestSqliteThreadStore(join(root, "store"))
+    storeRoot = join(root, "store")
+  let store = await openTestSqliteThreadStore(storeRoot)
   await writeFile(
     script,
     `import {writeFileSync} from 'node:fs';for await(const _ of process.stdin){};writeFileSync(${JSON.stringify(ready)},String(process.pid));setInterval(()=>{},1000);`,
@@ -42,7 +50,7 @@ it.each([
     hooks = createHookRunner({
       [HookEvent.PostToolUse]: [
         {
-          matcher: "effect",
+          matcher: hookFailure === "invalidMatcher" ? "[" : "effect",
           hooks: [{ ...handler, trustedHash: hookHandlerHash(handler) }],
         },
       ],
@@ -56,7 +64,6 @@ it.each([
       },
       { content: [{ type: "text", text: "done" }] },
     ])
-  let effects = 0
   const createManager = () =>
     new ThreadManager({
       store,
@@ -72,8 +79,7 @@ it.each([
               effect: "mutate",
               approvalRequirement: { kind: "none" },
               async execute() {
-                effects++
-                await writeFile(effect, "committed exactly once")
+                await appendFile(effect, "committed\n")
                 return toolFails
                   ? {
                       ok: false,
@@ -128,7 +134,6 @@ it.each([
     } else {
       await expect.poll(() => thread.status).toBe(SessionStatus.Idle)
     }
-    expect(await readFile(effect, "utf8")).toBe("committed exactly once")
     const durable = await store.readThread(thread.id)
     const completion = durable?.rollout.flatMap(({ item }) =>
       item.type === "item_completed" &&
@@ -145,6 +150,7 @@ it.each([
     ])
     if (!toolFails) expect(completion?.[0]).not.toHaveProperty("error")
     await manager.shutdown()
+    store = await openTestSqliteThreadStore(storeRoot)
     manager = createManager()
     const restored = await manager.resumeThread(thread.id)
     expect(
@@ -166,15 +172,11 @@ it.each([
         },
         {
           type: "text",
-          text: expect.stringContaining(
-            hookFailure === "timeout"
-              ? "hook timed out"
-              : "PostToolUse was interrupted",
-          ),
+          text: expect.stringContaining(diagnostics[hookFailure]),
         },
       ]),
     })
-    expect(effects).toBe(1)
+    expect(await readFile(effect, "utf8")).toBe("committed\n")
   } finally {
     await manager.shutdown()
     await rm(root, { recursive: true, force: true })
