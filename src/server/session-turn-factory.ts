@@ -326,8 +326,9 @@ export function createSessionTurnFactory({
                   return (
                     (name !== "request_user_input_async" &&
                       name !== "create_thread" &&
+                      name !== "send_message_to_thread" &&
                       name !== "configure_model_sources") ||
-                    (!sideConversation && !isSubagentThread(stored))
+                    (!sideConversation && !isSubagent)
                   )
                 }),
                 ...(desktopBrowser

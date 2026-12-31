@@ -43,6 +43,10 @@ async function openCollaboration(
     getThreadManager: () => manager,
     external: {
       hasSession: (id) => id === "reviewer",
+      isSideSession: () => false,
+      async send() {
+        throw new Error("Waiting should never send an external message.")
+      },
       subscribe(_id, changed) {
         listeners.add(changed)
         subscribed.resolve()

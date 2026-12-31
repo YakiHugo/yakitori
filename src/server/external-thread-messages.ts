@@ -4,7 +4,6 @@ import {
   ThreadCollaborationError,
   type ThreadRequest,
   type ThreadRequestResult,
-  validateThreadMessage,
 } from "../runtime/thread-collaboration.ts"
 import { paginateTranscript } from "../runtime/thread-collaboration-read.ts"
 import { threadMessageSubmissionId } from "../runtime/thread-message-identity.ts"
@@ -18,13 +17,7 @@ export async function sendExternalMessage(
   source: string,
   request: { threadId: string; requestId: string; message: string },
 ) {
-  validateThreadMessage(request)
   const { threadId, requestId, message } = request
-  if (source === threadId)
-    throw new ThreadCollaborationError(
-      "self_target",
-      "Send to another session.",
-    )
   if (engines.read(threadId).session.placement === "side")
     throw new ThreadCollaborationError(
       "side_session",

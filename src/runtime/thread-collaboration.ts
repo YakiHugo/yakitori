@@ -4,6 +4,7 @@ import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
 import type { JsonValue, ModelSelection } from "../kernel/index.ts"
+import { isJsonObject } from "../protocol/json.ts"
 import {
   createThreadReader,
   type ListThreadsInput,
@@ -98,6 +99,11 @@ export function createThreadCollaboration(input: {
   getThreadManager: () => ThreadManager
   external?: {
     hasSession(id: string): boolean
+    isSideSession(id: string): boolean
+    send(
+      source: string,
+      request: Parameters<BoundThreadCollaboration["send"]>[0],
+    ): Promise<ThreadRequest & { accepted: boolean; delivery: string }>
     subscribe(id: string, changed: () => void): { close(): void }
     result(source: string, request: ThreadRequest): ThreadRequestResult
   }
@@ -120,15 +126,28 @@ export function createThreadCollaboration(input: {
               "self_target",
               "Send to another thread; use the current turn for your own work.",
             )
-          const manager = input.getThreadManager()
-          if (
-            !input.external?.hasSession(sourceThreadId) &&
-            (await input.store.readThread(sourceThreadId)) === undefined
-          )
+          const externalSource = input.external?.hasSession(sourceThreadId)
+          const source = externalSource
+            ? undefined
+            : await input.store.readThreadMetadata(sourceThreadId)
+          if (!externalSource && !source)
             throw new ThreadCollaborationError(
               "source_not_found",
               "The source thread no longer exists.",
             )
+          const agent = source?.metadata?.agent
+          if (
+            (isJsonObject(agent) && agent.kind === "subagent") ||
+            source?.placement === "side" ||
+            (externalSource && input.external?.isSideSession(sourceThreadId))
+          )
+            throw new ThreadCollaborationError(
+              "invalid_source",
+              "Only independent main sessions can send thread messages.",
+            )
+          if (input.external?.hasSession(request.threadId))
+            return input.external.send(sourceThreadId, request)
+          const manager = input.getThreadManager()
           const storedTarget = await input.store.readThread(request.threadId)
           if (storedTarget?.metadata.placement === "side")
             throw new ThreadCollaborationError(
@@ -136,12 +155,7 @@ export function createThreadCollaboration(input: {
               "Send to an independent main session.",
             )
           const targetAgent = storedTarget?.metadata.metadata?.agent
-          if (
-            typeof targetAgent === "object" &&
-            targetAgent !== null &&
-            "kind" in targetAgent &&
-            targetAgent.kind === "subagent"
-          )
+          if (isJsonObject(targetAgent) && targetAgent.kind === "subagent")
             throw new ThreadCollaborationError(
               "target_is_subagent",
               "This target belongs to a subagent tree. Use its owning agent controller instead of independent-session messaging.",

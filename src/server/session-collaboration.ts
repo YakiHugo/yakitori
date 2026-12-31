@@ -202,6 +202,8 @@ export function createSessionCollaboration(
     ...input,
     external: {
       hasSession: (id) => engines.hasSession(id),
+      isSideSession: (id) => engines.read(id).session.placement === "side",
+      send: (source, request) => sendExternalMessage(engines, source, request),
       subscribe: (id, changed) => engines.subscribe(id, changed),
       result: (source, request) =>
         externalRequestResult(engines.read(request.threadId), source, request),
@@ -399,9 +401,10 @@ export function createSessionCollaboration(
         }
         signal?.throwIfAborted()
         const send = { threadId, message, requestId }
-        const receipt = modelSelection
-          ? await local.send({ ...send, modelSelection })
-          : await sendExternalMessage(engines, source, send)
+        const receipt = await local.send({
+          ...send,
+          ...(modelSelection && { modelSelection }),
+        })
         return {
           ...receipt,
           engine,
@@ -480,12 +483,7 @@ export function createSessionCollaboration(
             ? readExternalThread(engines.read(request.threadId), request)
             : local.read(request)
         },
-        send: (request) =>
-          engineOperation(() =>
-            engines.hasSession(request.threadId)
-              ? sendExternalMessage(engines, source, request)
-              : local.send(request),
-          ),
+        send: (request) => engineOperation(() => local.send(request)),
         wait: local.wait,
       }
     },
