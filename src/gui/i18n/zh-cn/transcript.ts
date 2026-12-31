@@ -71,7 +71,6 @@ export const zhCNTranscript = {
   Hosted: "托管工具",
   "Hosted web results": "托管工具的网页结果",
   "Incomplete patch": "补丁不完整",
-  "Incomplete patch · original text shown": "补丁不完整 · 显示原始文本",
   "Input acknowledgement is pending. It will not be sent again automatically.":
     "消息尚未确认送达，应用不会自动重发。",
   "Live text paused. Waiting to reconnect.":
@@ -92,9 +91,7 @@ export const zhCNTranscript = {
   "Old line": "原行号",
   "Open in browser": "在浏览器中打开",
   "Open PDF:": "打开 PDF：",
-  "Original patch": "原始补丁",
   "Partial diff": "部分差异",
-  "Partial file view": "部分文件内容",
   "Partial live text. The full response will appear when saved.":
     "实时文本不完整。保存后将显示完整回复。",
   "Partial results": "部分结果",
@@ -116,9 +113,6 @@ export const zhCNTranscript = {
   "Show full text": "展开全文",
   "Collapse text": "收起全文",
   queued: "排队中",
-  "1 more message queued": "另有 1 条消息排队中",
-  "{0} more messages queued": "另有 {0} 条消息排队中",
-  "Collapse queue": "收起队列",
   "File change": "修改文件",
   "Changes files with the host user’s permissions.":
     "以当前系统用户的权限修改文件。",
