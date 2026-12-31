@@ -198,16 +198,11 @@ export function createUnifiedExecTools(
       const parsed = parseExecInput(rawInput, maxCommandBytes)
       if (!parsed.ok) return parsed.result
       if (context.signal?.aborted) return abortedBeforeStart()
-      const blocked = matchBlockedCommand(parsed.value.cmd)
-      if (blocked !== undefined) {
-        return failure(
-          "command_blocked",
-          blocked.rule === "desktop_input"
-            ? "Use the computer tool for macOS mouse or keyboard input. Connect Computer Use if it is disconnected."
-            : `Command blocked by catastrophic-command fuse (${blocked.rule}). No process was started.`,
-          { blocked },
-        )
-      }
+      const blocked = blockedCommandFailure(
+        parsed.value.cmd,
+        "No process was started.",
+      )
+      if (blocked) return blocked
       const key = context.invocationKey ?? rawInput
       const target =
         key && typeof key === "object" ? commandTargets.get(key) : undefined
@@ -294,8 +289,18 @@ export function createUnifiedExecTools(
   const writeStdin: RuntimeTool = {
     toolName: plainToolName("write_stdin"),
     description:
-      "Poll an exec_command session with empty chars, or write to an interactive PTY. Plain pipes accept only polling or Ctrl+C. Returns new output since the preceding interaction.",
-    approvalRequirement: { kind: "none" },
+      "Poll an exec_command session with empty chars, or write to an interactive PTY. Non-empty input follows the command approval policy. Plain pipes accept only polling or Ctrl+C. Returns new output since the preceding interaction.",
+    approvalRequirement(input) {
+      const parsed = parseWriteInput(input)
+      if (!parsed.ok || !parsed.value.chars) return { kind: "none" }
+      const { sessionId, chars } = parsed.value
+      return {
+        kind: "approval",
+        action: "command_execution",
+        // Even a bare Enter can execute a command. Make control keys visible.
+        subject: `write_stdin(${sessionId}, ${JSON.stringify(chars)})`,
+      }
+    },
     effect: "opaque",
     supportsParallelToolCalls: true,
     inputSchema: {
@@ -958,6 +963,21 @@ function parseExecInput(
   }
 }
 
+function blockedCommandFailure(
+  command: string,
+  outcome: string,
+): ToolExecutionResult | undefined {
+  const blocked = matchBlockedCommand(command)
+  if (!blocked) return
+  return failure(
+    "command_blocked",
+    blocked.rule === "desktop_input"
+      ? "Use the computer tool for macOS mouse or keyboard input. Connect Computer Use if it is disconnected."
+      : `Command blocked by catastrophic-command fuse (${blocked.rule}). ${outcome}`,
+    { blocked },
+  )
+}
+
 function parseWriteInput(
   input: unknown,
 ):
@@ -995,6 +1015,14 @@ function parseWriteInput(
   )
   if (unknown.length > 0) {
     return invalid(`write_stdin does not accept: ${unknown.join(", ")}.`)
+  }
+  if (chars) {
+    // A PTY can treat either CR or LF as Enter. Only normalize for inspection.
+    const blocked = blockedCommandFailure(
+      chars.replaceAll("\r", "\n"),
+      "No input was sent.",
+    )
+    if (blocked) return { ok: false, result: blocked }
   }
   return {
     ok: true,

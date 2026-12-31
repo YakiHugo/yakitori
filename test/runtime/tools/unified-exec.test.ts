@@ -292,11 +292,12 @@ describe("unified exec tools", () => {
     }
   })
 
-  it("writes interactive stdin only to a PTY process", async () => {
+  it("blocks dangerous PTY input before delivery and keeps the session usable", async () => {
     const [execCommand, writeStdin] = createUnifiedExecTools()
     if (execCommand === undefined || writeStdin === undefined) {
       throw new Error("missing unified exec tools")
     }
+    onTestFinished(() => execCommand.dispose?.())
     const initial = requireOutput(
       await execCommand.execute(
         {
@@ -307,6 +308,16 @@ describe("unified exec tools", () => {
         context,
       ),
     )
+    // The fixture reads a literal line and never executes it.
+    const blocked = {
+      session_id: initial.session_id,
+      chars: "echo start\rshutdown\r",
+    }
+    expect(await writeStdin.execute(blocked, context)).toMatchObject({
+      ok: false,
+      code: "command_blocked",
+      output: { blocked: { rule: "halt" } },
+    })
     const interaction = await writeStdin.execute(
       {
         session_id: initial.session_id,
@@ -331,7 +342,6 @@ describe("unified exec tools", () => {
 
     expect(completed.exit_code).toBe(0)
     expect(interactionOutput.output + completed.output).toContain("got:hello")
-    await execCommand.dispose?.()
   })
 
   it("rejects ordinary plain-pipe stdin but permits Ctrl-C", async () => {
