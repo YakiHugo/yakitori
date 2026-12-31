@@ -147,6 +147,12 @@ export const zhCNWorkspace = {
   "Document preview": "文档预览",
   "Document preview is partial.": "仅预览部分文档。",
   "Document table {0}": "文档表格 {0}",
+  "Cannot preview this notebook. Only Jupyter notebooks in version 4 format are supported.":
+    "无法预览此笔记本。仅支持第 4 版格式的 Jupyter 笔记本。",
+  "This notebook has no cells.": "此笔记本没有单元格。",
+  "Cells {0}–{1} of {2}": "第 {0}–{1} 个单元格，共 {2} 个",
+  "Notebook output": "笔记本输出",
+  "This output cannot be previewed.": "无法预览此输出。",
   "Download image": "下载图片",
   "Download PDF": "下载 PDF",
   "Download unavailable": "无法下载",
