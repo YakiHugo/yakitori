@@ -6,6 +6,7 @@ import type {
   ExtensionHooksListResponse,
   ExtensionSkillsListResponse,
 } from "../../../src/protocol/extensions.ts"
+import { hookHandlerHash } from "../../../src/runtime/extensions/hooks.ts"
 import { createSqliteProjectStore } from "../../../src/server/sqlite-project-store.ts"
 import { createUserConfigStore } from "../../../src/server/user-config.ts"
 import {
@@ -215,4 +216,93 @@ it("guards hook trust approval against hash drift and manages user hook lifecycl
   expect(removed.result.hooks.some((h) => h.source === "user")).toBe(false)
 
   projectStore.close()
+})
+
+it("keeps trust and disabled state with individual hooks when groups and handlers shift", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "yakitori-ext-shift-"))
+  roots.push(dir)
+  const configPath = join(dir, "config.toml")
+  const hash = hookHandlerHash({ type: "command", command: "echo same" })
+  const key = `${configPath}:PreToolUse`
+  await writeFile(
+    configPath,
+    `# User settings
+
+[[hooks.PreToolUse]]
+hooks = [{ type = "command", command = "echo first" }]
+[[hooks.PreToolUse]]
+matcher = "shell"
+custom_id = 9007199254740993
+hooks = [
+  { type = "command", command = "echo same" },
+  { type = "command", command = "echo same" },
+]
+[[hooks.PreToolUse]]
+hooks = [{ type = "command", command = "echo changed" }]
+[hooks.state."${key}:0:0"]
+trusted_hash = "${hookHandlerHash({ type: "command", command: "echo first" })}"
+[hooks.state."${key}:1:0"]
+trusted_hash = "${hash}"
+enabled = false
+[hooks.state."${key}:2:0"]
+trusted_hash = "previous"
+[hooks.state."other-project:PreToolUse:0:0"]
+enabled = false
+`,
+  )
+  const userConfig = createUserConfigStore({ configPath })
+  const { processor } = createTestProcessor({
+    handlers: createFakeHandlers(),
+    userConfig,
+  })
+  const connection = openTestConnection(processor)
+  await initializeConnection(connection)
+  const initial = await userConfig.inspectHooks()
+  const removed = await connection.sendRequest("extensions/hooks/remove", {
+    key: `${key}:0:0`,
+    expectedUserVersion: initial.userConfigVersion,
+  })
+  expect(removed).toHaveProperty("result")
+  const shifted = await userConfig.inspectHooks()
+  expect(shifted.hooks).toMatchObject([
+    { command: "echo same", trustStatus: "trusted", enabled: false },
+    { command: "echo same", trustStatus: "untrusted", enabled: true },
+    { command: "echo changed", trustStatus: "modified" },
+  ])
+  // The old key now identifies a different command.
+  const stale = await connection.sendRequest("extensions/hooks/remove", {
+    key: `${key}:0:0`,
+    expectedUserVersion: initial.userConfigVersion,
+  })
+  expect(stale).toHaveProperty("error.data.code", "conflict")
+
+  const moved = await connection.sendRequest("extensions/hooks/save", {
+    previousKey: `${key}:0:0`,
+    hook: { event: "Stop", command: "echo same" },
+    expectedUserVersion: shifted.userConfigVersion,
+  })
+  expect(moved).toHaveProperty("result")
+  const reloaded = createUserConfigStore({ configPath })
+  expect((await reloaded.readConfiguration()).hooks).toEqual({
+    PreToolUse: [
+      { matcher: "shell", hooks: [{ type: "command", command: "echo same" }] },
+      {
+        hooks: [
+          { type: "command", command: "echo changed", trustedHash: "previous" },
+        ],
+      },
+    ],
+    Stop: [],
+  })
+  expect((await reloaded.readSnapshot()).effective.hooks).toHaveProperty(
+    "state",
+    {
+      [`${key}:1:0`]: { trusted_hash: "previous" },
+      [`${configPath}:Stop:0:0`]: { enabled: false, trusted_hash: hash },
+      "other-project:PreToolUse:0:0": { enabled: false },
+    },
+  )
+  const content = await readFile(configPath, "utf8")
+  expect(content).toContain("# User settings")
+  expect(content).toContain("custom_id = 9007199254740993")
 })

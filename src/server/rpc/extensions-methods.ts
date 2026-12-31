@@ -3,17 +3,13 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, resolve } from "node:path"
 import {
   type ExtensionHookInput,
-  type ExtensionHooksListResponse,
   type ExtensionSkillMcpDependency,
   type ExtensionSkillsListResponse,
   HookEvent,
 } from "../../protocol/extensions.ts"
-import {
-  hookDeclarationKey,
-  hookHandlerHash,
-} from "../../runtime/extensions/hooks.ts"
 import { createSkillsLoader } from "../../runtime/extensions/skills.ts"
 import { ApiErrorCode } from "../protocol.ts"
+import { ConfigVersionConflictError } from "../user-config.ts"
 import { readWorkspaceFile, WorkspaceError } from "../workspace.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import {
@@ -192,57 +188,6 @@ function parseHookInput(value: unknown): ExtensionHookInput {
     command: value.command.trim(),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(value.async === undefined ? {} : { async: value.async }),
-  }
-}
-
-type RawHookHandler = {
-  type: "command"
-  command: string
-  timeout_ms?: number
-  async?: boolean
-  trusted_hash?: string
-}
-
-type RawHookGroup = {
-  matcher?: string
-  hooks: RawHookHandler[]
-}
-
-function cloneRawEventGroups(
-  effective: Readonly<Record<string, unknown>>,
-  event: HookEvent,
-): RawHookGroup[] {
-  const hooksTable = isRecord(effective.hooks) ? effective.hooks : undefined
-  const groups = hooksTable?.[event]
-  if (!Array.isArray(groups)) return []
-  return groups
-    .filter(isRecord)
-    .map((group) => ({
-      ...(typeof group.matcher === "string" ? { matcher: group.matcher } : {}),
-      hooks: Array.isArray(group.hooks)
-        ? group.hooks.filter(isRecord).map((handler) => ({
-            type: "command" as const,
-            command: typeof handler.command === "string" ? handler.command : "",
-            ...(typeof handler.timeout_ms === "number"
-              ? { timeout_ms: handler.timeout_ms }
-              : {}),
-            ...(typeof handler.async === "boolean"
-              ? { async: handler.async }
-              : {}),
-            ...(typeof handler.trusted_hash === "string"
-              ? { trusted_hash: handler.trusted_hash }
-              : {}),
-          }))
-        : [],
-    }))
-}
-
-function toRawHandler(input: ExtensionHookInput): RawHookHandler {
-  return {
-    type: "command",
-    command: input.command,
-    ...(input.timeoutMs === undefined ? {} : { timeout_ms: input.timeoutMs }),
-    ...(input.async === undefined ? {} : { async: input.async }),
   }
 }
 
@@ -496,139 +441,23 @@ export const extensionsMethods: readonly RpcMethodDefinition[] = [
       const record = requireParamsRecord(params, "extensions/hooks/save")
       const cwd = await resolveScopeDirectory(record, context)
       const expectedUserVersion = requireUserVersion(record)
-      const previousKey =
-        record.previousKey === undefined
-          ? undefined
-          : typeof record.previousKey === "string"
-            ? record.previousKey
-            : (() => {
-                throw invalidParams("previousKey must be a string.")
-              })()
+      const { previousKey } = record
+      if (previousKey !== undefined && typeof previousKey !== "string")
+        throw invalidParams("previousKey must be a string.")
       const hook = parseHookInput(record.hook)
-      const inspected = await context.userConfig.inspectHooks(
-        cwd === undefined ? {} : { cwd },
-      )
-      const userSnapshot = await context.userConfig.readSnapshot()
-      const userLayer = userSnapshot.layers.find((l) => l.source === "user")
-      if (!userLayer) throw unavailable("extensions/hooks/save")
-
-      let currentVersion = expectedUserVersion
-      let targetGroupIndex: number
-      let targetHandlerIndex: number
-      const rawHandler = toRawHandler(hook)
-
-      if (previousKey !== undefined) {
-        const previous = inspected.hooks.find(
-          (entry) => entry.key === previousKey,
-        )
-        if (previous?.source !== "user")
-          throw invalidParams("Only user-configured hooks can be edited here.")
-        if (previous.event === hook.event) {
-          const groups = cloneRawEventGroups(userSnapshot.effective, hook.event)
-          const group = groups[previous.groupIndex]
-          if (!group?.hooks[previous.handlerIndex])
-            throw invalidParams("Hook entry no longer exists.")
-          if (group.hooks.length === 1) {
-            groups[previous.groupIndex] = {
-              ...(hook.matcher === undefined ? {} : { matcher: hook.matcher }),
-              hooks: [rawHandler],
-            }
-            targetGroupIndex = previous.groupIndex
-            targetHandlerIndex = 0
-          } else {
-            group.hooks.splice(previous.handlerIndex, 1)
-            groups.push({
-              ...(hook.matcher === undefined ? {} : { matcher: hook.matcher }),
-              hooks: [rawHandler],
-            })
-            targetGroupIndex = groups.length - 1
-            targetHandlerIndex = 0
-          }
-          const written = await context.userConfig.writeValue({
-            keyPath: ["hooks", hook.event],
-            value: groups,
-            expectedVersion: currentVersion,
-          })
-          currentVersion =
-            written.layers.find((l) => l.source === "user")?.version ??
-            currentVersion
-        } else {
-          const oldGroups = cloneRawEventGroups(
-            userSnapshot.effective,
-            previous.event,
-          )
-          const oldGroup = oldGroups[previous.groupIndex]
-          if (!oldGroup?.hooks[previous.handlerIndex])
-            throw invalidParams("Hook entry no longer exists.")
-          oldGroup.hooks.splice(previous.handlerIndex, 1)
-          if (oldGroup.hooks.length === 0)
-            oldGroups.splice(previous.groupIndex, 1)
-          const removedOld = await context.userConfig.writeValue({
-            keyPath: ["hooks", previous.event],
-            ...(oldGroups.length === 0
-              ? { remove: true }
-              : { value: oldGroups }),
-            expectedVersion: currentVersion,
-          })
-          currentVersion =
-            removedOld.layers.find((l) => l.source === "user")?.version ??
-            currentVersion
-          const newGroups = cloneRawEventGroups(removedOld.effective, hook.event)
-          newGroups.push({
-            ...(hook.matcher === undefined ? {} : { matcher: hook.matcher }),
-            hooks: [rawHandler],
-          })
-          targetGroupIndex = newGroups.length - 1
-          targetHandlerIndex = 0
-          const addedNew = await context.userConfig.writeValue({
-            keyPath: ["hooks", hook.event],
-            value: newGroups,
-            expectedVersion: currentVersion,
-          })
-          currentVersion =
-            addedNew.layers.find((l) => l.source === "user")?.version ??
-            currentVersion
-        }
-      } else {
-        const groups = cloneRawEventGroups(userSnapshot.effective, hook.event)
-        groups.push({
-          ...(hook.matcher === undefined ? {} : { matcher: hook.matcher }),
-          hooks: [rawHandler],
-        })
-        targetGroupIndex = groups.length - 1
-        targetHandlerIndex = 0
-        const written = await context.userConfig.writeValue({
-          keyPath: ["hooks", hook.event],
-          value: groups,
-          expectedVersion: currentVersion,
-        })
-        currentVersion =
-          written.layers.find((l) => l.source === "user")?.version ??
-          currentVersion
-      }
-
-      const key = hookDeclarationKey(
-        userLayer.path,
-        hook.event,
-        targetGroupIndex,
-        targetHandlerIndex,
-      )
-      const hash = hookHandlerHash({
-        type: "command",
-        command: hook.command,
-        ...(hook.timeoutMs === undefined ? {} : { timeoutMs: hook.timeoutMs }),
-        ...(hook.async === undefined ? {} : { async: hook.async }),
+      const scope = cwd === undefined ? {} : { cwd }
+      const inspected = await context.userConfig.inspectHooks(scope)
+      if (inspected.userConfigVersion !== expectedUserVersion)
+        throw new ConfigVersionConflictError()
+      const previous = inspected.hooks.find((entry) => entry.key === previousKey)
+      if (previousKey !== undefined && previous?.source !== "user")
+        throw invalidParams("Only user-configured hooks can be edited here.")
+      await context.userConfig.writeHook({
+        expectedVersion: expectedUserVersion,
+        ...(previous ? { previous } : {}),
+        hook,
       })
-      await context.userConfig.writeValue({
-        keyPath: ["hooks", "state", key],
-        value: { enabled: true, trusted_hash: hash },
-        expectedVersion: currentVersion,
-      })
-      return {
-        result: (await context.userConfig.inspectHooks(
-          cwd === undefined ? {} : { cwd },
-        )) satisfies ExtensionHooksListResponse,
-      }
+      return { result: await context.userConfig.inspectHooks(scope) }
     },
   },
   {
@@ -642,9 +471,10 @@ export const extensionsMethods: readonly RpcMethodDefinition[] = [
       const { key } = record
       if (typeof key !== "string" || !key.trim())
         throw invalidParams("key is required.")
-      const inspected = await context.userConfig.inspectHooks(
-        cwd === undefined ? {} : { cwd },
-      )
+      const scope = cwd === undefined ? {} : { cwd }
+      const inspected = await context.userConfig.inspectHooks(scope)
+      if (inspected.userConfigVersion !== expectedUserVersion)
+        throw new ConfigVersionConflictError()
       const hook = inspected.hooks.find((entry) => entry.key === key)
       if (!hook)
         throw new RpcMethodError(INVALID_PARAMS, "Hook was not found.", {
@@ -652,33 +482,11 @@ export const extensionsMethods: readonly RpcMethodDefinition[] = [
         })
       if (hook.source !== "user")
         throw invalidParams("Only user-configured hooks can be removed here.")
-      const userSnapshot = await context.userConfig.readSnapshot()
-      const groups = cloneRawEventGroups(userSnapshot.effective, hook.event)
-      const group = groups[hook.groupIndex]
-      if (!group?.hooks[hook.handlerIndex])
-        throw invalidParams("Hook entry no longer exists.")
-      group.hooks.splice(hook.handlerIndex, 1)
-      if (group.hooks.length === 0) groups.splice(hook.groupIndex, 1)
-      const written = await context.userConfig.writeValue({
-        keyPath: ["hooks", hook.event],
-        ...(groups.length === 0 ? { remove: true } : { value: groups }),
+      await context.userConfig.writeHook({
+        previous: hook,
         expectedVersion: expectedUserVersion,
       })
-      const nextVersion = written.layers.find(
-        (l) => l.source === "user",
-      )?.version
-      if (nextVersion && rawHookState(written.effective, key)) {
-        await context.userConfig.writeValue({
-          keyPath: ["hooks", "state", key],
-          remove: true,
-          expectedVersion: nextVersion,
-        })
-      }
-      return {
-        result: await context.userConfig.inspectHooks(
-          cwd === undefined ? {} : { cwd },
-        ),
-      }
+      return { result: await context.userConfig.inspectHooks(scope) }
     },
   },
 ]
