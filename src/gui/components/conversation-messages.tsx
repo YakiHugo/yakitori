@@ -67,7 +67,6 @@ import {
 } from "./question-choices.tsx"
 import { ResponseActions } from "./response-actions.tsx"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
-import { TranscriptPresenterSlot } from "./transcript-presenters.tsx"
 import { TurnActivityLabel } from "./turn-activity-label.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import "./activity-timeline.css"
@@ -206,20 +205,14 @@ export function ConversationMessages({
               key={block.inputId}
               ref={(node) => onInputRef?.(block.inputId, node)}
             >
-              <TranscriptPresenterSlot
-                name="entry"
-                context={{ entry: block }}
-                fallback={
-                  block.kind === "agent_input" ? (
-                    <AgentMessageCell entry={block} sessionId={sessionId} />
-                  ) : (
-                    <UserMessageCell
-                      entry={block}
-                      queued={queued.has(block.inputId)}
-                    />
-                  )
-                }
-              />
+              {block.kind === "agent_input" ? (
+                <AgentMessageCell entry={block} sessionId={sessionId} />
+              ) : (
+                <UserMessageCell
+                  entry={block}
+                  queued={queued.has(block.inputId)}
+                />
+              )}
             </div>
           )
         }
@@ -806,63 +799,57 @@ const TurnBlock = memo(
                       : t("Retry")}
                   </button>
                 ) : null}
-                <TranscriptPresenterSlot
-                  name="turn_activity"
-                  context={{ entries: run.entries, active, turnId }}
-                  fallback={
-                    activity.length === 0 ? null : (
-                      <ol
-                        className="agent-timeline"
-                        aria-label={t("Agent activity")}
+                {activity.length === 0 ? null : (
+                  <ol
+                    className="agent-timeline"
+                    aria-label={t("Agent activity")}
+                  >
+                    {activity.map((item) => (
+                      <li
+                        key={
+                          item.kind === "batch"
+                            ? item.id
+                            : executionEntryKey(item.entry)
+                        }
+                        className="agent-timeline-item"
+                        data-kind={
+                          item.kind === "batch" ? "batch" : item.entry.kind
+                        }
                       >
-                        {activity.map((item) => (
-                          <li
-                            key={
-                              item.kind === "batch"
-                                ? item.id
-                                : executionEntryKey(item.entry)
-                            }
-                            className="agent-timeline-item"
-                            data-kind={
-                              item.kind === "batch" ? "batch" : item.entry.kind
-                            }
-                          >
-                            {item.kind === "batch" ? (
-                              isComputerOnlyBatch(item.entries) ? (
-                                <ComputerActivityCard
-                                  entries={item.entries}
-                                  current={
-                                    latestAction?.kind === "tool" &&
-                                    item.entries.includes(latestAction)
-                                  }
-                                >
-                                  {item.entries.map((entry) => (
-                                    <EntryCell
-                                      key={executionEntryKey(entry)}
-                                      entry={entry}
-                                      separateMedia={false}
-                                    />
-                                  ))}
-                                </ComputerActivityCard>
-                              ) : (
-                                <ActivityBatch entries={item.entries}>
-                                  {item.entries.map((entry) => (
-                                    <EntryCell
-                                      key={executionEntryKey(entry)}
-                                      entry={entry}
-                                    />
-                                  ))}
-                                </ActivityBatch>
-                              )
-                            ) : (
-                              <EntryCell entry={item.entry} />
-                            )}
-                          </li>
-                        ))}
-                      </ol>
-                    )
-                  }
-                />
+                        {item.kind === "batch" ? (
+                          isComputerOnlyBatch(item.entries) ? (
+                            <ComputerActivityCard
+                              entries={item.entries}
+                              current={
+                                latestAction?.kind === "tool" &&
+                                item.entries.includes(latestAction)
+                              }
+                            >
+                              {item.entries.map((entry) => (
+                                <EntryCell
+                                  key={executionEntryKey(entry)}
+                                  entry={entry}
+                                  separateMedia={false}
+                                />
+                              ))}
+                            </ComputerActivityCard>
+                          ) : (
+                            <ActivityBatch entries={item.entries}>
+                              {item.entries.map((entry) => (
+                                <EntryCell
+                                  key={executionEntryKey(entry)}
+                                  entry={entry}
+                                />
+                              ))}
+                            </ActivityBatch>
+                          )
+                        ) : (
+                          <EntryCell entry={item.entry} />
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </TranscriptDisclosureContent>
             )
           })}
@@ -910,16 +897,10 @@ const EntryCell = memo(function EntryCell({
     if (prompt != null) return prompt
   }
   return (
-    <TranscriptPresenterSlot
-      name="entry"
-      context={{ entry }}
-      fallback={
-        <DefaultEntryCell
-          entry={entry}
-          separateMedia={separateMedia}
-          placements={placements}
-        />
-      }
+    <DefaultEntryCell
+      entry={entry}
+      separateMedia={separateMedia}
+      placements={placements}
     />
   )
 })
