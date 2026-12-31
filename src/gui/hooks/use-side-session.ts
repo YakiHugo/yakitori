@@ -6,8 +6,10 @@ import type { SessionTurnSummary } from "../../protocol/session-turns.ts"
 import type { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
 import {
   appendTurnActivityPage,
+  type ExecutionViewAction,
   type ExecutionViewState,
   projectExecutionView,
+  reduceExecutionView,
 } from "../../shared/execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -24,6 +26,11 @@ type NativeSideView = {
   execution: ExecutionViewState
   before: number | undefined
 }
+
+type LocalAction = Extract<
+  ExecutionViewAction,
+  { type: "stream_unavailable" | "permission_resolving" | "permission_retry" }
+>
 
 // The stored snapshot stays complete for promotion. Only page through turns
 // belonging to this pane, including when a page straddles the fork.
@@ -60,6 +67,15 @@ export function useSideSession(
   currentNative.current = native
   const historyReads = useRef({ loading: false })
   const streamTarget = useRef({ id, engineId, streamGeneration })
+  const updateExecution = useCallback((action: LocalAction) => {
+    setNative(
+      (state) =>
+        state && {
+          ...state,
+          execution: reduceExecutionView(state.execution, action),
+        },
+    )
+  }, [])
 
   useEffect(() => {
     // A replacement snapshot may reuse the same cursor. An older page must
@@ -135,6 +151,11 @@ export function useSideSession(
           },
       )
     }
+    const unavailable = (cause: unknown) => {
+      if (!current) return
+      updateExecution({ type: "stream_unavailable" })
+      fail(cause)
+    }
     const stream = client.openSessionStream(id, 0, {
       onSnapshot(snapshot) {
         if (!current) return
@@ -176,8 +197,8 @@ export function useSideSession(
         setError(undefined)
         void refreshQueue()
       },
-      onDisconnected: fail,
-      onError: fail,
+      onDisconnected: unavailable,
+      onError: unavailable,
     })
     return () => {
       current = false
@@ -185,7 +206,7 @@ export function useSideSession(
       unsubscribe()
       stream.close()
     }
-  }, [client, id, engineId, streamGeneration])
+  }, [client, id, engineId, streamGeneration, updateExecution])
 
   const loadEarlier = useCallback(
     async (options?: { beforePrepend(): void }) => {
@@ -303,6 +324,13 @@ export function useSideSession(
       : latestCompletionSeq
   return {
     native: native?.session,
+    updateExecution,
+    isResolving(id: string) {
+      const index = native?.execution.permissionEntryIndexes[id]
+      const entry =
+        index === undefined ? undefined : native?.execution.entries[index]
+      return entry?.kind === "permission" && entry.state === "resolving"
+    },
     queued,
     external,
     engine,
