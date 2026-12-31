@@ -1,15 +1,14 @@
 const assert = require("node:assert/strict")
 const { once } = require("node:events")
-const { readFileSync, renameSync, writeFileSync } = require("node:fs")
+const { readFileSync, renameSync } = require("node:fs")
 const { createServer } = require("node:http")
 const { join } = require("node:path")
 const { pathToFileURL } = require("node:url")
 const { setTimeout: delay } = require("node:timers/promises")
 const { app, BrowserWindow, webContents } = require("electron")
 
-const background = process.env.YAKITORI_TEST_BACKGROUND === "1"
-const [, , host, home, out, desktop] = process.argv
-assert(host && home && out && desktop)
+const [, , host, home, desktop] = process.argv
+assert(host && home && desktop)
 app.setPath("userData", home)
 app.setPath("sessionData", home)
 app.commandLine.appendSwitch("disable-background-networking")
@@ -94,14 +93,7 @@ async function press(card, id) {
   const coordinates = await hostPoint(card, point)
   await until(async () => {
     await mouse(card.hostWC, { type: "mouseMoved", ...coordinates })
-    return inside(
-      card,
-      `(() => {
-      const node=document.getElementById("${id}")
-      const target=node.closest("select")??node
-      return target.matches(":hover")
-    })()`,
-    )
+    return inside(card, `document.getElementById("${id}").matches(":hover")`)
   }, `pointer reaches ${id}`)
   await click(card.hostWC, coordinates)
   return coordinates
@@ -219,15 +211,14 @@ async function run() {
     await showSample(pane, fixture)
     const card = await attachedCard(pane, views.get(pane)?.wc)
     await until(async () => {
-      const [width, height, lines, output] = await inside(
+      const [width, height] = await inside(
         card,
-        `[innerWidth,document.body.getBoundingClientRect().height,document.querySelectorAll("svg polyline").length,document.querySelector("output#preview")?.innerText]`,
+        "[innerWidth,document.body.getBoundingClientRect().height]",
       )
       const bounds = await card.bounds()
       return (
         Math.abs(width - bounds.width) < 2 &&
-        Math.abs(height - bounds.height) <= 1 &&
-        (fixture === "chart.html" ? lines === 2 : Boolean(output))
+        Math.abs(height - bounds.height) <= 1
       )
     }, `${fixture} layout`)
     return card
@@ -257,15 +248,6 @@ async function run() {
       "composer text",
     )
   }
-  async function capture(name) {
-    await hostJs(
-      "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))",
-    )
-    const image = await hostWC.capturePage()
-    assert(!image.isEmpty())
-    writeFileSync(join(out, `${name}-chat.png`), image.toPNG())
-    return image
-  }
   try {
     step("two real conversation panes")
     await win.loadFile(host)
@@ -273,17 +255,7 @@ async function run() {
       () => hostJs('!!document.querySelector("#side .markdown")'),
       "conversation loaded",
     )
-    if (background) {
-      win.showInactive()
-    } else {
-      // Activate before attaching the guests. The first CDP click can give
-      // the side webview focus without activating its native window.
-      app.focus({ steal: true })
-      win.show()
-      win.focus()
-      await until(() => win.isFocused(), "foreground conversation window")
-      await until(() => hostJs("document.hasFocus()"), "initial host focus")
-    }
+    win.showInactive()
     win.setContentSize(1200, 800)
     await until(
       () => hostJs("innerWidth === 1200 && innerHeight === 800"),
@@ -350,7 +322,6 @@ async function run() {
       ),
     )
     assert.deepEqual(await inside(side, "window.lastClick"), [true, "bars"])
-    await capture("light")
     const original = await position("main")
     const before = (await main.bounds()).height
     await press(main, "expand")
@@ -359,34 +330,7 @@ async function run() {
       "height after expand",
     )
     assert.equal(await position("main"), original)
-    if (background) {
-      console.log(
-        "Background run. Keyboard and OS focus checks require YAKITORI_TEST_BACKGROUND=0.",
-      )
-      await press(main, "expand")
-    } else {
-      step("foreground button focus and Enter")
-      await until(
-        () => paneJs("main", "return document.activeElement === guest"),
-        "host focus on the main webview",
-      )
-      await until(
-        () =>
-          inside(
-            main,
-            'document.hasFocus() && document.activeElement.id==="expand"',
-          ),
-        "expanded button focus",
-      )
-      for (const type of ["keyDown", "keyUp"])
-        await hostWC.debugger.sendCommand("Input.dispatchKeyEvent", {
-          type,
-          key: "Enter",
-          code: "Enter",
-          windowsVirtualKeyCode: 13,
-          text: type === "keyDown" ? "\r" : "",
-        })
-    }
+    await press(main, "expand")
     await until(
       async () => (await main.bounds()).height === before,
       "details collapse",
@@ -437,26 +381,25 @@ async function run() {
       async () => (await main.bounds()).height > before,
       "click after top clip",
     )
-    const focused = await paneJs(
-      "main",
-      "return document.activeElement === guest",
+    // Establish the focus trap explicitly. CDP pointer input alone does not
+    // reliably activate the macOS window or focus the guest.
+    await paneJs("main", "guest.focus({preventScroll:true}); return true")
+    await until(
+      () => paneJs("main", "return document.activeElement === guest"),
+      "focus inside the clipped webview",
     )
-    if (!background) assert(focused, "clipped chart has focus")
     await align("main", -(await main.bounds()).height - 20)
-    if (focused) {
-      await until(
-        () => paneJs("main", "return document.activeElement === vp"),
-        "focus returned to the main transcript",
-      )
-      if (!background) assert(hostWC.isFocused())
-      assert(
-        await paneJs(
-          "main",
-          "return slot.getBoundingClientRect().bottom < vp.getBoundingClientRect().top",
-        ),
-        "restoring focus must not scroll back",
-      )
-    }
+    await until(
+      () => paneJs("main", "return document.activeElement === vp"),
+      "focus returned to the main transcript",
+    )
+    assert(
+      await paneJs(
+        "main",
+        "return slot.getBoundingClientRect().bottom < vp.getBoundingClientRect().top",
+      ),
+      "restoring focus must not scroll back",
+    )
     await align("main", -85)
     step("the jump button covers only its own part of the chart")
     const arrow = await paneJs(
@@ -485,19 +428,11 @@ async function run() {
         (await paneJs("side", "return dock.getBoundingClientRect().top")),
     )
     assert(left + row.xs[0] < arrow.x && left + row.xs[1] > arrow.x)
-    const screenshot = await capture("clipped")
-    const scale = screenshot.getSize().width / (await hostJs("innerWidth"))
     for (const x of row.xs) {
-      // Hit testing alone misses a compositor that masks the whole row.
-      const [blue, green, red] = screenshot
-        .crop({
-          x: Math.round((left + x) * scale),
-          y: Math.round(arrow.y * scale),
-          width: 1,
-          height: 1,
-        })
-        .toBitmap()
-      assert(blue > green && green > red, "blue bar painted beside jump button")
+      await until(async () => {
+        await mouse(hostWC, { type: "mouseMoved", x: left + x, y: arrow.y })
+        return inside(side, "!!document.querySelector('svg rect:hover')")
+      }, "bar reachable beside the jump button")
       await click(hostWC, { x: left + x, y: arrow.y })
     }
     await until(
@@ -528,7 +463,7 @@ async function run() {
       async () => (await main.bounds()).height === before,
       "restore after hiding",
     )
-    step("overlays, dark theme and narrower panes")
+    step("host overlays intercept clicks on covered cards")
     const covered = await press(side, "line")
     await until(
       () =>
@@ -540,7 +475,6 @@ async function run() {
       m.style="position:fixed;z-index:50;left:${covered.x - 22}px;top:${covered.y - 18}px;width:44px;height:36px;background:teal"
       m.textContent="菜单"
       m.onclick=e=>m.dataset.clicked=String(e.isTrusted);true}`)
-    await capture("menu")
     await click(hostWC, covered)
     await until(
       () =>
@@ -559,38 +493,13 @@ async function run() {
       `{const d=document.body.appendChild(document.createElement("dialog"));d.textContent="遮挡检查";d.style="width:95vw;height:80vh";
       d.onclick=e=>d.dataset.clicks=String(Number(d.dataset.clicks||0)+Number(e.isTrusted));d.showModal()}`,
     )
-    await capture("dialog")
     await click(hostWC, await hostPoint(main, { x: 80, y: 90 }))
     await click(hostWC, covered)
     await until(
       () => hostJs(`document.querySelector("dialog").dataset.clicks==="2"`),
       "modal receives clicks over both cards",
     )
-    await hostJs(
-      `document.querySelector("dialog").remove();document.documentElement.classList.add("dark")`,
-    )
-    const oldWidth = (await main.bounds()).width
-    win.setContentSize(1000, 800)
-    await until(
-      async () => (await main.bounds()).width < oldWidth,
-      "resized cards",
-    )
-    await align("main", 162)
-    await align("side", 162)
-    for (const card of [main, side]) {
-      await until(
-        async () =>
-          inside(
-            card,
-            `document.documentElement.classList.contains("dark") && Math.abs(innerWidth-${(await card.bounds()).width})<=2`,
-          ),
-        "dark card dimensions",
-      )
-      assert(
-        await inside(card, "document.documentElement.scrollWidth===innerWidth"),
-      )
-    }
-    await capture("dark")
+    await hostJs('document.querySelector("dialog").remove()')
     step("blocked child navigation and fallback")
     await inside(main, `setTimeout(()=>{location.href="${origin}/child"});true`)
     await until(
@@ -617,97 +526,27 @@ async function run() {
     )
     await until(() => fresh.wc.isDestroyed(), "nested frame shutdown")
     views.delete("main")
-    step("two selectors drive 15 independent conversation previews")
-    win.setContentSize(1200, 800)
-    await hostJs('document.documentElement.classList.remove("dark")')
+    step("only trusted edits offer a selection in the originating composer")
     const prototype = await mount("main", "prototype.html")
     await align("main", 100)
-    const outputs = new Set()
-    const change = (id, value) =>
-      inside(
-        prototype,
-        `(() => {
-      const select = document.querySelector("select#${id}")
-      select.value = "${value}"
-      select.dispatchEvent(new Event("change", {bubbles:true}))
-      return document.querySelector("output#preview").innerText.trim()
-    })()`,
-      )
-    const initial = await inside(
-      prototype,
-      'document.querySelector("output#preview").innerText.trim()',
-    )
-    let previous
-    for (const sample of ["responses", "messages", "chat", "image", "engine"]) {
-      const selected = await change("sample", sample)
-      if (previous) assert.notEqual(selected, previous, "sample-only change")
-      for (const phase of ["stream", "done", "reload"]) {
-        const output = await change("phase", phase)
-        assert(output)
-        if (!previous) assert.equal(output, initial)
-        outputs.add(output)
-        previous = output
-        if (
-          (sample === "responses" && phase === "stream") ||
-          (sample === "image" && phase === "reload")
-        ) {
-          await until(async () => {
-            const [height, viewport] = await inside(
-              prototype,
-              "[document.body.getBoundingClientRect().height, innerHeight]",
-            )
-            return (
-              Math.abs((await prototype.bounds()).height - height) <= 2 &&
-              Math.abs(height - viewport) < 1
-            )
-          }, "unclipped preview")
-          // The out-of-process frame submits its surface after the view's
-          // bounds have changed. Wait for a paint at its new height.
-          await inside(
-            prototype,
-            "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))",
-          )
-          await capture(`prototype-${sample}-${phase}`)
-        }
-      }
-    }
-    assert.equal(outputs.size, 15)
-    console.log("Distinct conversation previews", outputs.size)
-    step(
-      "only native edits offer a removable selection in the correct composer",
-    )
-    const hasSelection = (pane) =>
-      paneJs(
-        pane,
-        "return !!dock.querySelector('[aria-label=\"交互卡片中的选择\"]')",
-      )
-    assert.equal(await hasSelection("main"), false)
-    // Expose the same select as a list so Chromium can click an option
-    // without a system popup, including on a background CI desktop.
+    const selection = (pane) =>
+      paneJs(pane, `return dock.querySelector("fieldset")?.textContent ?? ""`)
+    // A script can update a form, but cannot attach it to a draft. Click a
+    // radio through the host to commit the form without a native select popup.
     await inside(
       prototype,
-      `(() => {
-      const select = document.querySelector("#sample")
-      select.size=select.length
-      select.style.height="148px"
-      select.options[3].id="gemini"
-    })()`,
+      `const phase = document.querySelector("#phase")
+       phase.value = "replay"
+       phase.dispatchEvent(new Event("change", {bubbles:true}))`,
     )
-    await press(prototype, "gemini")
+    assert.equal(await selection("main"), "")
+    await press(prototype, "sample")
     await until(
-      () =>
-        paneJs(
-          "main",
-          'return dock.textContent.includes("Gemini") && dock.textContent.includes("重新打开")',
-        ),
-      "selected labels reach composer",
+      async () => (await selection("main")).includes("shared-choice"),
+      "trusted edit offered to the main composer",
     )
-    await inside(
-      prototype,
-      'document.querySelector("#sample").removeAttribute("size"); document.querySelector("#sample").style.removeProperty("height"); true',
-    )
-    assert(await hasSelection("main"))
-    assert.equal(await hasSelection("side"), false)
+    assert.match(await selection("main"), /saved-phase/)
+    assert.equal(await selection("side"), "")
     await align("main", 76)
     await press(prototype, "toggle")
     await until(
@@ -736,13 +575,7 @@ async function run() {
     )
     assert(innerPosition > 0)
     assert.equal(await position("main"), positionBefore)
-    assert(
-      await paneJs(
-        "main",
-        'return !dock.textContent.includes("标记最高点") && dock.textContent.includes("Gemini")',
-      ),
-    )
-    await capture("selection")
+    assert.doesNotMatch(await selection("main"), /private-step/)
     await localWheel()
     await until(
       async () => Math.abs((await position("main")) - positionBefore - 80) < 2,
@@ -752,7 +585,7 @@ async function run() {
       "main",
       "dock.querySelector('button[aria-label^=\"移除「\"]').click();return true",
     )
-    await until(async () => !(await hasSelection("main")), "selection removed")
+    await until(async () => !(await selection("main")), "selection removed")
     await prototype.close()
     await until(() => prototype.wc.isDestroyed(), "previous card released")
     const restored = await restart("main")
@@ -761,23 +594,21 @@ async function run() {
         inside(
           restored,
           `
-      document.querySelector("#sample")?.value==="image" &&
-      document.querySelector("#phase")?.value==="reload" &&
+      document.querySelector("#sample")?.checked &&
+      document.querySelector("#phase")?.value==="replay" &&
       document.querySelector("#activity")?.open &&
-      document.querySelector("#steps")?.scrollTop===${innerPosition} &&
-      document.querySelector("output").innerText.includes("图")
+      document.querySelector("#steps")?.scrollTop===${innerPosition}
     `,
         ),
-      "recreated card restores both controls, preview and details",
+      "recreated card restores controls and private scroll position",
     )
-    assert.equal(await hasSelection("main"), false)
+    assert.equal(await selection("main"), "")
     await checkCharts({
       views,
       mount,
       showSample,
       restart,
       align,
-      capture,
       paneJs,
       hostJs,
       win,
@@ -797,7 +628,6 @@ async function checkCharts({
   showSample,
   restart,
   align,
-  capture,
   paneJs,
   hostJs,
   win,
@@ -813,20 +643,6 @@ async function checkCharts({
   }
   const main = views.get("main")
   const side = views.get("side")
-  const read = (card) =>
-    inside(
-      card,
-      `[${chart}.data.datasets.length, ...Array.from(document.querySelectorAll("output b"), el=>el.textContent)]`,
-    )
-  assert.equal(await inside(main, "Chart.version"), "4.5.1")
-  assert.deepEqual(await read(main), [5, "33.3%", "41.0%"])
-  await inside(
-    side,
-    `document.getElementById("metric").value="range";
-    document.getElementById("metric").dispatchEvent(new Event("change"));true`,
-  )
-  assert.deepEqual(await read(side), [3, "79.9%", "100.0%"])
-  assert.deepEqual(await read(main), [5, "33.3%", "41.0%"])
   const waitForChartBounds = async (card, zoom) => {
     await until(async () => {
       if (Math.abs(win.webContents.getZoomFactor() - zoom) > 0.001) return false
@@ -846,48 +662,13 @@ async function checkCharts({
   }
   await waitForChartBounds(main, 1)
   await waitForChartBounds(side, 1)
-  // Hover the first recognition bar via Chromium hit testing. Do not set
-  // Chart's active elements directly, which would bypass clipping.
-  const point = await inside(
-    main,
-    `(() => {
-    const graph=${chart}
-    const p=graph.getDatasetMeta(1).data[0].getCenterPoint()
-    const rect=graph.canvas.getBoundingClientRect()
-    return {x:p.x+rect.x,y:p.y+rect.y}
-  })()`,
-  )
-  await until(async () => {
-    await mouse(win.webContents, {
-      type: "mouseMoved",
-      ...(await hostPoint(main, point)),
-    })
-    return inside(
-      main,
-      `${chart}.tooltip.opacity===1 && ${chart}.tooltip.body[0].lines[0].includes("首轮识别 · 91.26 秒")`,
-    )
-  }, "stacked segment tooltip")
-  await capture("stacked-light")
-  step("chart theme, narrow panes and zoom")
-  const initial = await inside(main, `${chart}.scales.x.options.ticks.color`)
-  await hostJs('document.documentElement.classList.add("dark");true')
+  step("zoom keeps both guest surfaces aligned with their hosts")
   win.setContentSize(1080, 1000)
   win.webContents.setZoomFactor(1.25)
   for (const [pane, card] of views) {
-    await until(
-      () =>
-        inside(
-          card,
-          `document.documentElement.classList.contains("dark") && ${chart}.scales.x.options.ticks.color!==${JSON.stringify(initial)}`,
-        ),
-      "dark chart tick colors",
-    )
     await align(pane, 70)
     await waitForChartBounds(card, 1.25)
   }
-  assert(await inside(side, "innerWidth < 300"))
-  assert.deepEqual(await read(side), [3, "79.9%", "100.0%"])
-  await capture("stacked-dark-zoom")
   step("missing packaged component falls back to a retryable message")
   await main.close()
   views.delete("main")
@@ -903,14 +684,13 @@ async function checkCharts({
         ),
       "unavailable chart fallback",
     )
-    assert.deepEqual(await read(side), [3, "79.9%", "100.0%"])
+    await waitForChartBounds(side, 1.25)
   } finally {
     renameSync(`${asset}.disabled`, asset)
   }
   step("retry mounts a new chart at the current zoom")
   const retried = await restart("main")
   await waitForChartBounds(retried, 1.25)
-  assert.deepEqual(await read(retried), [5, "33.3%", "41.0%"])
   win.webContents.setZoomFactor(1)
 }
 

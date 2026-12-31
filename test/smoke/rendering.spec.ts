@@ -1521,7 +1521,7 @@ test("positions visualization titles in the browser and resolves only committed 
         sessionId,
         view: "summary",
       })
-      expect(JSON.stringify(history)).not.toContain("const samples")
+      expect(JSON.stringify(history)).not.toContain("private-step")
       const turnId = history.turns[0]?.turnId
       if (!turnId) throw new Error("Missing turn")
       const request = { sessionId, turnId, rolloutId: history.rolloutId, id }
@@ -1554,7 +1554,7 @@ test("positions visualization titles in the browser and resolves only committed 
   ).toBeVisible()
   await expect(
     page.getByRole("list", { name: "Agent activity" }),
-  ).not.toContainText("const samples")
+  ).not.toContainText("private-step")
   await expect(card).toHaveCount(1)
 })
 
