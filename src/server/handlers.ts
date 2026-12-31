@@ -102,6 +102,7 @@ export function createThreadServerHandlers(
     startOrSteerInput,
     trackSteeredDraft,
     admitTurnInput,
+    submitTurnInput,
     readLiveSession,
     resetHistory,
     advanceWatermark,
@@ -655,32 +656,36 @@ export function createThreadServerHandlers(
           }
           const unsuppressGoal = options.goals?.suppress(sessionId)
           try {
-            const thread = await resumeRequired(sessionId)
-            const snapshot = thread.snapshot()
-            const resolvedModelSelection =
-              request.modelSelection ??
-              (snapshot.configuration === undefined &&
-              snapshot.inheritedModelChoice === undefined
-                ? await options.readDefaultModelSelection?.()
-                : undefined)
-            const submitted = await thread.startIfIdle({
-              submissionId: request.requestId,
-              ...(automationAccess
-                ? { source: "runtime" as const, purpose: "task" as const }
-                : {}),
-              content: request.content,
-              ...(resolvedModelSelection === undefined
-                ? {}
-                : { modelSelection: resolvedModelSelection }),
-              ...(request.metadata === undefined
-                ? {}
-                : { metadata: request.metadata }),
-              executionPolicy: {
-                approvalMode,
-                ...(automationAccess && { automationAccess }),
-                ...(timeoutMs === undefined ? {} : { timeoutMs }),
+            const { submitted, rolloutId } = await submitTurnInput(
+              request,
+              async (thread, content) => {
+                const snapshot = thread.snapshot()
+                const resolvedModelSelection =
+                  request.modelSelection ??
+                  (snapshot.configuration === undefined &&
+                  snapshot.inheritedModelChoice === undefined
+                    ? await options.readDefaultModelSelection?.()
+                    : undefined)
+                return thread.startIfIdle({
+                  submissionId: request.requestId,
+                  ...(automationAccess
+                    ? { source: "runtime" as const, purpose: "task" as const }
+                    : {}),
+                  content,
+                  ...(resolvedModelSelection === undefined
+                    ? {}
+                    : { modelSelection: resolvedModelSelection }),
+                  ...(request.metadata === undefined
+                    ? {}
+                    : { metadata: request.metadata }),
+                  executionPolicy: {
+                    approvalMode,
+                    ...(automationAccess && { automationAccess }),
+                    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+                  },
+                })
               },
-            })
+            )
             if (
               submitted.type !== "started" &&
               submitted.type !== "replayed"
@@ -705,10 +710,9 @@ export function createThreadServerHandlers(
                 },
               )
             }
-            const refreshed = thread.snapshot()
             return ok({
               sessionId,
-              rolloutId: refreshed.metadata.rolloutId,
+              rolloutId,
               turnId: submitted.turnId,
               requestId: request.requestId,
             })

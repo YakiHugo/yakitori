@@ -609,17 +609,15 @@ export function createSessionEventCoordinator(
     content: InputContent,
   ): Promise<PromotedContent> => {
     const attachments = content.attachments
-    if (
-      attachments.length === 0 ||
-      attachments.every((attachment) => "url" in attachment.file)
-    ) {
+    const files = attachmentFiles(attachments)
+    if (files.every((attachment) => "url" in attachment.file)) {
       return { content, rollback: undefined }
     }
     if (options.rolloutAssets === undefined) {
       throw invalidInput("Attachments require rollout asset storage.")
     }
     try {
-      const allStagedInSession = attachmentFiles(attachments).every(
+      const allStagedInSession = files.every(
         (attachment) =>
           "url" in attachment.file ||
           (attachment.file.rolloutId === rolloutId &&
@@ -764,21 +762,17 @@ export function createSessionEventCoordinator(
     }
   }
 
-  // Direct input enters the rollout only when the Turn accepts it.
-  const admitTurnInput = async (
+  type SubmitInput = (
+    thread: AgentThread,
+    content: InputContent,
+  ) => Promise<TurnInputSubmission>
+
+  // Interactive and non-interactive submissions share the same request files.
+  // Keep promotion, admission and any rollback under the same request lock.
+  const submitTurnInput = async (
     request: ReturnType<typeof requireAdmitInputRequest>,
-    submit: (
-      thread: AgentThread,
-      content: InputContent,
-    ) => Promise<TurnInputSubmission>,
+    submit: SubmitInput,
   ) => {
-    await options.prepareModelRouting?.()
-    if ((await options.sidebar.presentation(request.sessionId)).archived)
-      throw conflict("Restore this conversation before sending a message.")
-    requireAvailableProvider(
-      request.modelSelection?.provider,
-      options.availableProviders,
-    )
     return await withAdmissionLock(
       request.sessionId,
       request.requestId,
@@ -796,11 +790,10 @@ export function createSessionEventCoordinator(
         // ID; deleting them would leave a durable queued attachment dangling.
         const draftKey = `${request.sessionId}\0${request.requestId}`
         const submitted = await submit(thread, content)
+        const result = { submitted, content, rolloutId }
         if (submitted.type === "not_submitted") {
           await promoted.rollback?.()
-          throw conflict(`Input was not submitted: ${submitted.reason}.`, {
-            reason: submitted.reason,
-          })
+          return result
         }
         if (submitted.type === "steered") {
           await trackSteeredDraft(
@@ -808,11 +801,7 @@ export function createSessionEventCoordinator(
             request.requestId,
             request.content,
           )
-          return ok({
-            requestId: request.requestId,
-            turnId: submitted.turnId,
-            content,
-          })
+          return result
         }
         const hasAttachments = request.content.attachments.length !== 0
         if (hasAttachments)
@@ -854,16 +843,36 @@ export function createSessionEventCoordinator(
             )
           }
         }
-        if (submitted.inputItemId === undefined)
-          throw internalError("Input admission did not return an input item.")
-        return ok({
-          requestId: request.requestId,
-          turnId: submitted.turnId,
-          inputId: submitted.inputItemId,
-          content,
-        })
+        return result
       },
     )
+  }
+
+  const admitTurnInput = async (
+    request: ReturnType<typeof requireAdmitInputRequest>,
+    submit: SubmitInput,
+  ) => {
+    await options.prepareModelRouting?.()
+    if ((await options.sidebar.presentation(request.sessionId)).archived)
+      throw conflict("Restore this conversation before sending a message.")
+    requireAvailableProvider(
+      request.modelSelection?.provider,
+      options.availableProviders,
+    )
+    const { submitted, content } = await submitTurnInput(request, submit)
+    if (submitted.type === "not_submitted")
+      throw conflict(`Input was not submitted: ${submitted.reason}.`, {
+        reason: submitted.reason,
+      })
+    const response = {
+      requestId: request.requestId,
+      turnId: submitted.turnId,
+      content,
+    }
+    if (submitted.type === "steered") return ok(response)
+    if (submitted.inputItemId === undefined)
+      throw internalError("Input admission did not return an input item.")
+    return ok({ ...response, inputId: submitted.inputItemId })
   }
 
   const unsubscribeThreadInstalled =
@@ -998,6 +1007,7 @@ export function createSessionEventCoordinator(
     startOrSteerInput,
     trackSteeredDraft,
     admitTurnInput,
+    submitTurnInput,
     readLiveSession,
     resetHistory,
     advanceWatermark,

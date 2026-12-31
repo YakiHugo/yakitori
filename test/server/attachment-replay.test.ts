@@ -15,6 +15,93 @@ const png = Buffer.from(
 )
 
 describe("attachment admission reconciliation", () => {
+  it("keeps a rejected exec draft retryable and its admitted bytes readable across restart", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-exec-attachment-"))
+    const gate = Promise.withResolvers<void>()
+    let calls = 0
+    const open = () =>
+      createYakitoriApplication({
+        rootDir: join(root, "state"),
+        workspace: root,
+        userConfigPath: join(root, "config.toml"),
+        provider: "faux",
+        model: "faux-test",
+        async *stream() {
+          if (++calls === 1) await gate.promise
+          yield {
+            type: "response",
+            response: {
+              stopReason: ModelStopReason.EndTurn,
+              content: [{ type: "text", text: "done" }],
+            },
+          }
+        },
+      })
+    let app = await open()
+    try {
+      const created = await app.handlers.createSession({})
+      if (!created.ok) throw new Error(created.error.message)
+      const sessionId = created.value.session.id
+      const [draft] = await app.rolloutAssets.importAttachmentBytes(
+        "draft_upload_exec",
+        "upload",
+        [{ name: "image.png", data: png }],
+      )
+      if (!draft) throw new Error("Missing imported draft")
+      const request = {
+        sessionId,
+        requestId: "request_exec",
+        approvalMode: "noninteractive-deny",
+        content: inputFixture([{ type: "image", ...draft }]),
+      }
+      const busy = await app.handlers.admitInput({
+        sessionId,
+        requestId: "request_busy",
+        content: inputFixture([{ type: "text", text: "hold" }]),
+      })
+      if (!busy.ok) throw new Error(busy.error.message)
+      await expect.poll(() => calls).toBe(1)
+      expect(await app.handlers.execSession?.(request)).toMatchObject({
+        ok: false,
+        error: { details: { reason: "session_busy" } },
+      })
+      expect(await app.rolloutAssets.read(draft.file)).toEqual(png)
+      await expect(
+        app.rolloutAssets.read({
+          rolloutId: sessionId,
+          path: "attachments/requests/request_exec/1.png",
+        }),
+      ).rejects.toMatchObject({ code: "ENOENT" })
+      gate.resolve()
+      await expect.poll(() => app.threadManager.runningTurnCount).toBe(0)
+      const submitted = await app.handlers.execSession?.(request)
+      if (!submitted?.ok) throw new Error(submitted?.error.message)
+      await expect.poll(() => app.threadManager.runningTurnCount).toBe(0)
+      await app.close()
+      app = await open()
+      const history = await app.threadStore.readThread(sessionId)
+      const input = history?.rollout.find(
+        ({ item }) =>
+          item.type === "response_item" &&
+          item.item.turnId === submitted.value.turnId &&
+          item.item.item.role === "user",
+      )?.item
+      if (input?.type !== "response_item" || input.item.item.role !== "user")
+        throw new Error("Missing exec input")
+      const image = input.item.item.content.find(
+        (part) => part.type === "image",
+      )
+      if (!image?.file) throw new Error("Missing exec image file")
+      expect(await app.rolloutAssets.read(image.file)).toEqual(png)
+      expect(image.file).toMatchObject({ rolloutId: submitted.value.rolloutId })
+      expect(calls).toBe(2)
+    } finally {
+      gate.resolve()
+      await app.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     false,
     true,
