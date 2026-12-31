@@ -1,4 +1,5 @@
 import {
+  Eye,
   File,
   FileCode2,
   FileSpreadsheet,
@@ -190,6 +191,7 @@ function FilePreview({
   const [office, setOffice] = useState<WorkspaceReadOfficeResponse>()
   const [fileLoading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
+  const [actionError, setActionError] = useState<string>()
   const [wrap, setWrap] = useState(skill === true)
   const [mode, setMode] = useState<"source" | "preview">(
     skill || lineTarget !== undefined ? "source" : "preview",
@@ -566,7 +568,7 @@ function FilePreview({
   }
 
   const open = async () => {
-    const id = request.current
+    setActionError(undefined)
     try {
       await openFileExternally(
         {
@@ -578,10 +580,19 @@ function FilePreview({
         cwd,
       )
     } catch (cause) {
-      if (request.current === id)
-        setError(
-          cause instanceof Error ? cause.message : t("Could not open file."),
-        )
+      setActionError(
+        cause instanceof Error ? cause.message : t("Could not open file."),
+      )
+    }
+  }
+  const previewFile = !skill && window.yakitoriDesktop?.previewFile
+  const quickLook = async () => {
+    if (!previewFile) return
+    setActionError(undefined)
+    try {
+      await previewFile({ workspaceRoot: cwd, path })
+    } catch {
+      setActionError(t("Could not open Quick Look."))
     }
   }
   const lines =
@@ -592,11 +603,49 @@ function FilePreview({
   const openLabel = t("Open externally")
   const image = imageAsset !== undefined
   const mediaUrl = imageAsset?.url
-  const imageStage = !skill && isImage && (!isSvg || rendered)
+  const imageStage = !skill && isImage && (!isSvg || rendered) && !error
   const pdfStage = media?.mimeType === "application/pdf"
+  const binary = preview?.binary && (!isSvg || !rendered)
+  const failure = previewError || error
+  const unavailable = binary || (failure && !office && !content && !pdfStage)
+  const quickLookButton = previewFile ? (
+    <button
+      type="button"
+      className={iconButton}
+      title={t("Quick Look")}
+      aria-label={t("Quick Look")}
+      onClick={() => void quickLook()}
+    >
+      <Eye size={15} />
+    </button>
+  ) : null
+  const fallbackActions =
+    window.yakitoriDesktop && !skill ? (
+      <>
+        {previewFile ? (
+          <button
+            type="button"
+            className="workspace-empty-action file-preview-quick-look"
+            onClick={() => void quickLook()}
+          >
+            <Eye size={14} aria-hidden="true" />
+            {t("Quick Look")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="workspace-empty-action"
+          onClick={() => void open()}
+        >
+          <SquareArrowOutUpRight size={13} aria-hidden="true" />
+          {t("Open externally")}
+        </button>
+      </>
+    ) : null
   const mediaActions = (
     <>
       <CopyIconButton text={absolutePath} label="path" />
+      {quickLookButton}
       {window.yakitoriDesktop !== undefined ? (
         <button
           type="button"
@@ -664,8 +713,10 @@ function FilePreview({
               <FileSpreadsheet size={18} />
             ) : office?.kind === "pptx" ? (
               <Presentation size={18} />
-            ) : markdown ? (
+            ) : markdown || isOffice || isPdf ? (
               <FileText size={18} />
+            ) : binary ? (
+              <File size={18} />
             ) : (
               <FileCode2 size={18} />
             )}
@@ -693,7 +744,8 @@ function FilePreview({
               <Pencil size={14} />
             </button>
           ) : null}
-          {window.yakitoriDesktop !== undefined ? (
+          {!unavailable && quickLookButton}
+          {!unavailable && window.yakitoriDesktop !== undefined ? (
             <button
               type="button"
               className={html ? "file-preview-open-external" : iconButton}
@@ -710,7 +762,7 @@ function FilePreview({
       {!documentOnly &&
       (html ||
         (preview && !preview.binary && lines.length > 0) ||
-        (isSvg && imageAsset)) ? (
+        (isSvg && (imageAsset || failure))) ? (
         <div className="file-preview-toolbar">
           {hasRenderedView ? (
             <fieldset
@@ -756,29 +808,29 @@ function FilePreview({
           </div>
         </div>
       ) : null}
+      {actionError ? (
+        <p role="alert" className="px-4 py-2 text-xs text-destructive">
+          {actionError}
+        </p>
+      ) : null}
       <div
         ref={viewportRef}
         className="file-preview-viewport min-h-0 flex-1 overflow-auto"
         {...(pdfStage ? source : {})}
       >
-        {error || previewError ? (
+        {failure && !unavailable ? (
           <p role="alert" className="px-4 py-3 text-destructive">
-            {error ?? previewError}
+            {failure}
           </p>
         ) : null}
-        {preview?.binary && (!isSvg || !rendered) ? (
+        {unavailable ? (
           <div className="file-preview-empty">
             <File size={28} aria-hidden="true" />
-            <strong>{t("Binary file")}</strong>
-            {window.yakitoriDesktop !== undefined ? (
-              <button
-                type="button"
-                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
-                onClick={() => void open()}
-              >
-                <SquareArrowOutUpRight size={13} aria-hidden="true" />
-                <span>{openLabel}</span>
-              </button>
+            <strong role={failure ? "alert" : undefined}>
+              {binary ? t("No inline preview for this file type.") : failure}
+            </strong>
+            {fallbackActions ? (
+              <div className="workspace-empty-actions">{fallbackActions}</div>
             ) : null}
           </div>
         ) : null}
@@ -802,6 +854,10 @@ function FilePreview({
               <img
                 src={mediaUrl}
                 alt={path.split("/").at(-1) ?? path}
+                onError={() => {
+                  setImageAsset(undefined)
+                  setError(t("Could not display this image."))
+                }}
                 onLoad={(event) => {
                   const { naturalWidth, naturalHeight } = event.currentTarget
                   if (naturalWidth > 0 && naturalHeight > 0) {
@@ -907,16 +963,7 @@ function FilePreview({
         ) : preview?.truncated && !preview.binary && (!isSvg || !rendered) ? (
           <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-xs text-muted-foreground">
             <span>{t("Preview truncated.")}</span>
-            {window.yakitoriDesktop !== undefined ? (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 text-foreground underline-offset-2 hover:underline"
-                onClick={() => void open()}
-              >
-                <SquareArrowOutUpRight size={12} aria-hidden="true" />
-                <span>{openLabel}</span>
-              </button>
-            ) : null}
+            {fallbackActions}
           </div>
         ) : null}
       </div>
