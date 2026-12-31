@@ -21,6 +21,7 @@ import { createAcpComputer } from "../../src/server/engines/acp/computer.ts"
 import { createElicitationBroker } from "../../src/server/user-interactions.ts"
 import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
+import { createOpenCodeEngine } from "../../src/server/engines/opencode/adapter.ts"
 import {
   type AcpMcpServer,
   openAcpSessionMcp,
@@ -227,6 +228,52 @@ it.each([
     await app.close()
     vi.unstubAllEnvs()
     await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("reaps the private OpenCode process if shutdown interrupts Computer startup", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "yakitori-opencode-"))
+  const marker = join(cwd, "pid")
+  const engine = createOpenCodeEngine(
+    "fixture",
+    async () => ({
+      command: process.execPath,
+      args: [
+        "-e",
+        `const fs = require("node:fs")
+         fs.writeFileSync(process.argv[1], String(process.pid))
+         fs.watch(process.argv[1], () => process.exit())`,
+        marker,
+      ],
+    }),
+    async () => ({
+      config: { command: "fixture", args: [], env: {} },
+      available: true,
+      waiting: false,
+      begin() {},
+      respond: () => false,
+      async finish() {},
+      async close() {},
+    }),
+  )
+  const binding = Promise.allSettled([engine.bind({ appSessionId: "a", cwd })])
+  try {
+    const pid = await vi.waitFor(
+      async () => {
+        const value = Number(await readFile(marker, "utf8"))
+        expect(value).toBeGreaterThan(1)
+        return value
+      },
+      { timeout: 3_000 },
+    )
+    await engine.close()
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    expect(await binding).toMatchObject([{ status: "rejected" }])
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+    await binding
   }
 })
 
