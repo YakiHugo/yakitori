@@ -16,6 +16,7 @@ const genericCommandTitles = new Set([
   "command",
   "run",
   "run command",
+  "run_terminal_command",
   "execute",
   "execute command",
 ])
@@ -37,11 +38,28 @@ function acpCommand(value: unknown): string | undefined {
 function acpToolIdentifier(wire: Record<string, unknown>): string | undefined {
   const meta = acpRecord(wire._meta)
   const claudeCode = acpRecord(meta.claudeCode)
+  const xaiTool = acpRecord(meta["x.ai/tool"])
   return (
     acpString(wire.name) ??
     acpString(claudeCode.toolName) ??
+    acpString(xaiTool.name) ??
     acpString(meta.toolName)
   )
+}
+
+function parseJsonRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (trimmed.startsWith("{")) {
+      try {
+        return acpRecord(JSON.parse(trimmed))
+      } catch {
+        return {}
+      }
+    }
+    return {}
+  }
+  return acpRecord(value)
 }
 
 function parseMcpArguments(value: unknown): JsonValue {
@@ -82,6 +100,9 @@ function parseAcpMcpCall(
       arguments: parseMcpArguments(wrapper.Arguments ?? wrapper.arguments),
     }
   }
+  const xaiTool = acpRecord(acpRecord(wire._meta)["x.ai/tool"])
+  const xaiMcp =
+    xaiTool.namespace === "mcp" || acpString(rawInput.variant) === "MCP"
   const candidates = [name, acpString(wire.title)]
   for (const candidate of candidates) {
     const prefixed = candidate ? /^mcp__([^/\s]+?)__(.+)$/.exec(candidate) : null
@@ -92,22 +113,54 @@ function parseAcpMcpCall(
         arguments: parseMcpArguments(wire.rawInput ?? wire.args),
       }
     }
+    if (xaiMcp && candidate) {
+      const split = /^([^/\s]+?)__(.+)$/.exec(candidate)
+      if (split?.[1] && split[2]) {
+        return {
+          server: split[1],
+          tool: split[2],
+          arguments: parseMcpArguments(wire.rawInput ?? wire.args),
+        }
+      }
+    }
   }
   return undefined
+}
+
+function isXSearchCall(
+  identifier: string | undefined,
+  title: string | undefined,
+  input: Record<string, unknown>,
+  output: Record<string, unknown>,
+): boolean {
+  const outputName = acpString(output.name)
+  return (
+    acpString(input.variant) === "XSearch" ||
+    (identifier !== undefined &&
+      /^x[_-]?(?:search|keyword_search|semantic_search|user_search|thread_fetch)$/iu.test(
+        identifier,
+      )) ||
+    (outputName !== undefined &&
+      /^x_(?:keyword_search|semantic_search|user_search|thread_fetch)$/iu.test(
+        outputName,
+      )) ||
+    (title !== undefined && /^x\s*search\b/iu.test(title.trim()))
+  )
 }
 
 function isWebSearchCall(
   identifier: string | undefined,
   title: string | undefined,
   input: Record<string, unknown>,
+  output: Record<string, unknown>,
   path: string | undefined,
 ): boolean {
   if (path !== undefined) return false
+  if (isXSearchCall(identifier, title, input, output)) return true
+  if (acpString(input.variant) === "WebSearch") return true
   if (
     identifier !== undefined &&
-    /^(web[_-]?search|google[_-]?web[_-]?search|x[_-]?search)$/iu.test(
-      identifier,
-    )
+    /^(web[_-]?search|google[_-]?web[_-]?search)$/iu.test(identifier)
   ) {
     return true
   }
@@ -117,6 +170,7 @@ function isWebSearchCall(
   ) {
     return true
   }
+  if (Object.keys(acpRecord(output.action)).length > 0) return true
   return (
     acpString(input.query ?? input.q) !== undefined &&
     acpString(input.pattern) === undefined &&
@@ -124,6 +178,42 @@ function isWebSearchCall(
     acpString(input.glob_pattern) === undefined &&
     acpString(input.regex) === undefined
   )
+}
+
+function searchTitleQuery(title: string | undefined): string | undefined {
+  if (title === undefined) return undefined
+  const trimmed = title.trim()
+  if (/^(?:web\s*search|search\s+web|x\s*search)\s*:?$/iu.test(trimmed)) {
+    return undefined
+  }
+  const prefixed = /^(?:web\s*search|search\s+web|x\s*search)\s*:\s*(.+)$/iu.exec(
+    trimmed,
+  )
+  if (prefixed?.[1]) return prefixed[1].trim() || undefined
+  return trimmed || undefined
+}
+
+function acpWebSearchLinks(
+  action: Record<string, unknown>,
+): ReadonlyArray<Readonly<{ title: string; url: string }>> {
+  if (!Array.isArray(action.sources)) return []
+  const seen = new Set<string>()
+  const links: Array<Readonly<{ title: string; url: string }>> = []
+  for (const item of action.sources) {
+    const source = acpRecord(item)
+    const url = acpString(source.url)
+    if (url === undefined || seen.has(url)) continue
+    const parsed = URL.parse(url)
+    if (
+      parsed === null ||
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+    ) {
+      continue
+    }
+    seen.add(url)
+    links.push({ title: acpString(source.title) ?? url, url })
+  }
+  return links
 }
 
 function isGlobSearchCall(
@@ -154,10 +244,14 @@ function commandDescription(
 ): string | undefined {
   if (title === undefined) return undefined
   const trimmed = title.trim()
+  const commandTrimmed = commandLine.trim()
   if (
     trimmed.length === 0 ||
-    trimmed === commandLine.trim() ||
-    genericCommandTitles.has(trimmed.toLowerCase())
+    trimmed === commandTrimmed ||
+    genericCommandTitles.has(trimmed.toLowerCase()) ||
+    trimmed === `Execute \`${commandTrimmed}\`` ||
+    trimmed === `Run \`${commandTrimmed}\`` ||
+    trimmed === `[bg] ${commandTrimmed}`
   ) {
     return undefined
   }
@@ -171,8 +265,19 @@ export function projectAcpTool(
   requiresPermission: boolean,
 ): AcpToolEntry {
   const input = acpRecord(wire.rawInput)
+  const rawOutput = acpRecord(wire.rawOutput)
+  const xaiTool = acpRecord(acpRecord(wire._meta)["x.ai/tool"])
+  const xaiInput = acpRecord(xaiTool.input)
   const title = acpString(wire.title)
   const identifier = acpToolIdentifier(wire)
+  const xaiKind = acpString(xaiTool.kind)
+  const kind =
+    acpString(wire.kind) ??
+    (xaiKind === "web_fetch"
+      ? "fetch"
+      : xaiKind === "web_search"
+        ? "search"
+        : xaiKind)
   const locations = new Map<string, { path: string; line?: number }>()
   for (const entry of Array.isArray(wire.locations) ? wire.locations : []) {
     const { path, line } = acpRecord(entry)
@@ -194,7 +299,9 @@ export function projectAcpTool(
     acpString(input.path) ??
     acpString(input.Path) ??
     acpString(input.file_path) ??
-    acpString(input.filePath)
+    acpString(input.filePath) ??
+    acpString(input.target_file) ??
+    acpString(xaiInput.path)
   const movePath =
     acpString(input.new_path) ??
     acpString(input.newPath) ??
@@ -231,7 +338,8 @@ export function projectAcpTool(
       })
       .join("\n") ||
     acpString(wire.rawOutput) ||
-    acpString(acpRecord(wire.rawOutput).output)
+    acpString(rawOutput.output) ||
+    acpString(acpRecord(rawOutput.Result).output)
   const diffChanges = parts.flatMap((part): FileChange[] => {
     if (
       part.type !== "diff" ||
@@ -289,6 +397,7 @@ export function projectAcpTool(
   }
   const mcp = parseAcpMcpCall(wire, input)
   let descriptor: ToolExecutionDescriptor = { type: "dynamic_tool_call" }
+  let resolvedName: string | undefined
   if (mcp !== undefined) {
     descriptor = {
       type: "mcp_tool_call",
@@ -298,15 +407,20 @@ export function projectAcpTool(
     }
   } else if (
     diffChanges.length > 0 ||
-    ((wire.kind === "edit" || wire.kind === "delete" || wire.kind === "move") &&
+    ((kind === "edit" ||
+      kind === "write" ||
+      kind === "delete" ||
+      kind === "move") &&
       path !== undefined)
   ) {
     const operation =
-      wire.kind === "delete"
+      kind === "delete"
         ? "delete"
-        : wire.kind === "move"
+        : kind === "move"
           ? "move"
-          : "edit"
+          : kind === "write"
+            ? "write"
+            : "edit"
     const changes: FileChange[] =
       diffChanges.length > 0
         ? diffChanges
@@ -333,7 +447,7 @@ export function projectAcpTool(
         ? { exact: false }
         : {}),
     }
-  } else if (wire.kind === "read" && path !== undefined) {
+  } else if (kind === "read" && path !== undefined) {
     descriptor = {
       type: "file_read",
       path,
@@ -342,24 +456,73 @@ export function projectAcpTool(
         : {}),
     }
   } else if (
-    wire.kind === "execute" ||
-    (wire.kind === undefined && command !== undefined)
+    kind === "execute" ||
+    (kind === undefined && command !== undefined)
   ) {
     // An approval title can arrive before the actual command.
     const commandLine = command ?? (requiresPermission ? undefined : title)
     if (commandLine !== undefined) {
-      const description = commandDescription(title, commandLine)
+      const description =
+        acpString(input.description) ??
+        acpString(xaiInput.description) ??
+        commandDescription(title, commandLine)
       descriptor = {
         type: "command_execution",
         command: commandLine,
         ...(description === undefined ? {} : { description }),
       }
     }
-  } else if (wire.kind === "search") {
-    if (isWebSearchCall(identifier, title, input, path)) {
-      descriptor = {
-        type: "web_search",
-        query: acpString(input.query ?? input.q ?? input.pattern) ?? title ?? "",
+  } else if (kind === "search") {
+    if (isWebSearchCall(identifier, title, input, rawOutput, path)) {
+      const xSearch = isXSearchCall(identifier, title, input, rawOutput)
+      if (xSearch) {
+        const outputInput = parseJsonRecord(rawOutput.input)
+        const postId =
+          acpString(outputInput.post_id) ?? acpString(input.post_id)
+        const outputName = acpString(rawOutput.name)
+        const query =
+          acpString(input.query ?? input.q ?? input.pattern) ??
+          acpString(outputInput.query ?? outputInput.q) ??
+          searchTitleQuery(title)
+        if (
+          (outputName === "x_thread_fetch" ||
+            (postId !== undefined && query === undefined)) &&
+          postId !== undefined &&
+          /^\d+$/.test(postId)
+        ) {
+          resolvedName = outputName ?? "x_thread_fetch"
+          descriptor = {
+            type: "web_fetch",
+            url: `https://x.com/i/status/${postId}`,
+          }
+        } else {
+          resolvedName = "x_search"
+          descriptor = {
+            type: "web_search",
+            query: query ?? postId ?? "",
+          }
+        }
+      } else {
+        const action = acpRecord(rawOutput.action)
+        const actionType = acpString(action.type)
+        const actionUrl = acpString(action.url)
+        if (
+          (actionType === "open_page" || actionType === "find_in_page") &&
+          actionUrl !== undefined
+        ) {
+          descriptor = { type: "web_fetch", url: actionUrl }
+        } else {
+          const links = acpWebSearchLinks(action)
+          descriptor = {
+            type: "web_search",
+            query:
+              acpString(input.query ?? input.q ?? input.pattern) ??
+              acpString(action.query ?? action.pattern) ??
+              searchTitleQuery(title) ??
+              "",
+            ...(links.length === 0 ? {} : { result: { links } }),
+          }
+        }
       }
     } else {
       const glob = isGlobSearchCall(identifier, title, input)
@@ -378,7 +541,7 @@ export function projectAcpTool(
         lineNumbers: false,
       }
     }
-  } else if (wire.kind === "fetch") {
+  } else if (kind === "fetch") {
     const url = acpString(input.url) ?? acpString(input.uri) ?? acpString(input.Url)
     if (url !== undefined) descriptor = { type: "web_fetch", url }
   }
@@ -402,7 +565,7 @@ export function projectAcpTool(
       name:
         mcp !== undefined
           ? `${mcp.server}__${mcp.tool}`
-          : (identifier ?? title ?? "External tool"),
+          : (resolvedName ?? identifier ?? title ?? "External tool"),
       input:
         mcp !== undefined
           ? mcp.arguments
