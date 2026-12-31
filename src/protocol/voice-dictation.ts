@@ -1,8 +1,13 @@
 export type VoiceDictationLocale = "system" | "zh-CN" | "en-US"
 
+export type VoiceDictationBackend = "apple" | "local" | "provider" | "custom"
+
+export type VoiceDictationMode = "apple" | "capture"
+
 export type VoiceDictationStart = Readonly<{
   sessionId: string
   locale: VoiceDictationLocale
+  mode?: VoiceDictationMode
   contextualStrings?: readonly string[]
 }>
 
@@ -13,6 +18,7 @@ export type VoiceHelperEvent =
     }>
   | Readonly<{ type: "level"; level: number }>
   | Readonly<{ type: "transcript"; finalText: string; volatileText: string }>
+  | Readonly<{ type: "audio"; wavBase64: string; durationMs: number }>
   | Readonly<{
       type: "error"
       code:

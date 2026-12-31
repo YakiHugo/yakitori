@@ -1,4 +1,14 @@
-import type { VoiceDictationLocale } from "./voice-dictation.ts"
+import type {
+  VoiceDictationBackend,
+  VoiceDictationLocale,
+} from "./voice-dictation.ts"
+
+export const preferenceDictationBackends = [
+  "apple",
+  "local",
+  "provider",
+  "custom",
+] as const
 
 export const preferenceLanguages = ["system", "en", "zh-CN"] as const
 export type PreferenceLanguage = (typeof preferenceLanguages)[number]
@@ -41,6 +51,14 @@ export function isComputerPictureSize(
 export type Preferences = Readonly<{
   language: PreferenceLanguage
   dictationLanguage: VoiceDictationLocale
+  dictationBackend: VoiceDictationBackend
+  dictationLocalModel: string
+  dictationProviderTarget: string
+  dictationCustomEndpoint: string
+  dictationCustomModel: string
+  dictationCleanup: boolean
+  dictationCleanupModel: string
+  dictationDictionary: string
   appearance: Appearance
   sendShortcut: SendShortcut
   developerTools: boolean
@@ -64,6 +82,14 @@ export type Preferences = Readonly<{
 export type TomlPreferences = Readonly<{
   language: PreferenceLanguage
   dictation_language: VoiceDictationLocale
+  dictation_backend: VoiceDictationBackend
+  dictation_local_model: string
+  dictation_provider_target: string
+  dictation_custom_endpoint: string
+  dictation_custom_model: string
+  dictation_cleanup: boolean
+  dictation_cleanup_model: string
+  dictation_dictionary: string
   appearance: Appearance
   send_shortcut: SendShortcut
   developer_tools: boolean
@@ -87,6 +113,14 @@ export type TomlPreferences = Readonly<{
 export const defaultPreferences: Preferences = {
   language: "system",
   dictationLanguage: "system",
+  dictationBackend: "apple",
+  dictationLocalModel: "qwen3-asr-0.6b",
+  dictationProviderTarget: "",
+  dictationCustomEndpoint: "",
+  dictationCustomModel: "",
+  dictationCleanup: false,
+  dictationCleanupModel: "",
+  dictationDictionary: "",
   appearance: "light",
   sendShortcut: "enter",
   developerTools: false,
@@ -120,6 +154,17 @@ export function isDictationLocale(
   return value === "system" || value === "zh-CN" || value === "en-US"
 }
 
+export function isDictationBackend(
+  value: unknown,
+): value is VoiceDictationBackend {
+  return (
+    value === "apple" ||
+    value === "local" ||
+    value === "provider" ||
+    value === "custom"
+  )
+}
+
 export function isAppearance(value: unknown): value is Appearance {
   return value === "light" || value === "dark" || value === "system"
 }
@@ -138,6 +183,20 @@ export function normalizePreferences(value: unknown): Preferences {
   }
   const record = value as Record<string, unknown>
   const dictation = record.dictationLanguage ?? record.dictation_language
+  const dictationBackend = record.dictationBackend ?? record.dictation_backend
+  const dictationLocalModel =
+    record.dictationLocalModel ?? record.dictation_local_model
+  const dictationProviderTarget =
+    record.dictationProviderTarget ?? record.dictation_provider_target
+  const dictationCustomEndpoint =
+    record.dictationCustomEndpoint ?? record.dictation_custom_endpoint
+  const dictationCustomModel =
+    record.dictationCustomModel ?? record.dictation_custom_model
+  const dictationCleanup = record.dictationCleanup ?? record.dictation_cleanup
+  const dictationCleanupModel =
+    record.dictationCleanupModel ?? record.dictation_cleanup_model
+  const dictationDictionary =
+    record.dictationDictionary ?? record.dictation_dictionary
   const sendShortcut = record.sendShortcut ?? record.send_shortcut
   const developerTools = record.developerTools ?? record.developer_tools
   const notificationMode = record.notificationMode ?? record.notification_mode
@@ -169,6 +228,38 @@ export function normalizePreferences(value: unknown): Preferences {
     dictationLanguage: isDictationLocale(dictation)
       ? dictation
       : defaultPreferences.dictationLanguage,
+    dictationBackend: isDictationBackend(dictationBackend)
+      ? dictationBackend
+      : defaultPreferences.dictationBackend,
+    dictationLocalModel:
+      typeof dictationLocalModel === "string" &&
+      dictationLocalModel.trim() !== ""
+        ? dictationLocalModel.trim()
+        : defaultPreferences.dictationLocalModel,
+    dictationProviderTarget:
+      typeof dictationProviderTarget === "string"
+        ? dictationProviderTarget.trim()
+        : defaultPreferences.dictationProviderTarget,
+    dictationCustomEndpoint:
+      typeof dictationCustomEndpoint === "string"
+        ? dictationCustomEndpoint.trim()
+        : defaultPreferences.dictationCustomEndpoint,
+    dictationCustomModel:
+      typeof dictationCustomModel === "string"
+        ? dictationCustomModel.trim()
+        : defaultPreferences.dictationCustomModel,
+    dictationCleanup:
+      typeof dictationCleanup === "boolean"
+        ? dictationCleanup
+        : defaultPreferences.dictationCleanup,
+    dictationCleanupModel:
+      typeof dictationCleanupModel === "string"
+        ? dictationCleanupModel.trim()
+        : defaultPreferences.dictationCleanupModel,
+    dictationDictionary:
+      typeof dictationDictionary === "string"
+        ? dictationDictionary.slice(0, 8_000)
+        : defaultPreferences.dictationDictionary,
     appearance: isAppearance(record.appearance)
       ? record.appearance
       : defaultPreferences.appearance,
@@ -238,6 +329,14 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
   return {
     language: preferences.language,
     dictation_language: preferences.dictationLanguage,
+    dictation_backend: preferences.dictationBackend,
+    dictation_local_model: preferences.dictationLocalModel,
+    dictation_provider_target: preferences.dictationProviderTarget,
+    dictation_custom_endpoint: preferences.dictationCustomEndpoint,
+    dictation_custom_model: preferences.dictationCustomModel,
+    dictation_cleanup: preferences.dictationCleanup,
+    dictation_cleanup_model: preferences.dictationCleanupModel,
+    dictation_dictionary: preferences.dictationDictionary,
     appearance: preferences.appearance,
     send_shortcut: preferences.sendShortcut,
     developer_tools: preferences.developerTools,

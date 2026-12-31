@@ -89,6 +89,7 @@ import type {
 } from "./extensions.ts"
 import type { McpRpcParams, McpRpcResponses } from "./rpc-mcp.ts"
 import type { ProviderRpcParams, ProviderRpcResponses } from "./rpc-provider.ts"
+import type { SpeechRpcParams, SpeechRpcResponses } from "./rpc-speech.ts"
 import type {
   WorkspaceRpcParams,
   WorkspaceRpcResponses,
@@ -306,6 +307,7 @@ export type SessionPermissionRequestResult = Readonly<
 
 export type RpcMethodParams = Readonly<
   AssetRpcParams &
+    SpeechRpcParams &
     EngineRpcParams &
     ChatGPTRpcParams &
     WeixinRpcParams &
@@ -415,6 +417,7 @@ export type RpcMethodParams = Readonly<
 
 export type RpcMethodResponses = Readonly<
   AssetRpcResponses &
+    SpeechRpcResponses &
     EngineRpcResponses &
     ChatGPTRpcResponses &
     WeixinRpcResponses &
