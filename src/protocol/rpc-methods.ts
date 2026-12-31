@@ -292,6 +292,7 @@ export type ProjectChangedNotification = Readonly<{
 export type SidebarChangedNotification = Readonly<{
   sidebar?: SessionSidebar
   sessionId?: string
+  removedSessionId?: string
 }>
 
 export type McpStatusChangedNotification = Readonly<{

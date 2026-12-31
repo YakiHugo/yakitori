@@ -777,12 +777,19 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     sessionScope,
     (handlers, params) => handlers.closeSession(params),
   ),
-  handlerEntry<ApiDeleteSessionResponse>(
-    "session/delete",
-    sessionScope,
-    (handlers, params) => handlers.deleteSession(params),
-    true,
-  ),
+  {
+    method: "session/delete",
+    scope: sessionScope,
+    async invoke(params, context) {
+      const result = adaptHandlerResult(
+        await context.handlers.deleteSession(params),
+      )
+      context.broadcastNotification(sidebarChangedMethod, {
+        removedSessionId: result.sessionId,
+      } satisfies SidebarChangedNotification)
+      return { result }
+    },
+  },
   handlerEntry<ApiRevertSessionResponse>(
     "session/revert",
     sessionScope,
