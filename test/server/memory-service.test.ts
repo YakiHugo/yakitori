@@ -13,6 +13,7 @@ import type {
   MemorySyncResponse,
 } from "../../src/protocol/rpc-memory.ts"
 import { memoryChangedMethod } from "../../src/protocol/rpc-wire.ts"
+import { createMemoryTools } from "../../src/runtime/tools/memory.ts"
 import { portableMemories } from "../../src/shared/memory-transfer.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 import { ConfigurationError } from "../../src/server/config-errors.ts"
@@ -518,6 +519,46 @@ describe("MemoryService RPC & runtime port", () => {
     expect(withTombstones.tombstones?.[0]?.entryId).toBe(
       createdProject.entry.id,
     )
+  })
+
+  it("never turns a project memory approval into a global write without a project key", async () => {
+    const workspace = await makeTempDir()
+    const app = await createYakitoriApplication({
+      rootDir: workspace,
+      workspace,
+      provider: "faux",
+      mcp: false,
+      skills: false,
+      memory: { isEphemeralPath: () => true },
+    })
+    closeables.push(() => app.close())
+    const memory = await app.memory.createRuntimePort({
+      threadId: "ephemeral",
+      mateId: app.activeMate.mateId,
+      workingDirectory: workspace,
+      isSideChat: false,
+      isSubagent: false,
+      isRestrictedChannel: false,
+    })
+    const tool = createMemoryTools().find(
+      ({ toolName }) => toolName.name === "memory_remember",
+    )
+    if (!tool || typeof tool.approvalRequirement !== "function")
+      throw new Error("Missing memory approval")
+    const context = { workspaceRoot: workspace, memory }
+    const input = { title: "Build", kind: "procedure", body: "Run locally" }
+    expect(await tool.approvalRequirement(input, context)).toMatchObject({
+      action: "memory_change",
+      reason: expect.stringContaining("project"),
+    })
+    expect(await tool.execute(input, context)).toMatchObject({
+      ok: false,
+      code: "memory_project_unavailable",
+    })
+    expect(await memory.search({ query: "Build", scope: "global" })).toEqual([])
+    expect(
+      await tool.execute({ ...input, scope: "global" }, context),
+    ).toMatchObject({ ok: true, output: { scope: "global" } })
   })
 
   it("handles staged sessionMode before thread persistence and enforces runtime port cache stability, revocation, and side-chat inheritance", async () => {

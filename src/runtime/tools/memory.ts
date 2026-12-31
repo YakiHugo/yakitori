@@ -31,6 +31,7 @@ export const MEMORY_TOOL_NAMES = [
 ] as const
 
 const MAX_SEARCH_LIMIT = 50
+const DEFAULT_REMEMBER_SCOPE = "project"
 const MAX_TITLE_CHARACTERS = 256
 const MAX_BODY_CHARACTERS = 65_536
 const MAX_IDENTIFIER_CHARACTERS = 1_024
@@ -185,7 +186,7 @@ function createMemoryRememberTool(): RuntimeTool {
           ? record.title.trim()
           : undefined
       const scope =
-        typeof record?.scope === "string" ? record.scope : "project"
+        typeof record?.scope === "string" ? record.scope : DEFAULT_REMEMBER_SCOPE
       const kind = typeof record?.kind === "string" ? record.kind : "memory"
       return {
         kind: "approval",
@@ -195,7 +196,7 @@ function createMemoryRememberTool(): RuntimeTool {
       }
     },
     description:
-      "Save or update a Mate memory entry for future sessions. Requires approval. Keep entries concise and factual; strict project rules belong in AGENTS.md instead.",
+      "Create a new Mate memory entry for future sessions. Requires approval. A matching title does not update an existing entry. Keep entries concise and factual; strict project rules belong in AGENTS.md instead.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -221,7 +222,9 @@ function createMemoryRememberTool(): RuntimeTool {
         scope: {
           type: "string",
           enum: [...memoryScopes],
-          description: "Optional scope: global or project.",
+          default: DEFAULT_REMEMBER_SCOPE,
+          description:
+            "Defaults to project. Global memory requires an explicit global scope.",
         },
       },
       required: ["title", "body", "kind"],
@@ -461,7 +464,7 @@ function parseRememberInput(input: unknown):
         title: string
         body: string
         kind: MemoryKind
-        scope?: MemoryScope
+        scope: MemoryScope
       }>
     }>
   | Readonly<{ ok: false; message: string }> {
@@ -494,9 +497,8 @@ function parseRememberInput(input: unknown):
       title,
       body,
       kind: record.kind as MemoryKind,
-      ...(record.scope === undefined
-        ? {}
-        : { scope: record.scope as MemoryScope }),
+      // Never let the service widen a project approval to global in a temporary workspace.
+      scope: (record.scope ?? DEFAULT_REMEMBER_SCOPE) as MemoryScope,
     },
   }
 }
