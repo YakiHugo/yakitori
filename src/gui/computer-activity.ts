@@ -1,6 +1,6 @@
 import { computerUseServerName } from "../protocol/connections.ts"
 import type { ToolExecutionItem } from "../protocol/events.ts"
-import type { ExecutionEntry } from "./execution-view.ts"
+import type { ExecutionEntry } from "../shared/execution-view.ts"
 import { type Translate, translators } from "./i18n/messages.ts"
 import { rolloutAssetUrl } from "./rollout-asset-url.ts"
 

@@ -1,5 +1,5 @@
 import { isComputerToolEntry as isComputerEntry } from "./computer-activity.ts"
-import { type ExecutionEntry, executionEntryKey } from "./execution-view.ts"
+import { type ExecutionEntry, executionEntryKey } from "../shared/execution-view.ts"
 import { type Message, type Translate, translators } from "./i18n/messages.ts"
 
 type ToolEntry = Extract<ExecutionEntry, { kind: "tool" }>

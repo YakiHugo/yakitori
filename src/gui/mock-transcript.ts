@@ -2,8 +2,8 @@
 // rendering can be reviewed without a provider. Enabled via ?mock=transcript
 // (main.tsx skips boot() in that mode). Not loaded in normal sessions.
 import type { ApiSessionDetail } from "../protocol/application.ts"
-import type { ExecutionEntry, ExecutionViewState } from "./execution-view.ts"
-import { createExecutionViewState } from "./execution-view.ts"
+import type { ExecutionEntry, ExecutionViewState } from "../shared/execution-view.ts"
+import { createExecutionViewState } from "../shared/execution-view.ts"
 import { draftFromEditorParts, textInputDraft } from "./input-draft.ts"
 import { useSessionStore } from "./store/renderer-stores.ts"
 

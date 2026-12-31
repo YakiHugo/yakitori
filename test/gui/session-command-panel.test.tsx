@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionCommandPanel } from "../../src/gui/components/session-command-panel.tsx"
-import { createExecutionViewState } from "../../src/gui/execution-view.ts"
+import { createExecutionViewState } from "../../src/shared/execution-view.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"

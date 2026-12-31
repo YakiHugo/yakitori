@@ -21,7 +21,7 @@ import { SidebarNameDialog } from "./components/sidebar-name-dialog.tsx"
 import { Transcript } from "./components/transcript.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { WorkspaceFrame } from "./components/workspace-frame.tsx"
-import { executionEntries } from "./execution-view.ts"
+import { executionEntries } from "../shared/execution-view.ts"
 import { useChatInterrupt } from "./hooks/use-chat-interrupt.ts"
 import {
   type ComposerRoute,

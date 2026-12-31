@@ -15,7 +15,7 @@ import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
 import {
   createExecutionViewState,
   type ExecutionViewState,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import {
   hasInputDraft,
   textInputDraft,

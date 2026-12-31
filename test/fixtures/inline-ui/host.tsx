@@ -11,7 +11,7 @@ import {
   type ExecutionEntry,
   projectExecutionView,
   type TurnTiming,
-} from "../../../src/gui/execution-view.ts"
+} from "../../../src/shared/execution-view.ts"
 import { useTranslation } from "../../../src/gui/i18n/use-translation.ts"
 import { textInputDraft } from "../../../src/gui/input-draft.ts"
 import { getAppRpcClient } from "../../../src/gui/lib/rpc-client.ts"

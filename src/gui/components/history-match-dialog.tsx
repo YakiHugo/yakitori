@@ -12,7 +12,7 @@ import {
   type ExecutionViewState,
   prependExecutionHistory,
   projectExecutionView,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { prependSessionTurns } from "../lib/session-turn-history.ts"

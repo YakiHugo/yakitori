@@ -6,7 +6,7 @@ import {
   isComputerToolExecution,
   resolveComputerAppName,
 } from "./computer-activity.ts"
-import type { ExecutionEntry, ToolDiff } from "./execution-view.ts"
+import type { ExecutionEntry, ToolDiff } from "../shared/execution-view.ts"
 import { type Translate, translators } from "./i18n/messages.ts"
 
 type ToolEntry = Extract<ExecutionEntry, { readonly kind: "tool" }>

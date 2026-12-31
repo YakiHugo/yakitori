@@ -1,6 +1,6 @@
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import { CopyIconButton, MessageTimestamp } from "../response-actions.tsx"
 
 export function AgentMessageCell({

@@ -5,7 +5,7 @@ import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { nativeInputRoute, submitNativeInput } from "../conversation-submission.ts"
-import { reduceExecutionView } from "../execution-view.ts"
+import { reduceExecutionView } from "../../shared/execution-view.ts"
 import { translate } from "../i18n/use-translation.ts"
 import { trimInputDraft } from "../input-draft.ts"
 import {

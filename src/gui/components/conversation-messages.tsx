@@ -30,7 +30,7 @@ import {
   executionEntryKey,
   type TurnActivityPage,
   type TurnTiming,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
@@ -72,7 +72,7 @@ import { TurnActivityLabel } from "./turn-activity-label.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import "./activity-timeline.css"
 
-import type { ExecutionView } from "../execution-view.ts"
+import type { ExecutionView } from "../../shared/execution-view.ts"
 import {
   type ConversationCapabilities,
   ConversationScopeContext,

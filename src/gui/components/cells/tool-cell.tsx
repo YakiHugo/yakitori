@@ -28,7 +28,7 @@ import { useId, useState } from "react"
 import { computerUseServerName } from "../../../protocol/connections.ts"
 import { parseUserQuestions } from "../../../protocol/user-interaction.ts"
 import type { ComputerAppContext } from "../../computer-activity.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   fileActionLabel,
