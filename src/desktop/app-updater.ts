@@ -4,7 +4,7 @@ import type {
   DesktopBuildInfo,
   DesktopUpdateState,
 } from "../protocol/desktop-update.ts"
-import { removeUpdateDirectory } from "./update-filesystem.ts"
+import { markUpdateOwner, removeUpdateDirectory } from "./update-filesystem.ts"
 import type { LocalDesktopUpdate } from "./update-local.ts"
 
 export type DesktopUpdateSource = (
@@ -136,6 +136,7 @@ export class AppUpdater {
       directory = await realpath(
         await mkdtemp(path.join(this.options.updatesDirectory, "build-")),
       )
+      await markUpdateOwner(directory)
       const prepared = await available.prepare(directory, controller.signal)
       if (this.disposed) {
         await removeUpdateDirectory(directory)

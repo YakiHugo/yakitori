@@ -1,10 +1,21 @@
+import { execFile } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 import type { BrowserWindow } from "electron"
 import { beforeEach, expect, type Mock, test, vi } from "vitest"
 import { registerAppUpdates } from "../../src/desktop/app-update-bridge.ts"
+import { markUpdateOwner } from "../../src/desktop/update-filesystem.ts"
 import type { DesktopUpdateState } from "../../src/protocol/desktop-update.ts"
 
 type UpdaterOptions = ConstructorParameters<
@@ -122,7 +133,11 @@ async function fixture(
     window: EventEmitter & { webContents: EventEmitter }
     requestQuit: Mock<() => void>
   }) => Promise<void>,
-  options: Readonly<{ packaged?: boolean; previousFailure?: string }> = {},
+  options: Readonly<{
+    packaged?: boolean
+    previousFailure?: string
+    beforeStart?: () => Promise<void>
+  }> = {},
 ): Promise<void> {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "yakitori-update-bridge-")),
@@ -176,6 +191,7 @@ async function fixture(
       webContents: Object.assign(new EventEmitter(), { send: vi.fn() }),
     })
     const requestQuit = vi.fn<() => void>()
+    await options.beforeStart?.()
     bridge = await registerAppUpdates(
       window as unknown as BrowserWindow,
       requestQuit,
@@ -222,6 +238,39 @@ test("registers updates directly against main without requiring a workspace pick
     await vi.waitFor(() => expect(mock.showMessageBox).toHaveBeenCalledOnce())
     expect(updater?.check).toHaveBeenCalledTimes(2)
   })
+})
+
+test("startup reclaims abandoned builds without deleting a live installer's stage or unrelated files", async () => {
+  await fixture(
+    async () => {
+      const updates = join(mock.userData, "updates")
+      await expect
+        .poll(async () => (await readdir(updates)).sort())
+        .toEqual(["build-active", "build-legacy", "build-linked"])
+      expect(await readdir(mock.home)).not.toHaveLength(0)
+    },
+    {
+      async beforeStart() {
+        const updates = join(mock.userData, "updates")
+        const orphan = join(updates, "build-orphan")
+        const active = join(updates, "build-active")
+        await mkdir(orphan, { recursive: true })
+        await mkdir(active)
+        await mkdir(join(updates, "build-legacy"))
+        await symlink(mock.home, join(updates, "build-linked"))
+        await promisify(execFile)(process.execPath, [
+          "--input-type=module",
+          "-e",
+          `import { markUpdateOwner } from "./src/desktop/update-filesystem.ts"
+           await Promise.all(process.argv.slice(1).map(markUpdateOwner))`,
+          orphan,
+          active,
+          mock.home,
+        ])
+        await markUpdateOwner(active)
+      },
+    },
+  )
 })
 
 test("surfaces a previous installation failure without immediately overwriting it on focus", async () => {

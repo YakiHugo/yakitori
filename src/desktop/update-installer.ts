@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { promisify } from "node:util"
-import { removeUpdateDirectory } from "./update-filesystem.ts"
+import { markUpdateOwner, removeUpdateDirectory } from "./update-filesystem.ts"
 
 const exec = promisify(execFile)
 
@@ -258,6 +258,8 @@ async function runDesktopUpdateInstaller(
   }
   process.on("disconnect", rememberDisconnect)
   try {
+    if (typeof cleanupDirectory === "string")
+      await markUpdateOwner(cleanupDirectory)
     await validateApp(preparedAppPath, true)
     await validateApp(targetAppPath, false)
     if (disconnected)
