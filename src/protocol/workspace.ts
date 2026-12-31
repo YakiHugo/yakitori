@@ -70,12 +70,6 @@ export type GitStatusResponse = {
   entries: WorkspaceGitEntry[]
 }
 
-export type WorkspaceGitInfo = Readonly<{
-  sha?: string
-  branch?: string
-  originUrl?: string
-}>
-
 export type GitDiffResponse = {
   path: string
   text: string

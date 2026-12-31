@@ -1,9 +1,9 @@
+import type { GitInfo } from "../protocol/session-metadata.ts"
 import type {
   GitDiffResponse,
   GitStatusResponse,
   WorkspaceFindFilesResponse,
   WorkspaceGitEntry,
-  WorkspaceGitInfo,
   WorkspaceGitStats,
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
@@ -18,7 +18,6 @@ export type {
   GitStatusResponse,
   WorkspaceFindFilesResponse,
   WorkspaceGitEntry,
-  WorkspaceGitInfo,
   WorkspaceGitStats,
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
@@ -707,7 +706,7 @@ function parseGitNumstat(text: string): Map<string, WorkspaceGitStats> {
 
 export async function readWorkspaceGitInfo(input: {
   cwd: string
-}): Promise<WorkspaceGitInfo | undefined> {
+}): Promise<GitInfo | undefined> {
   const cwd = await workspaceRoot(input.cwd)
   const repository = await git(cwd, ["rev-parse", "--show-toplevel"], [128])
   if (repository.code !== 0) return
