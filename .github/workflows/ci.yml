@@ -43,7 +43,7 @@ jobs:
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
           printf 'Changed files:\n%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/|electron-builder\.yml$|package\.json$|pnpm-lock\.yaml$|tsconfig\.json$|vite\.config\.ts$|playwright\.config\.ts$|src/desktop/|native/|scripts/|test/desktop/|test/smoke/(desktop|browser-native|app-update-desktop|computer-panel)\.spec\.ts$|src/runtime/(user-shell-env|tools/unified-exec|tools/computer)|test/runtime/(user-shell-env|tools/unified-exec)\.test\.ts$|src/server/(engines/acp/computer|computer|desktop|browser-)|src/gui/(components/(app-update|computer-panel)|browser-view-requests)|src/protocol/(browser|computer|desktop|update))'; then
+          if grep -Eq '^(\.github/workflows/|electron-builder\.yml$|package\.json$|pnpm-lock\.yaml$|tsconfig\.json$|vite\.config\.ts$|playwright\.config\.ts$|src/desktop/|native/|scripts/|test/desktop/|test/smoke/(desktop|browser-native|app-update-desktop|computer-panel|inline-ui)\.spec\.ts$|test/smoke/fixtures\.ts$|test/fixtures/inline-ui/|src/runtime/(user-shell-env|tools/unified-exec|tools/computer|tools/visualization)|test/runtime/(user-shell-env|tools/unified-exec)\.test\.ts$|src/server/(engines/acp/computer|computer|desktop|browser-)|src/gui/(components/(app-update|computer-panel|inline-visualization)|visualization-|browser-view-requests)|src/protocol/(browser|computer|desktop|update|visualization))' <<< "$changed"; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"
