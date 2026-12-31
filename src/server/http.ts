@@ -36,6 +36,7 @@ import { createRequestGate, type RequestGate } from "./request-gate.ts"
 import { MessageProcessor } from "./rpc/message-processor.ts"
 import { attachWebsocketRpcTransport } from "./rpc/websocket-transport.ts"
 import type { SessionGoalService } from "./session-goal-handlers.ts"
+import type { SpeechService } from "./speech/service.ts"
 import type { ServerHandlers } from "./session-handler-contract.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
@@ -68,6 +69,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly computerControl?: ComputerControl
   readonly browserControl?: BrowserControl
   readonly computerPreview?: ComputerPreviewService
+  readonly speech?: SpeechService
   readonly availableProviders?: readonly string[]
   readonly rolloutAssets?: RolloutAssets
   readonly assetAccess?: AssetAccessService
@@ -199,6 +201,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       ...(options.computerPreview === undefined
         ? {}
         : { computerPreview: options.computerPreview }),
+      ...(options.speech === undefined ? {} : { speech: options.speech }),
       assetAccess,
       ...(availableProviders === undefined ? {} : { availableProviders }),
       ...(options.userAgent === undefined

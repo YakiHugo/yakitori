@@ -17,6 +17,7 @@ import {
 } from "../protocol.ts"
 import type { ProviderService } from "../provider-service.ts"
 import type { SessionGoalService } from "../session-goal-handlers.ts"
+import type { SpeechService } from "../speech/service.ts"
 import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
 import type { UserConfigStore } from "../user-config.ts"
@@ -41,6 +42,7 @@ export type RpcMethodContext = Readonly<{
   computerControl?: ComputerControl
   browserControl?: BrowserControl
   computerPreview?: ComputerPreviewService
+  speech?: SpeechService
   mcp?: McpService
   providerConfiguration?: ProviderService
   chatgpt?: ChatGPTConnections

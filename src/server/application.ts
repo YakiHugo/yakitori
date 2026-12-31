@@ -99,6 +99,7 @@ import {
   type SessionSidebarStore,
 } from "./session-sidebar-store.ts"
 import { createSessionTitleGenerator } from "./session-title.ts"
+import { createSpeechService, type SpeechService } from "./speech/service.ts"
 import {
   createSessionTurnFactory,
   resolveSessionMcpServers,
@@ -210,6 +211,7 @@ export async function createYakitoriApplication(
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let computerPreview: ComputerPreviewService | undefined
+  let speechService: SpeechService | undefined
   let weixinServiceForCleanup: WeixinService | undefined
   let automations: Automations | undefined
   let resolveWeixinCapabilityPolicy:
@@ -223,6 +225,7 @@ export async function createYakitoriApplication(
   const closeExtensions = async () => {
     const results = await Promise.allSettled([
       computerPreview?.close(),
+      speechService?.close(),
       (async () => {
         await goals?.stop()
         elicitationsForCleanup?.close()
@@ -703,6 +706,11 @@ export async function createYakitoriApplication(
     // test/embedder path: their scripted responses must not be spent on title
     // calls, and their provider names must not be mistaken for real
     // credentials.
+    speechService = createSpeechService({
+      yakitoriHome: userConfigDir,
+      providerService: providerConfiguration,
+      stream: (request) => providerRegistry.stream(request),
+    })
     const sessionTitle =
       options.stream === undefined && options.providerStreams === undefined
         ? createSessionTitleGenerator({
@@ -1151,6 +1159,7 @@ export async function createYakitoriApplication(
             ? {}
             : { browserControl: desktopBrowser }),
           ...(computerPreview === undefined ? {} : { computerPreview }),
+          ...(speechService === undefined ? {} : { speech: speechService }),
           availableProviders: modelRouter.namespaces,
           assetAccess,
           reportOperationalFailure: reporter,
@@ -1191,6 +1200,7 @@ export async function createYakitoriApplication(
             ? {}
             : { browserControl: desktopBrowser }),
           ...(computerPreview === undefined ? {} : { computerPreview }),
+          ...(speechService === undefined ? {} : { speech: speechService }),
           availableProviders: modelRouter.namespaces,
           rolloutAssets,
           assetAccess,
