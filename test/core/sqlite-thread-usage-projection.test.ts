@@ -306,7 +306,7 @@ describe("thread usage projection", () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-usage-rebuild-"))
     try {
       const store = await openTestSqliteThreadStore(root)
-      for (const id of ["kept", "damaged"]) {
+      for (const id of ["kept", "damaged", "orphan"]) {
         await store.createThread({
           id,
           conversationId: id,
@@ -331,11 +331,13 @@ describe("thread usage projection", () => {
           ALTER TABLE usage_threads DROP COLUMN working_directory;
           ALTER TABLE usage_threads DROP COLUMN project_id;
           ALTER TABLE usage_threads DROP COLUMN created_at;
-          UPDATE segments SET identity='{}' WHERE id='damaged'`)
+          UPDATE segments SET identity='{}' WHERE id='damaged';
+          UPDATE session_events SET payload=json_set(payload,'$.completion',json('{"answerItemIds":["missing"]}'))
+          WHERE segment_id='orphan' AND event_type='turn_completed'`)
       }
       const reopened = await openTestSqliteThreadStore(root)
       expect(await reopened.readRawUsageRecords()).toMatchObject({
-        unavailableThreads: 1,
+        unavailableThreads: 2,
         threads: [
           {
             threadId: "kept",
@@ -355,6 +357,18 @@ describe("thread usage projection", () => {
         ],
       })
       await reopened.close()
+      // A repaired journal must be retried without another schema change.
+      {
+        using db = new DatabaseSync(join(root, "sessions.sqlite"))
+        db.exec(`UPDATE session_events SET payload=json_remove(payload,'$.completion')
+          WHERE segment_id='orphan' AND event_type='turn_completed'`)
+      }
+      const recovered = await openTestSqliteThreadStore(root)
+      expect(await recovered.readRawUsageRecords()).toMatchObject({
+        unavailableThreads: 1,
+        threads: [{ threadId: "kept" }, { threadId: "orphan" }],
+      })
+      await recovered.close()
     } finally {
       await rm(root, { recursive: true, force: true })
     }

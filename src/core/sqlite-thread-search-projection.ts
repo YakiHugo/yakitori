@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { answerTextParts } from "../protocol/model-output.ts"
 import { markdownVisibleText } from "../shared/markdown-visible-text.ts"
 import type { StoredRolloutItem, ThreadStatusProjection } from "./rollout.ts"
+import { InvalidSessionHistory } from "./sqlite-session-journal.ts"
 import { advanceActiveTurn } from "./thread-status.ts"
 import {
   projectedThreadSummary,
@@ -453,7 +454,7 @@ function applySearchEntries(
         `)
           .get(threadId, turnId, id) as MessageRow | undefined
         if (item === undefined) {
-          throw new Error(
+          throw new InvalidSessionHistory(
             `Turn answer references missing assistant item ${id}.`,
           )
         }

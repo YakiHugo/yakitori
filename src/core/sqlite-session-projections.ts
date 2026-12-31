@@ -68,15 +68,18 @@ export class SqliteSessionProjections {
       .all()
     for (const [processed, row] of missing.entries()) {
       onProgress?.(processed)
-      let versions: StoredThread[]
+      // A broken cross-record reference may only surface after other views
+      // have been written. Leave no partial rows so the next open retries it.
+      db.exec("SAVEPOINT replay_session")
       try {
-        versions = journal.versions(String(row.id))
+        const versions = journal.versions(String(row.id))
+        const current = versions[0]
+        if (current) this.replace(current, versions)
       } catch (error) {
-        if (error instanceof InvalidSessionHistory) continue
-        throw error
+        if (!(error instanceof InvalidSessionHistory)) throw error
+        db.exec("ROLLBACK TO replay_session")
       }
-      const current = versions[0]
-      if (current) this.replace(current, versions)
+      db.exec("RELEASE replay_session")
     }
     if (missing.length) onProgress?.(missing.length)
   }
