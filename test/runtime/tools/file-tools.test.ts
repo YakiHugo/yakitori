@@ -1335,6 +1335,34 @@ describe("bounded file tools", () => {
     })
   })
 
+  it.skipIf(process.platform === "win32")(
+    "refuses to overwrite a different file when .. crosses a directory symlink",
+    async () => {
+      await withWorkspace(async (workspace) => {
+        const nested = join(workspace, "tree", "sub")
+        await mkdir(nested, { recursive: true })
+        await symlink(nested, join(workspace, "shortcut"))
+        const local = join(workspace, "file")
+        const physical = join(workspace, "tree", "file")
+        await writeFile(local, "local")
+        await writeFile(physical, "physical")
+        const path = "shortcut/../file"
+        const context = observedContext(workspace, "file", "local")
+        const result = await createWriteFileTool().execute(
+          { path, content: "replacement" },
+          context,
+        )
+        expect(result).toMatchObject({ ok: false, code: "path_denied" })
+        expect(await readFile(local, "utf8")).toBe("local")
+        expect(await readFile(physical, "utf8")).toBe("physical")
+        expect(await createReadFileTool().execute({ path }, context)).toMatchObject({
+          ok: false,
+          code: "path_denied",
+        })
+      })
+    },
+  )
+
   it("keeps read content bounded without exposing a clipped revision", async () => {
     await withWorkspace(async (workspace) => {
       const body = "界".repeat(400_000)

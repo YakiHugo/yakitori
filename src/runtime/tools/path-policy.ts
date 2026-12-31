@@ -76,12 +76,9 @@ export async function resolveCommandCwd(
   if (cwd !== undefined && (cwd.length === 0 || cwd.includes("\0"))) {
     return pathError("invalid_cwd", "Command cwd must be a non-empty path.")
   }
-  const candidate =
-    cwd === undefined
-      ? canonicalRoot
-      : isAbsolute(cwd)
-        ? resolve(cwd)
-        : resolve(canonicalRoot, cwd)
+  const candidate = pathCandidate(canonicalRoot, cwd ?? ".")
+  const denied = await checkParentTraversal(canonicalRoot, cwd ?? ".")
+  if (denied) return pathError("invalid_cwd", denied.error.message)
   try {
     const absolutePath = await realpath(candidate)
     const stats = await lstat(absolutePath)
@@ -110,6 +107,8 @@ export async function resolveReadPath(
   const canonicalRoot = await resolveFileWorkspaceRoot(workspaceRoot)
   if (typeof canonicalRoot !== "string") return canonicalRoot
   const candidate = pathCandidate(canonicalRoot, validated.path)
+  const denied = await checkParentTraversal(canonicalRoot, validated.path)
+  if (denied) return denied
   try {
     const absolutePath = await realpath(candidate)
     const stats = await lstat(absolutePath)
@@ -160,6 +159,8 @@ export async function resolveWritePath(
   const canonicalRoot = await resolveFileWorkspaceRoot(workspaceRoot)
   if (typeof canonicalRoot !== "string") return canonicalRoot
   const candidate = pathCandidate(canonicalRoot, validated.path)
+  const denied = await checkParentTraversal(canonicalRoot, validated.path)
+  if (denied) return denied
   const suffix: string[] = []
   let ancestor = candidate
   for (;;) {
@@ -361,6 +362,8 @@ export async function resolveSearchPath(
   const canonicalRoot = await resolveFileWorkspaceRoot(workspaceRoot)
   if (typeof canonicalRoot !== "string") return canonicalRoot
   const candidate = pathCandidate(canonicalRoot, validated.path)
+  const denied = await checkParentTraversal(canonicalRoot, validated.path)
+  if (denied) return denied
   try {
     const absolutePath = await realpath(candidate)
     const stats = await lstat(absolutePath)
@@ -392,11 +395,31 @@ function validatePathInput(
 }
 
 function pathCandidate(workspaceRoot: string, requestedPath: string): string {
-  return resolve(
-    isAbsolute(requestedPath)
-      ? requestedPath
-      : resolve(workspaceRoot, requestedPath),
-  )
+  return resolve(workspaceRoot, requestedPath)
+}
+
+async function checkParentTraversal(workspaceRoot: string, requestedPath: string) {
+  // POSIX follows links before traversing "..", but path.resolve collapses it
+  // first. Check just the prefix so a new destination need not exist yet.
+  if (process.platform === "win32" || !requestedPath.includes("..")) return
+  const parts = requestedPath.split("/")
+  const lastParent = parts.lastIndexOf("..")
+  if (lastParent === -1) return
+  const prefix = parts.slice(0, lastParent + 1).join("/")
+  const raw = isAbsolute(prefix) ? prefix : `${workspaceRoot}/${prefix}`
+  try {
+    const [physical, lexical] = await Promise.all([
+      realpath(raw),
+      realpath(resolve(raw)),
+    ])
+    if (physical !== lexical)
+      return pathDenied(
+        "Ambiguous parent across a symbolic link. Use a path without '..'.",
+      )
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) throw error
+    return pathDenied("Could not resolve the path through '..'.")
+  }
 }
 
 function isInsideWorkspace(
