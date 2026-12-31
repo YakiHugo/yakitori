@@ -76,6 +76,30 @@ export function createDisplayTables(database: DatabaseSync): void {
   `)
 }
 
+// The last start without a terminal is provisional until another turn begins.
+// Use the same inclusive cut for a live snapshot and a gap in older history.
+const interruptedTurnSql = `
+  WITH latest_start AS (
+    SELECT turn_id, seq, record_json FROM display_items
+    WHERE thread_id = $threadId AND kind = 'turn_started' AND seq <= $through
+    ORDER BY seq DESC LIMIT 1
+  )
+  SELECT $threadId AS thread_id, start.turn_id, $through AS end_seq,
+    json_extract(start.record_json, '$.createdAt') AS completed_at,
+    'interrupted' AS outcome,
+    json_extract(start.record_json, '$.createdAt') AS started_at,
+    json_extract(start.record_json, '$.item.inputItemId') AS input_id,
+    (SELECT COUNT(*) FROM display_items
+      WHERE thread_id = $threadId AND turn_id = start.turn_id AND transcript = 0
+        AND seq BETWEEN start.seq AND $through
+    ) AS activity_count, 0 AS suppress_legacy_answer
+  FROM latest_start AS start
+  WHERE NOT EXISTS (
+    SELECT 1 FROM display_items
+    WHERE thread_id = $threadId AND kind = 'turn_completed' AND seq BETWEEN start.seq AND $through
+  )
+`
+
 export function applyDisplayEntries(
   database: DatabaseSync,
   threadId: string,
@@ -117,6 +141,20 @@ export function applyDisplayEntries(
     const record = displayRecord(entry)
     if (record === undefined) continue
     const { item } = record
+    if (
+      activeTurnId !== undefined &&
+      (item.type === "turn_started" ||
+        (item.type === "turn_completed" && item.turnId !== activeTurnId))
+    ) {
+      // A later task can fail during preparation and emit only its terminal.
+      // Close the gap in the display index without inventing a journal event.
+      database
+        .prepare(`INSERT INTO thread_turns (
+          thread_id, turn_id, end_seq, completed_at, outcome,
+          started_at, input_id, activity_count, suppress_legacy_answer
+        ) ${interruptedTurnSql}`)
+        .run({ threadId, through: record.seq - 1 })
+    }
     activeTurnId = advanceActiveTurn(activeTurnId, item)
     const turnId =
       item.type === "response_item"
@@ -191,43 +229,17 @@ export function readCompletedTurns(
   threadId: string,
   query: CompletedTurnsQuery,
 ): Pick<CompletedTurnsRead, "turns" | "nextBefore" | "nextAfter"> | undefined {
-  const through =
+  const watermark =
     query.through === undefined ? Number.MAX_SAFE_INTEGER : query.through - 1
   let before =
     query.before === undefined ? Number.MAX_SAFE_INTEGER : query.before - 1
-  // An unmatched durable start has no task after a restart. Include it in
-  // history as interrupted unless the live cut identifies it as resident.
-  const interrupted = database
-    .prepare(`
-      WITH latest_start AS (
-        SELECT turn_id, seq, record_json FROM thread_items
-        WHERE thread_id = ? AND kind = 'turn_started' AND seq <= ?
-        ORDER BY seq DESC LIMIT 1
-      )
-      SELECT ? AS end_seq, start.turn_id, 'interrupted' AS outcome,
-        json_extract(start.record_json, '$.createdAt') AS started_at,
-        json_extract(start.record_json, '$.item.inputItemId') AS input_id,
-        json_extract(start.record_json, '$.createdAt') AS completed_at,
-        (SELECT COUNT(*) FROM thread_items
-          WHERE thread_id = ? AND turn_id = start.turn_id AND transcript = 0 AND seq <= ?
-        ) AS activity_count, 0 AS suppress_legacy_answer
-      FROM latest_start AS start
-      WHERE start.turn_id IS NOT ?
-        AND NOT EXISTS (
-          SELECT 1 FROM thread_turns
-          WHERE thread_id = ? AND turn_id = start.turn_id AND end_seq BETWEEN start.seq AND ?
-        )
-    `)
-    .get(
-      threadId,
-      through,
-      through,
-      threadId,
-      through,
-      query.activeTurnId ?? null,
-      threadId,
-      through,
-    ) as TurnListRow | undefined
+  const open = database
+    .prepare(interruptedTurnSql)
+    .get({ threadId, through: watermark }) as TurnListRow | undefined
+  // A later append may have indexed this exact cut as interrupted. Only the
+  // snapshot knows whether the last turn was still live at that point.
+  const through = open ? watermark - 1 : watermark
+  const interrupted = open?.turn_id === query.activeTurnId ? undefined : open
   if (query.aroundTurnId !== undefined) {
     const anchor = database
       .prepare(`
@@ -387,7 +399,8 @@ export function readDisplayActivity(
     .iterate(
       threadId,
       turnId,
-      Math.min(before, end?.end_seq ?? before),
+      // A recovered turn can end on an activity item instead of a terminal.
+      end ? Math.min(before, end.end_seq + 1) : before,
       displayPageRecords + 1,
     )
   const records = boundedRows(rows)

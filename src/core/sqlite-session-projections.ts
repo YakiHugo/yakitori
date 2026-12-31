@@ -18,7 +18,7 @@ import {
   type ProjectedThreadRow,
 } from "./sqlite-rollout-projection.ts"
 
-const projectionVersion = 4
+const projectionVersion = 5
 
 export class SqliteSessionProjections {
   readonly #db: DatabaseSync
@@ -39,7 +39,20 @@ export class SqliteSessionProjections {
     )
     const prior = db.prepare("SELECT version FROM projection_version").get()
     this.rebuilt = prior !== undefined && prior.version !== projectionVersion
-    if (this.rebuilt) {
+    if (prior?.version === 4 && projectionVersion === 5) {
+      // Only sessions with a start displaced by another turn lost a display
+      // row. Invalidate those projections without replaying every tool payload
+      // and retained version in the database.
+      db.exec(`DELETE FROM projection_threads WHERE thread_id IN (
+        SELECT thread_id FROM (
+          SELECT thread_id, kind, turn_id,
+            lag(CASE WHEN kind='turn_started' THEN turn_id END)
+              OVER (PARTITION BY thread_id ORDER BY seq) AS open_turn
+          FROM display_items WHERE kind IN ('turn_started','turn_completed')
+        ) WHERE open_turn IS NOT NULL AND (kind='turn_started' OR turn_id<>open_turn)
+      );
+      DELETE FROM projection_version;`)
+    } else if (this.rebuilt) {
       db.exec(`DROP VIEW IF EXISTS usage_unique_turns;
         DROP TABLE IF EXISTS usage_models; DROP TABLE IF EXISTS usage_messages;
         DROP TABLE IF EXISTS usage_turns; DROP TABLE IF EXISTS usage_threads;
