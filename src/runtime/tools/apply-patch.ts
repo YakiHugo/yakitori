@@ -21,7 +21,7 @@ import {
   conflictingFileTargets,
   fileWriteLockKey,
   isSameWriteTarget,
-  resolveWorkspaceRoot,
+  resolveFileWorkspaceRoot,
   resolveWritePath,
 } from "./path-policy.ts"
 import {
@@ -289,7 +289,9 @@ async function resolvePatchTargets(
   actions: readonly PatchAction[],
   workspaceRoot: string,
 ): Promise<{ ok: true; entries: PatchEntry[] } | ToolFailure> {
-  const root = await resolveWorkspaceRoot(workspaceRoot)
+  const root = await resolveFileWorkspaceRoot(workspaceRoot)
+  if (typeof root !== "string")
+    return patchFailure(root.error.code, root.error.message)
   const identities = new Map<string, PatchTarget>()
   const entries: PatchEntry[] = []
   for (const action of actions) {
