@@ -7,11 +7,13 @@ import { parseMemoryEntryFile } from "../../src/core/memory-files.ts"
 import type {
   MemoryEntryMutationResponse,
   MemoryForgetResponse,
+  MemoryRpcResponses,
   MemoryListResponse,
   MemorySessionModeResponse,
   MemorySyncResponse,
 } from "../../src/protocol/rpc-memory.ts"
 import { memoryChangedMethod } from "../../src/protocol/rpc-wire.ts"
+import { portableMemories } from "../../src/shared/memory-transfer.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 import { ConfigurationError } from "../../src/server/config-errors.ts"
 import { ApiErrorCode } from "../../src/server/protocol.ts"
@@ -159,6 +161,84 @@ describe("user-only [memory] configuration", () => {
 })
 
 describe("MemoryService RPC & runtime port", () => {
+  it("binds imports to reviewed content and scope and preserves edits and forget decisions", async () => {
+    const rootDir = await makeTempDir()
+    const workspace = join(rootDir, "workspace")
+    await mkdir(workspace)
+    const app = await createYakitoriApplication({
+      rootDir,
+      workspace,
+      provider: "faux",
+      mcp: false,
+      skills: false,
+      memory: { isEphemeralPath: () => false },
+    })
+    closeables.push(() => app.close())
+    const { processor, dispose } = app.createMessageProcessor()
+    closeables.push(dispose)
+    const rpc = createRpcClient(processor)
+    closeables.push(() => rpc.close())
+    await rpc.initialize()
+    const params = {
+      platform: "chatgpt",
+      scope: "global",
+      cwd: workspace,
+      text: "## Notes\n- Language — Prefer Chinese\n- language — Prefer   Chinese\n- API_KEY=private\n- /Users/example/work\n- Prefer examples",
+    }
+    const preview = (input: unknown) =>
+      rpc.call<MemoryRpcResponses["memory/import/preview"]>(
+        "memory/import/preview",
+        input,
+      )
+    const { items } = await preview(params)
+    expect(items.map((item) => item.state)).toEqual([
+      "ready",
+      "duplicate",
+      "sensitive",
+      "sensitive",
+      "ready",
+    ])
+    expect(JSON.stringify(items)).not.toContain("private")
+    const selected = [items[0]?.key]
+    for (const changes of [
+      { scope: "project" },
+      { text: "- Other" },
+      { selected: [items[2]?.key] },
+    ]) {
+      await expect(
+        rpc.call("memory/import/commit", { ...params, selected, ...changes }),
+      ).rejects.toMatchObject({ code: -32009 })
+    }
+    const commit = { ...params, selected }
+    await rpc.call("memory/import/commit", commit)
+    await expect(
+      rpc.call("memory/import/commit", commit),
+    ).rejects.toMatchObject({ code: -32009 })
+    const list = await rpc.call<MemoryListResponse>("memory/list", {
+      cwd: workspace,
+    })
+    expect(list.entries).toMatchObject([
+      {
+        title: "Language",
+        body: "Prefer Chinese",
+        origin: "imported",
+        importSource: { platform: "chatgpt" },
+      },
+    ])
+    const bundle = {
+      ...params,
+      platform: "yakitori",
+      text: portableMemories(list.entries),
+    }
+    expect((await preview(bundle)).items[0]?.state).toBe("duplicate")
+    const id = list.entries[0]?.id
+    await rpc.call("memory/update", { id, body: "Updated" })
+    expect((await preview(params)).items[0]?.state).toBe("duplicate")
+    await rpc.call("memory/forget", { id })
+    expect((await preview(bundle)).items[0]?.state).toBe("forgotten")
+    expect((await preview(params)).items[0]?.state).toBe("forgotten")
+  })
+
   it("supports full RPC lifecycle: create, list, update, conflict, sync, archive, restore, and forget", async () => {
     const rootDir = await makeTempDir("yakitori-memory-app-")
     const workspace = join(rootDir, "workspace")
@@ -479,9 +559,9 @@ describe("MemoryService RPC & runtime port", () => {
     const snapshot = await rootPort.loadIndexSnapshot()
     expect(snapshot).toBeDefined()
     expect(snapshot?.projectIndex).toContain("First memory")
-    expect(
-      await rootPort.isGenerationValid(snapshot?.generation ?? ""),
-    ).toBe(true)
+    expect(await rootPort.isGenerationValid(snapshot?.generation ?? "")).toBe(
+      true,
+    )
 
     // Adding a NEW memory entry keeps the existing snapshot generation valid
     // across resume (prompt-cache stability!).
