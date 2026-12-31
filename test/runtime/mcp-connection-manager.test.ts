@@ -141,10 +141,12 @@ describe("MCP connection manager", () => {
         "process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n',()=>{if(m.method==='tools/call')process.exit(0)});});",
       ].join("\n"),
     )
-    const manager = createMcpConnectionManager({ restartDelayMs: 0 })
     const catalogs: number[] = []
-    const unsubscribe = manager.subscribe((_name, tools) => {
-      catalogs.push(tools.length)
+    const manager = createMcpConnectionManager({
+      restartDelayMs: 0,
+      installTools: (_name, tools) => {
+        catalogs.push(tools.length)
+      },
     })
     try {
       await manager.update({
@@ -165,7 +167,6 @@ describe("MCP connection manager", () => {
         { name: "demo", state: "ready", toolCount: 1, required: true },
       ])
     } finally {
-      unsubscribe()
       await manager.close()
       await rm(root, { recursive: true, force: true })
     }
