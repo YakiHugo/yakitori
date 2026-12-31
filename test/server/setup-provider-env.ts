@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll } from "vitest"
+import { excludedProviderEnvironmentKeys } from "../support/provider-environment.ts"
 
 // Application/sidecar integration tests discover accounts and create credential
 // locks even without signing in. Isolate the actual home too, so a developer's
@@ -16,10 +17,4 @@ process.env.CODEX_HOME = join(home, ".codex")
 process.env.GROK_CREDENTIALS = join(home, ".grok", "auth.json")
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-delete process.env.XAI_API_KEY
-delete process.env.KIMI_API_KEY
-delete process.env.ANTHROPIC_API_KEY
-delete process.env.OPENAI_API_KEY
-delete process.env.YAKITORI_PROVIDER
-delete process.env.YAKITORI_MODEL
-delete process.env.YAKITORI_FAUX_SCENARIO
+for (const key of excludedProviderEnvironmentKeys) delete process.env[key]

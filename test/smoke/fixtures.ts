@@ -8,6 +8,7 @@ import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import type { PdfAttachment } from "../../src/kernel/events.ts"
 import type { ProviderModelSettings } from "../../src/protocol/providers.ts"
 import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
+import { excludedProviderEnvironmentKeys } from "../support/provider-environment.ts"
 
 export async function createSmokeEnvironment(): Promise<
   Readonly<{
@@ -41,11 +42,7 @@ export async function createSmokeEnvironment(): Promise<
     throw error
   }
   const excluded = new Set([
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "XAI_API_KEY",
-    "KIMI_API_KEY",
-    "YAKITORI_MODEL",
+    ...excludedProviderEnvironmentKeys,
     "ELECTRON_RUN_AS_NODE",
     "ELECTRON_RENDERER_URL",
   ])
@@ -61,6 +58,7 @@ export async function createSmokeEnvironment(): Promise<
   Object.assign(env, {
     PATH: `${bin}:${env.PATH ?? ""}`,
     HOME: home,
+    USERPROFILE: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     CODEX_HOME: join(home, ".codex"),
     GROK_CREDENTIALS: join(home, "grok-auth.json"),
