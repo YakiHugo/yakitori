@@ -6,7 +6,7 @@ import {
   type ExecutionViewState,
   executionEntries,
   reduceExecutionView,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import {
   hasInputDraft,

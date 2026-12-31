@@ -1,7 +1,7 @@
 import "./setup-store-environment.ts"
 import { afterEach, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { createExecutionViewState } from "../../src/gui/execution-view.ts"
+import { createExecutionViewState } from "../../src/shared/execution-view.ts"
 import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,

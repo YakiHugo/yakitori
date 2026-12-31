@@ -50,6 +50,9 @@ type YakitoriDesktopBridge = {
     readonly line?: number
     readonly workspaceRoot?: string
   }): Promise<void>
+  previewFile?(
+    input: Readonly<{ workspaceRoot: string; path: string }>,
+  ): Promise<void>
   openUrl(input: { readonly url: string }): Promise<void>
 }
 

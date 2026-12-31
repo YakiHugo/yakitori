@@ -9,7 +9,6 @@ export type EngineCapabilities = Readonly<{
   fork: boolean
   forkAtTurn?: true
   steer: boolean
-  steeringAdvertised?: true
   queue: boolean
   subagents: boolean
   prompt?: EnginePromptCapabilities
@@ -230,7 +229,6 @@ export type EngineSendResult =
   | Readonly<{
       status: "accepted"
       turnId: string
-      inputId?: string
       replayed?: boolean
       steered?: true
     }>

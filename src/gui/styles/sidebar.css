@@ -273,8 +273,27 @@
 .sidebar-session {
   margin-block: 2px;
 }
-.sidebar-session[data-selected="true"] {
+.sidebar-session[data-selected="true"],
+.sidebar-session[data-renaming="true"] {
   background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.inline-title-input {
+  min-width: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--ring);
+}
+.sidebar-session-rename-input {
+  flex: 1;
+  height: 22px;
+  margin: -2px -4px;
+  padding: 0 5px;
+  font-size: 14px;
+  line-height: 22px;
 }
 .session-activity-spinner {
   width: 14px;

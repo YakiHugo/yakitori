@@ -8,7 +8,7 @@ import {
   projectExecutionView,
   reduceExecutionView,
   type ExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import { getAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import {
   emptyVisualizationState,

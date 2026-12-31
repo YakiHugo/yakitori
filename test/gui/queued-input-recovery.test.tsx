@@ -15,6 +15,8 @@ import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { pastePrompt } from "./prompt-editor-helpers.ts"
 
@@ -174,4 +176,51 @@ it("a completed save cannot close a new edit opened after cancellation", async (
   expect(
     screen.getByRole("textbox", { name: "Edit queued input" }).textContent,
   ).toBe("hello new")
+})
+
+it("preserves images when reopening a canceled edit and saving new text", async () => {
+  const user = userEvent.setup()
+  const image = {
+    name: "diagram.png",
+    mediaType: "image/png" as const,
+    sizeBytes: 9,
+    file: { rolloutId: "session_1", path: "attachments/queued/diagram.png" },
+  }
+  const parts = [
+    { type: "text" as const, text: "before" },
+    { type: "image" as const, ...image },
+    { type: "text" as const, text: "after" },
+  ]
+  const updateQueuedInput = vi.fn(async () => true)
+  const queuedItems = useSessionStore.getState().queuedItems.map((item) => ({
+    ...item,
+    input: { ...item.input, content: inputFixture(parts) },
+  }))
+  const originalQueuedItems = structuredClone(queuedItems)
+  useSessionStore.setState({ queuedItems, updateQueuedInput })
+  render(
+    <TooltipProvider>
+      <QueuedInputs />
+    </TooltipProvider>,
+  )
+
+  await user.click(screen.getByRole("button", { name: "Edit queued input" }))
+  let editor = screen.getByRole("textbox", { name: "Edit queued input" })
+  await pastePrompt(editor, "discarded ")
+  await user.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(updateQueuedInput).not.toHaveBeenCalled()
+  expect(
+    screen.queryByRole("textbox", { name: "Edit queued input" }),
+  ).toBeNull()
+
+  await user.click(screen.getByRole("button", { name: "Edit queued input" }))
+  editor = screen.getByRole("textbox", { name: "Edit queued input" })
+  expect(editor.textContent).not.toContain("discarded")
+  await pastePrompt(editor, " updated")
+  await user.click(screen.getByRole("button", { name: "Save" }))
+  expect(updateQueuedInput).toHaveBeenCalledExactlyOnceWith(
+    "input_1",
+    createUserInput("beforeafter updated", [image]),
+  )
+  expect(useSessionStore.getState().queuedItems).toEqual(originalQueuedItems)
 })

@@ -14,6 +14,14 @@ describe("asset access addresses", () => {
     expect(rolloutAssetUrl(file, "https://cdn.example/yakitori/api")).toBe(
       "https://cdn.example/yakitori/api/rollouts/rollout_one/assets/attachments/requests/request_one/my%20image.png",
     )
+    expect(
+      rolloutAssetUrl(
+        { rolloutId: "rollout_1", path: "tools/call/a #?.pdf" },
+        "http://localhost:1234/base",
+      ),
+    ).toBe(
+      "http://localhost:1234/base/rollouts/rollout_1/assets/tools/call/a%20%23%3F.pdf",
+    )
     expect(requireAssetBaseUrl("https://cdn.example/yakitori/api")).toBe(
       "https://cdn.example/yakitori/api/",
     )
@@ -26,17 +34,33 @@ describe("asset access addresses", () => {
   })
 
   it("rejects traversal, foreign routes and unsafe bases", () => {
+    expect(
+      rolloutAssetUrl(
+        { rolloutId: "..", path: "tools/call/a.pdf" },
+        "http://localhost:1234/",
+      ),
+    ).toBeUndefined()
     for (const path of [
       "attachments/../health",
+      "tools/./report.pdf",
       "tools/call/../../config",
       "images/image.png",
       "attachments/request/back\\slash.png",
       "attachments/request/\u0000.png",
+      "tools/one/\nreport.pdf",
     ])
       expect(
         rolloutAssetUrl({ ...file, path }, "https://cdn.example"),
       ).toBeUndefined()
     for (const base of [
+      "javascript:alert(1)",
+      "file:///tmp",
+      "https://user:password@cdn.example",
+      "invalid",
+    ])
+      expect(rolloutAssetUrl(file, base)).toBeUndefined()
+    for (const base of [
+      "javascript:alert(1)",
       "file:///tmp",
       "https://user:password@cdn.example",
       "https://cdn.example?token=x",

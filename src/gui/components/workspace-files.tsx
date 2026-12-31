@@ -1,8 +1,11 @@
 import {
+  Eye,
   File,
+  FileAudio,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  FileVideo,
   Image,
   Pencil,
   Presentation,
@@ -12,10 +15,13 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import type {
   WorkspaceReadHtmlResponse,
-  WorkspaceReadMediaResponse,
   WorkspaceReadOfficeResponse,
   WorkspaceReadResponse,
 } from "../../protocol/workspace.ts"
+import {
+  workspaceImageMime,
+  workspaceMediaMime,
+} from "../../shared/workspace-media.ts"
 import { contextSourceAttributes } from "../conversation-context.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
@@ -34,6 +40,7 @@ import { ImageLightbox } from "./image-lightbox.tsx"
 import { MarkdownView } from "./markdown.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
 import { SourceCode } from "./source-code.tsx"
+import { WorkspaceMediaPlayer } from "./workspace-media-player.tsx"
 import { developerPlugins, useDeveloperPlugins } from "./workspace-views.ts"
 import "./workspace-files.css"
 
@@ -47,7 +54,6 @@ const OfficePreview = lazy(() =>
     default: module.OfficePreview,
   })),
 )
-const imageExtensions = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"])
 const officeExtensions = new Set(["docx", "xlsx", "pptx"])
 
 const iconButton =
@@ -143,11 +149,17 @@ export function WorkspaceFilePreview(
   // running page or losing the reader's PDF position and zoom.
   const html = !props.skill && languageForPath(props.path) === "html"
   const pdf = !props.skill && /\.pdf$/i.test(props.path)
+  const playback = !props.skill && workspaceMediaMime(props.path)
   const refreshKey = `${activeTurnId ?? ""}:${revision}`
   return (
     <FilePreview
-      key={`${props.apiBase}:${props.cwd}:${props.path}:${html || pdf ? "" : refreshKey}`}
+      key={`${props.apiBase}:${props.cwd}:${props.path}:${html || pdf || playback ? "" : refreshKey}`}
       {...props}
+      playback={
+        playback
+          ? { video: playback.startsWith("video/"), revision: refreshKey }
+          : undefined
+      }
       htmlRevision={html ? refreshKey : undefined}
       pdfRevision={pdf ? refreshKey : undefined}
       onEdit={plugins ? () => setEditing(true) : undefined}
@@ -162,6 +174,7 @@ function FilePreview({
   active = true,
   htmlRevision,
   pdfRevision,
+  playback,
   lineTarget,
   onEdit,
   skill,
@@ -174,6 +187,7 @@ function FilePreview({
   active?: boolean
   htmlRevision: string | undefined
   pdfRevision: string | undefined
+  playback: Readonly<{ video: boolean; revision: string }> | undefined
   lineTarget?: FileLineTarget
   skill?: boolean
   skillSessionId?: string
@@ -185,11 +199,11 @@ function FilePreview({
   const [htmlDocument, setHtmlDocument] = useState<
     WorkspaceReadHtmlResponse | { error: string }
   >()
-  const [imageAsset, setImageAsset] = useState<ResolvedAssetUrl>()
-  const [media, setMedia] = useState<WorkspaceReadMediaResponse>()
+  const [asset, setAsset] = useState<ResolvedAssetUrl>()
   const [office, setOffice] = useState<WorkspaceReadOfficeResponse>()
-  const [fileLoading, setLoading] = useState(true)
+  const [fileLoading, setLoading] = useState(playback === undefined)
   const [error, setError] = useState<string>()
+  const [actionError, setActionError] = useState<string>()
   const [wrap, setWrap] = useState(skill === true)
   const [mode, setMode] = useState<"source" | "preview">(
     skill || lineTarget !== undefined ? "source" : "preview",
@@ -206,8 +220,9 @@ function FilePreview({
   const sessionId = useSessionStore((state) => state.selection.sessionId)
   const extension = path.split(/[\\/]/).at(-1)?.split(".").at(-1)?.toLowerCase()
   const isSvg = extension === "svg"
-  const isImage = extension !== undefined && imageExtensions.has(extension)
+  const isImage = workspaceImageMime(path) !== undefined
   const isPdf = pdfRevision !== undefined
+  const isPlayable = playback !== undefined
   const isOffice = extension !== undefined && officeExtensions.has(extension)
   const language = languageForPath(path)
   const markdown = language === "markdown"
@@ -234,6 +249,7 @@ function FilePreview({
   useEffect(() => {
     const id = ++request.current
     const initialTarget = initialLineTarget.current
+    if (isPlayable) return
     if (html && !initialTarget) {
       setLoading(false)
       return
@@ -245,24 +261,40 @@ function FilePreview({
       setLoading(false)
       return
     }
-    if (!skill && isImage && !(isSvg && initialTarget !== undefined)) {
+    if (
+      !skill &&
+      (isPdf || (isImage && !(isSvg && initialTarget !== undefined)))
+    ) {
       void resolveAssetAccess(
         apiBase,
-        { kind: "workspace-image", cwd, path },
+        {
+          kind: pdfRevision === undefined ? "workspace-image" : "workspace-pdf",
+          cwd,
+          path,
+        },
         { forceRefresh: true },
       ).then(
         (asset) => {
           if (request.current === id) {
-            setImageAsset(asset)
+            // Revalidation issues a fresh URL even when the file is unchanged.
+            // Keep PDF.js's page, zoom and search state for the same revision.
+            setAsset((previous) =>
+              previous?.revision === asset.revision &&
+              previous.expiresAt > Date.now()
+                ? previous
+                : asset,
+            )
+            setError(undefined)
             setLoading(false)
           }
         },
-        (cause: unknown) => {
+        () => {
           if (request.current === id) {
+            setAsset(undefined)
             setError(
-              cause instanceof Error
-                ? cause.message
-                : translate("Could not read file."),
+              isPdf
+                ? translate("Could not open PDF.")
+                : translate("Could not display this image."),
             )
             setLoading(false)
           }
@@ -273,9 +305,7 @@ function FilePreview({
       }
     }
     const readWindow =
-      !skill && !isOffice && !isPdf
-        ? readWindowForLineTarget(initialTarget)
-        : {}
+      !skill && !isOffice ? readWindowForLineTarget(initialTarget) : {}
     const load = async () => {
       try {
         const result = await getAppRpcClient(apiBase).request(
@@ -283,9 +313,7 @@ function FilePreview({
             ? "session/skill/read"
             : isOffice
               ? "workspace/readOffice"
-              : pdfRevision !== undefined
-                ? "workspace/readMedia"
-                : "workspace/read",
+              : "workspace/read",
           skill
             ? {
                 path,
@@ -300,9 +328,6 @@ function FilePreview({
         if (request.current !== id) return
         if (isOffice) {
           setOffice(result as WorkspaceReadOfficeResponse)
-        } else if (isPdf) {
-          setMedia(result as WorkspaceReadMediaResponse)
-          setError(undefined)
         } else {
           let textResult = result as WorkspaceReadResponse
           // If a target line points past EOF, fall back to the start of the
@@ -325,7 +350,6 @@ function FilePreview({
         setLoading(false)
       } catch (cause) {
         if (request.current === id) {
-          if (isPdf) setMedia(undefined)
           setError(
             cause instanceof Error
               ? cause.message
@@ -346,6 +370,7 @@ function FilePreview({
     isImage,
     isSvg,
     isPdf,
+    isPlayable,
     pdfRevision,
     isOffice,
     html,
@@ -390,7 +415,8 @@ function FilePreview({
       if (html) setMode("preview")
       return
     }
-    if (!skill && (isPdf || isOffice || (isImage && !isSvg))) return
+    if (!skill && (isPlayable || isPdf || isOffice || (isImage && !isSvg)))
+      return
     setMode("source")
     if (skill) return
     if (page !== undefined && previewCoversTarget(page, lineTarget)) return
@@ -441,6 +467,7 @@ function FilePreview({
     isImage,
     isSvg,
     isPdf,
+    isPlayable,
     isOffice,
   ])
 
@@ -544,7 +571,7 @@ function FilePreview({
   const showPreview = async () => {
     setMode("preview")
     if (html) setError(undefined)
-    if (!isSvg || imageAsset || loading) return
+    if (!isSvg || asset || loading) return
     const id = ++request.current
     setLoading(true)
     setError(undefined)
@@ -554,7 +581,7 @@ function FilePreview({
         { kind: "workspace-image", cwd, path },
         { forceRefresh: true },
       )
-      if (request.current === id) setImageAsset(asset)
+      if (request.current === id) setAsset(asset)
     } catch (cause) {
       if (request.current === id)
         setError(
@@ -566,22 +593,31 @@ function FilePreview({
   }
 
   const open = async () => {
-    const id = request.current
+    setActionError(undefined)
     try {
       await openFileExternally(
         {
           path,
-          ...(html || lineTarget === undefined
+          ...(html || isPlayable || lineTarget === undefined
             ? {}
             : { line: lineTarget.startLine }),
         },
         cwd,
       )
     } catch (cause) {
-      if (request.current === id)
-        setError(
-          cause instanceof Error ? cause.message : t("Could not open file."),
-        )
+      setActionError(
+        cause instanceof Error ? cause.message : t("Could not open file."),
+      )
+    }
+  }
+  const previewFile = !skill && window.yakitoriDesktop?.previewFile
+  const quickLook = async () => {
+    if (!previewFile) return
+    setActionError(undefined)
+    try {
+      await previewFile({ workspaceRoot: cwd, path })
+    } catch {
+      setActionError(t("Could not open Quick Look."))
     }
   }
   const lines =
@@ -590,13 +626,49 @@ function FilePreview({
     ? path
     : `${cwd.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`
   const openLabel = t("Open externally")
-  const image = imageAsset !== undefined
-  const mediaUrl = imageAsset?.url
-  const imageStage = !skill && isImage && (!isSvg || rendered)
-  const pdfStage = media?.mimeType === "application/pdf"
+  const imageStage = !skill && isImage && (!isSvg || rendered) && !error
+  const pdfStage = isPdf && asset !== undefined
+  const binary = preview?.binary && (!isSvg || !rendered)
+  const failure = previewError || error
+  const unavailable = binary || (failure && !office && !content && !pdfStage)
+  const quickLookButton = previewFile ? (
+    <button
+      type="button"
+      className={iconButton}
+      title={t("Quick Look")}
+      aria-label={t("Quick Look")}
+      onClick={() => void quickLook()}
+    >
+      <Eye size={15} />
+    </button>
+  ) : null
+  const fallbackActions =
+    window.yakitoriDesktop && !skill ? (
+      <>
+        {previewFile ? (
+          <button
+            type="button"
+            className="workspace-empty-action file-preview-quick-look"
+            onClick={() => void quickLook()}
+          >
+            <Eye size={14} aria-hidden="true" />
+            {t("Quick Look")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="workspace-empty-action"
+          onClick={() => void open()}
+        >
+          <SquareArrowOutUpRight size={13} aria-hidden="true" />
+          {t("Open externally")}
+        </button>
+      </>
+    ) : null
   const mediaActions = (
     <>
       <CopyIconButton text={absolutePath} label="path" />
+      {quickLookButton}
       {window.yakitoriDesktop !== undefined ? (
         <button
           type="button"
@@ -611,8 +683,8 @@ function FilePreview({
   )
   const imageDimensions =
     measuredSize ??
-    (imageAsset?.width && imageAsset?.height
-      ? { width: imageAsset.width, height: imageAsset.height }
+    (asset?.width && asset?.height
+      ? { width: asset.width, height: asset.height }
       : undefined)
   const source = contextSourceAttributes({
     kind: "file",
@@ -658,14 +730,20 @@ function FilePreview({
       {imageStage || pdfStage || (isPdf && loading) ? null : (
         <div className="file-preview-heading">
           <div className="file-preview-emblem" aria-hidden="true">
-            {image ? (
+            {playback?.video ? (
+              <FileVideo size={18} />
+            ) : playback ? (
+              <FileAudio size={18} />
+            ) : isImage ? (
               <Image size={18} />
             ) : office?.kind === "xlsx" ? (
               <FileSpreadsheet size={18} />
             ) : office?.kind === "pptx" ? (
               <Presentation size={18} />
-            ) : markdown ? (
+            ) : markdown || isOffice || isPdf ? (
               <FileText size={18} />
+            ) : binary ? (
+              <File size={18} />
             ) : (
               <FileCode2 size={18} />
             )}
@@ -693,7 +771,8 @@ function FilePreview({
               <Pencil size={14} />
             </button>
           ) : null}
-          {window.yakitoriDesktop !== undefined ? (
+          {!unavailable && quickLookButton}
+          {!unavailable && window.yakitoriDesktop !== undefined ? (
             <button
               type="button"
               className={html ? "file-preview-open-external" : iconButton}
@@ -710,7 +789,7 @@ function FilePreview({
       {!documentOnly &&
       (html ||
         (preview && !preview.binary && lines.length > 0) ||
-        (isSvg && imageAsset)) ? (
+        (isSvg && (asset || failure))) ? (
         <div className="file-preview-toolbar">
           {hasRenderedView ? (
             <fieldset
@@ -756,33 +835,43 @@ function FilePreview({
           </div>
         </div>
       ) : null}
+      {actionError ? (
+        <p role="alert" className="px-4 py-2 text-xs text-destructive">
+          {actionError}
+        </p>
+      ) : null}
       <div
         ref={viewportRef}
         className="file-preview-viewport min-h-0 flex-1 overflow-auto"
         {...(pdfStage ? source : {})}
       >
-        {error || previewError ? (
+        {failure && !unavailable ? (
           <p role="alert" className="px-4 py-3 text-destructive">
-            {error ?? previewError}
+            {failure}
           </p>
         ) : null}
-        {preview?.binary && (!isSvg || !rendered) ? (
+        {unavailable ? (
           <div className="file-preview-empty">
             <File size={28} aria-hidden="true" />
-            <strong>{t("Binary file")}</strong>
-            {window.yakitoriDesktop !== undefined ? (
-              <button
-                type="button"
-                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
-                onClick={() => void open()}
-              >
-                <SquareArrowOutUpRight size={13} aria-hidden="true" />
-                <span>{openLabel}</span>
-              </button>
+            <strong role={failure ? "alert" : undefined}>
+              {binary ? t("No inline preview for this file type.") : failure}
+            </strong>
+            {fallbackActions ? (
+              <div className="workspace-empty-actions">{fallbackActions}</div>
             ) : null}
           </div>
         ) : null}
-        {office ? (
+        {playback ? (
+          <WorkspaceMediaPlayer
+            apiBase={apiBase}
+            cwd={cwd}
+            path={path}
+            active={active}
+            revision={playback.revision}
+            video={playback.video}
+            fallbackActions={fallbackActions}
+          />
+        ) : office ? (
           <Suspense
             fallback={
               <p role="status" className="px-4 py-3 text-muted-foreground">
@@ -792,7 +881,7 @@ function FilePreview({
           >
             <OfficePreview document={office} />
           </Suspense>
-        ) : image && mediaUrl && (!isSvg || rendered) ? (
+        ) : asset && imageStage ? (
           <div className="file-preview-image" data-vector={isSvg || undefined}>
             <button
               type="button"
@@ -800,8 +889,12 @@ function FilePreview({
               onClick={() => setLightbox(true)}
             >
               <img
-                src={mediaUrl}
+                src={asset.url}
                 alt={path.split("/").at(-1) ?? path}
+                onError={() => {
+                  setAsset(undefined)
+                  setError(t("Could not display this image."))
+                }}
                 onLoad={(event) => {
                   const { naturalWidth, naturalHeight } = event.currentTarget
                   if (naturalWidth > 0 && naturalHeight > 0) {
@@ -822,7 +915,11 @@ function FilePreview({
               </p>
             }
           >
-            <PdfPreview base64={media.base64} path={absolutePath}>
+            <PdfPreview
+              url={asset.url}
+              path={absolutePath}
+              fallbackActions={fallbackActions}
+            >
               {mediaActions}
             </PdfPreview>
           </Suspense>
@@ -907,16 +1004,7 @@ function FilePreview({
         ) : preview?.truncated && !preview.binary && (!isSvg || !rendered) ? (
           <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-xs text-muted-foreground">
             <span>{t("Preview truncated.")}</span>
-            {window.yakitoriDesktop !== undefined ? (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 text-foreground underline-offset-2 hover:underline"
-                onClick={() => void open()}
-              >
-                <SquareArrowOutUpRight size={12} aria-hidden="true" />
-                <span>{openLabel}</span>
-              </button>
-            ) : null}
+            {fallbackActions}
           </div>
         ) : null}
       </div>
@@ -954,9 +1042,9 @@ function FilePreview({
           </div>
         </div>
       ) : null}
-      {lightbox && mediaUrl ? (
+      {lightbox && asset ? (
         <ImageLightbox
-          src={mediaUrl}
+          src={asset.url}
           name={path.split("/").at(-1) ?? path}
           onClose={() => setLightbox(false)}
         />

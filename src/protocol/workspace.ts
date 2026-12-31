@@ -18,12 +18,6 @@ export type WorkspaceReadResponse = {
   binary: boolean
 }
 
-export type WorkspaceReadMediaResponse = Readonly<{
-  path: string
-  mimeType: string
-  base64: string
-}>
-
 export type WorkspaceReadHtmlResponse = Readonly<{
   content: string
   /** Only for rendering. Copy and edit always use the original file. */
@@ -70,25 +64,42 @@ export type GitStatusResponse = {
   entries: WorkspaceGitEntry[]
 }
 
-export type WorkspaceGitInfo = Readonly<{
-  sha?: string
-  branch?: string
-  originUrl?: string
-}>
-
 export type GitDiffResponse = {
   path: string
   text: string
   truncated: boolean
 }
 
+export type OfficeTextStyle = Readonly<{
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  color?: string
+  sizePt?: number
+}>
+
+export type OfficeParagraph = {
+  text: string
+  heading?: 1 | 2 | 3 | 4 | 5 | 6
+  // Offsets into text keep plain runs implicit and images in reading order.
+  runs?: (
+    | ({ start: number; end: number } & OfficeTextStyle)
+    | { start: number; image: number; width?: number; alt?: string }
+  )[]
+}
+
+// Shared static WebP data (base64), with null for omitted parts.
+type OfficeImages = (string | null)[]
+
 export type WorkspaceReadOfficeResponse =
   | {
       path: string
       kind: "docx"
+      images?: OfficeImages
       blocks: (
-        | { kind: "paragraph"; text: string }
-        | { kind: "table"; rows: string[][] }
+        | ({ kind: "paragraph" } & OfficeParagraph)
+        | { kind: "table"; rows: (string | OfficeParagraph[])[][] }
       )[]
       truncated: boolean
     }
@@ -101,6 +112,12 @@ export type WorkspaceReadOfficeResponse =
   | {
       path: string
       kind: "pptx"
-      slides: { number: number; paragraphs: string[]; notes: string[] }[]
+      images?: OfficeImages
+      slides: {
+        number: number
+        paragraphs: string[]
+        notes: string[]
+        images?: number[]
+      }[]
       truncated: boolean
     }

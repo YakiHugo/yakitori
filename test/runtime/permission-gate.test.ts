@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest"
-import {
-  createPermissionGate,
-  type RuntimePermissionEvent,
-} from "../../src/runtime/permission-gate.ts"
+import type { SessionPermissionEvent } from "../../src/protocol/permissions.ts"
+import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 
 describe("permission gate", () => {
   it("accepts a decision delivered synchronously with the request event", async () => {
     let gate: ReturnType<typeof createPermissionGate>
-    const events: RuntimePermissionEvent[] = []
+    const events: SessionPermissionEvent[] = []
     gate = createPermissionGate({
       publish: (event) => {
         events.push(event)

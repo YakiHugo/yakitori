@@ -1,6 +1,4 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { HistoryLocation } from "../protocol/application.ts"
-import type { DisplayWindow } from "./display-window.ts"
 import type {
   RolloutItem,
   StoredRolloutItem,
@@ -18,7 +16,6 @@ import {
   createDisplayTables,
   readCompletedTurns,
   readDisplayActivity,
-  readDisplayPage,
   readInputAdmissions,
 } from "./sqlite-thread-display-projection.ts"
 import {
@@ -79,13 +76,6 @@ export class SqliteThreadHistoryProjection {
       .prepare("SELECT * FROM projection_threads WHERE thread_id=?")
       .get(id) as ProjectedThreadRow | undefined
     return row && projectedThreadSummary(row)
-  }
-  readDisplayWindow(
-    threadId: string,
-    before = Number.MAX_SAFE_INTEGER,
-    transcript = false,
-  ): DisplayWindow {
-    return readDisplayPage(this.database, threadId, before, transcript)
   }
 
   readCompletedTurns(
@@ -182,65 +172,6 @@ export class SqliteThreadHistoryProjection {
             },
           }),
       ...(cacheExpiry === undefined ? {} : { cacheExpiry }),
-    }
-  }
-
-  readDisplayLocation(
-    threadId: string,
-    location: HistoryLocation,
-    page: Readonly<{ before?: number; after?: number }>,
-  ) {
-    const summary = this.readSummary(threadId)
-    if (summary?.rolloutId !== location.rolloutId) return undefined
-    const match = this.database
-      .prepare(`
-      SELECT seq, 'message' AS kind FROM transcript_locations
-      WHERE thread_id = ? AND turn_id = ? AND item_id = ?
-      UNION ALL
-      SELECT seq, 'tool' AS kind FROM thread_items
-      WHERE thread_id = ? AND turn_id = ? AND item_id = ? AND kind = 'item_completed'
-      ORDER BY seq LIMIT 1
-    `)
-      .get(
-        threadId,
-        location.turnId,
-        location.itemId,
-        threadId,
-        location.turnId,
-        location.itemId,
-      ) as { seq: number; kind: string } | undefined
-    if (match === undefined) return undefined
-    let before = page.before
-    if (page.after !== undefined) {
-      // Use the next finished turn as the end of the page. The transcript
-      // byte budget can trim preceding turns, so jumping several ends here
-      // could skip a turn in between.
-      const next = this.database
-        .prepare(`
-        SELECT end_seq FROM thread_turns
-        WHERE thread_id = ? AND end_seq >= ? ORDER BY end_seq LIMIT 1
-      `)
-        .get(threadId, page.after) as { end_seq: number } | undefined
-      before = (next?.end_seq ?? summary.seq) + 1
-    }
-    const opensTool = before === undefined && match.kind === "tool"
-    if (opensTool) before = match.seq + 1
-    if (before === undefined) {
-      const turnEnd = this.database
-        .prepare(`
-        SELECT end_seq FROM thread_turns
-        WHERE thread_id = ? AND turn_id = ? AND end_seq >= ?
-        ORDER BY end_seq DESC LIMIT 1
-      `)
-        .get(threadId, location.turnId, match.seq) as
-        | { end_seq: number }
-        | undefined
-      before = (turnEnd?.end_seq ?? match.seq) + 1
-    }
-    return {
-      ...this.readDisplayWindow(threadId, before, !opensTool),
-      endSeq: summary.seq,
-      ...(before <= summary.seq ? { historyAfter: before } : {}),
     }
   }
 

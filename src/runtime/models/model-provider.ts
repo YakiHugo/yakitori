@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
 import type {
-  ModelRequest,
   ModelTarget,
   ModelWireApi,
   StreamFn,
@@ -76,8 +75,6 @@ export type ModelProvider = {
   close?(): void | Promise<void>
 }
 
-export type ModelAttemptContext = NonNullable<ModelRequest["attempt"]>
-
 // Stable opaque identity for continuation blobs valid for one endpoint and
 // credential or authenticated account. Only the domain-separated digest enters
 // durable metadata; callers capture owner identity with the matching credential.
@@ -111,9 +108,6 @@ export function createModelProvider(
             ModelClientSession,
             "stream" | "warmup" | "close"
           >
-        }>
-      | Readonly<{
-          createAttemptStream: (attempt: ModelAttemptContext) => StreamFn
         }>
     ),
 ): ModelProvider {
@@ -152,12 +146,7 @@ export function createModelProvider(
           ? transport.stream
           : "createTurnStream" in input
             ? input.createTurnStream()
-            : "createAttemptStream" in input
-              ? (request) =>
-                  input.createAttemptStream(
-                    request.attempt ?? { number: 1, maxAttempts: 1 },
-                  )(request)
-              : "stream" in input
+            : "stream" in input
                 ? input.stream
                 : (() => {
                     throw new Error("Missing Turn transport.")

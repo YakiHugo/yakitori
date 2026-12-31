@@ -619,34 +619,6 @@ describe("unified exec tools", () => {
     },
   )
 
-  it.each([
-    false,
-    true,
-  ])("reports timeout termination as failure when tty is %s", async (tty) => {
-    const manager = createUnifiedExecProcessManager({
-      backgroundTimeoutMs: 300,
-      killGraceMs: 20,
-    })
-    const initial = await manager.exec({
-      command: "sleep 10",
-      cwd: process.cwd(),
-      shell: "/bin/sh",
-      env: process.env,
-      tty,
-      yieldTimeMs: 250,
-      maxOutputTokens: 100,
-    })
-    const completed = await manager.write({
-      sessionId: initial.session_id as number,
-      chars: "",
-      yieldTimeMs: 5_000,
-      maxOutputTokens: 100,
-    })
-
-    expect(completed.exit_code).not.toBe(0)
-    await manager.close()
-  })
-
   it("does not start a manager command for an already-aborted signal", async () => {
     const manager = createUnifiedExecProcessManager()
     const controller = new AbortController()
@@ -868,7 +840,6 @@ describe("unified exec tools", () => {
     true,
   ])("rejects unknown sessions and closes every live process idempotently when tty is %s", async (tty) => {
     const manager = createUnifiedExecProcessManager({
-      backgroundTimeoutMs: 10_000,
       killGraceMs: 20,
     })
     const pids: number[] = []

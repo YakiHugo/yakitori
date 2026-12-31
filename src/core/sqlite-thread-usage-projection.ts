@@ -1,9 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type {
-  StoredRolloutItem,
-  StoredThread,
-  ThreadMetadata,
-} from "./rollout.ts"
+import type { StoredRolloutItem, ThreadMetadata } from "./rollout.ts"
 import type { RawThreadUsageRecords } from "./thread-usage.ts"
 
 export class SqliteThreadUsageProjection {
@@ -11,11 +7,6 @@ export class SqliteThreadUsageProjection {
   constructor(db: DatabaseSync) {
     this.#database = db
     initializeDatabase(db)
-  }
-
-  rebuild(stored: StoredThread) {
-    this.delete(stored.metadata.id)
-    this.append(stored.metadata, stored.rollout)
   }
 
   append(metadata: ThreadMetadata, entries: readonly StoredRolloutItem[]) {

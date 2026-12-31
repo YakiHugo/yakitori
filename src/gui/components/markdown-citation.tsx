@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react"
-import { citationURL } from "../citation-sources.ts"
+import { citationURL } from "../../shared/citation-sources.ts"
 import type { InlineCitation } from "../lib/markdown-citations.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"

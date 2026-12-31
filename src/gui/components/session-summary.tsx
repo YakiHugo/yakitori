@@ -20,7 +20,7 @@ import type {
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { SessionCacheExpiry } from "../../protocol/session-cache-expiry.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
-import { executionEntries } from "../execution-view.ts"
+import { executionEntries } from "../../shared/execution-view.ts"
 import { useSessionAgents } from "../hooks/use-session-agents.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ToolCell } from "../../src/gui/components/cells/tool-cell.tsx"
-import type { ExecutionEntry } from "../../src/gui/execution-view.ts"
+import type { ExecutionEntry } from "../../src/shared/execution-view.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type { JsonValue } from "../../src/kernel/events.ts"
 import {

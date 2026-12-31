@@ -208,7 +208,7 @@ describe("authoritative session sidebar status", () => {
     vi.spyOn(store, "readThread").mockRejectedValue(
       new Error("Status reads must not load history."),
     )
-    vi.spyOn(store, "readDisplayWindow").mockRejectedValue(
+    vi.spyOn(store, "readCompletedTurns").mockRejectedValue(
       new Error("Status reads must not load display history."),
     )
     const rebuild = vi.spyOn(

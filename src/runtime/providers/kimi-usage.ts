@@ -30,7 +30,7 @@ export async function readKimiUsage(
   return parseKimiUsage(await response.json())
 }
 
-export function parseKimiUsage(value: unknown): KimiUsageSnapshot {
+function parseKimiUsage(value: unknown): KimiUsageSnapshot {
   if (!isRecord(value)) throw new Error("Kimi usage response is malformed.")
   const summary = parseUsageRow(value.usage, {
     duration: 1,

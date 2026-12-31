@@ -138,6 +138,44 @@ it("ignores a previous directory response after collapsing it", async () => {
   expect(screen.getByRole("button", { name: "src" })).toBeDefined()
 })
 
+it("only invokes Quick Look on request and keeps the external fallback after a failed preview", async () => {
+  const path = "artwork.psd"
+  request.mockResolvedValue({
+    path,
+    offset: 1,
+    binary: true,
+    content: "",
+    truncated: false,
+  })
+  const previewFile = vi
+    .fn()
+    .mockRejectedValue(new Error("private IPC details"))
+  const openFile = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal("yakitoriDesktop", { previewFile, openFile })
+  try {
+    const user = userEvent.setup()
+    render(
+      <WorkspaceFilePreview
+        cwd="/repo"
+        path={path}
+        apiBase="http://localhost"
+      />,
+    )
+    await screen.findByText("No inline preview for this file type.")
+    expect(previewFile).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Quick Look" }))
+    expect(previewFile).toHaveBeenCalledWith({ workspaceRoot: "/repo", path })
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not open Quick Look.",
+    )
+    expect(openFile).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Open externally" }))
+    expect(openFile).toHaveBeenCalledWith({ workspaceRoot: "/repo", path })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it("keeps partial file status visible while appending Markdown pages", async () => {
   request.mockImplementation(async (_method, params) =>
     params.offset === 3
@@ -266,4 +304,43 @@ it("loads a window around deep line targets and falls back to line 1 past EOF", 
     "1const first = 1",
     "2const second = 2",
   ])
+})
+
+it("discards an old root response when the workspace changes", async () => {
+  const listing = (
+    entries: WorkspaceListResponse["entries"],
+  ): WorkspaceListResponse => ({
+    cwd: "/repo",
+    path: ".",
+    entries,
+    truncated: false,
+  })
+  const previous = deferred<WorkspaceListResponse>()
+  request.mockImplementation(async (_method, params) =>
+    params.cwd === "/old"
+      ? previous.promise
+      : listing([{ name: "current.ts", path: "current.ts", kind: "file" }]),
+  )
+  const view = render(
+    <WorkspaceFileTree
+      cwd="/old"
+      apiBase="http://localhost"
+      onOpenFile={() => {}}
+    />,
+  )
+  view.rerender(
+    <WorkspaceFileTree
+      cwd="/new"
+      apiBase="http://localhost"
+      onOpenFile={() => {}}
+    />,
+  )
+  await screen.findByRole("button", { name: "current.ts" })
+  await act(async () =>
+    previous.resolve(
+      listing([{ name: "stale.ts", path: "stale.ts", kind: "file" }]),
+    ),
+  )
+  expect(screen.queryByRole("button", { name: "stale.ts" })).toBeNull()
+  expect(screen.getByRole("button", { name: "new" })).toBeDefined()
 })

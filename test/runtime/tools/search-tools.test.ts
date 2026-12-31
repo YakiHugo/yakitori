@@ -210,12 +210,6 @@ describe("workspace search tools", () => {
         { workspaceRoot: workspace },
       )
       expect(successContent(normal)).toBe("Grep returned 1 result.\nvisible.ts")
-
-      const configured = await createGrepTool({ includeIgnored: true }).execute(
-        { pattern: "needle" },
-        { workspaceRoot: workspace },
-      )
-      expect(successContent(configured)).toContain("ignored/generated.ts")
     })
   })
 
@@ -712,7 +706,7 @@ describe("workspace search tools", () => {
     })
   })
 
-  it("keeps ignored-file discovery as construction-time configuration", async () => {
+  it("respects .gitignore during glob discovery", async () => {
     await withWorkspace(async (workspace) => {
       await mkdir(join(workspace, "ignored"))
       await writeFile(join(workspace, "visible.ts"), "visible")
@@ -728,17 +722,6 @@ describe("workspace search tools", () => {
         output: {
           count: 1,
           content: "Glob returned 1 file.\nvisible.ts",
-        },
-      })
-
-      const configured = await createGlobTool({
-        includeIgnored: true,
-      }).execute({ pattern: "**/*.ts" }, { workspaceRoot: workspace })
-      expect(configured).toMatchObject({
-        ok: true,
-        output: {
-          count: 2,
-          content: expect.stringContaining("ignored/generated.ts"),
         },
       })
     })

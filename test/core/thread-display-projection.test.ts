@@ -4,8 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
-import { displayPageBytes } from "../../src/core/display-window.ts"
-import type { RolloutItem, StoredRolloutItem } from "../../src/core/rollout.ts"
+import type { RolloutItem } from "../../src/core/rollout.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 
@@ -100,12 +99,16 @@ describe("persisted display projection", () => {
     await store.shutdownThread(id)
 
     const restarted = await openTestSqliteThreadStore(root)
-    const summary = await restarted.readDisplayWindow(id, undefined, true)
-    expect(summary?.records.map(({ seq }) => seq)).toEqual([1, 2, 4])
-    expect(summary?.records.at(-1)?.item).toMatchObject({
+    const summary = await restarted.readCompletedTurns(id, {
+      view: "summary",
+      limit: 10,
+    })
+    const completedTurn = summary?.turns[0]
+    expect(completedTurn?.records?.map(({ seq }) => seq)).toEqual([1, 2, 4])
+    expect(completedTurn?.records?.at(-1)?.item).toMatchObject({
       completion: { answerItemIds: [] },
     })
-    expect(summary?.activityTurnIds).toEqual([turnId])
+    expect(completedTurn?.activityCount).toBe(1)
     const activity = await restarted.readDisplayActivity(
       id,
       id,
@@ -143,90 +146,6 @@ describe("persisted display projection", () => {
       await store.readCompletedTurns(id, { view: "summary", limit: 10 }),
     ).toEqual({ rolloutId: id, seq: 1, turns: [] })
     await store.shutdownThread(id)
-  })
-
-  it("splits one large Turn into bounded pages with owning Turn/model and cache state", async () => {
-    const { store, id } = await createStore()
-    const rows: RolloutItem[] = [
-      ...turn("cached"),
-      {
-        type: "turn_started",
-        turnId: "turn_large",
-        inputItemId: "input_large",
-      },
-      context("large"),
-      input("large"),
-      ...Array.from(
-        { length: 650 },
-        (_, index): RolloutItem => ({
-          type: "token_count",
-          turnId: "turn_large",
-          activeContextTokens: index + 20,
-        }),
-      ),
-      {
-        type: "model_context",
-        settings: { provider: "faux", model: "hidden" },
-      },
-      { type: "turn_completed", turnId: "turn_large", outcome: "failed" },
-    ]
-    const appended = await store.appendItems(id, rows)
-    await store.shutdownThread(id)
-    const page = await store.readDisplayWindow(id)
-    expect(page?.records).toHaveLength(200)
-    expect(page?.lookbehind.map(({ item }) => item.type)).toEqual([
-      "turn_context",
-      "turn_completed",
-      "turn_started",
-      "turn_context",
-    ])
-    const pages: StoredRolloutItem[][] = []
-    let before: number | undefined
-    for (;;) {
-      const window = await store.readDisplayWindow(id, before)
-      if (window === undefined) throw new Error("Missing window")
-      expect(window.records.length).toBeLessThanOrEqual(200)
-      expect(
-        Buffer.byteLength(
-          window.records.map((record) => JSON.stringify(record)).join(""),
-        ),
-      ).toBeLessThanOrEqual(displayPageBytes)
-      pages.unshift([...window.records])
-      if (!window.hasEarlier) break
-      before = window.records[0]?.seq
-    }
-    expect(pages.flat().map(({ seq }) => seq)).toEqual(
-      appended.records
-        .filter(({ item }) => item.type !== "model_context")
-        .map(({ seq }) => seq),
-    )
-  })
-
-  it("bounds pages by serialized bytes and lets one oversized record make progress", async () => {
-    const { store, id } = await createStore()
-    const large = "text".repeat(30_000)
-    await store.appendItems(id, [
-      {
-        type: "turn_started",
-        turnId: "turn_bytes",
-        inputItemId: "input_bytes",
-      },
-      input("bytes", large),
-      input("oversized", "x".repeat(displayPageBytes + 1)),
-      {
-        type: "turn_completed",
-        turnId: "turn_oversized",
-        outcome: "completed",
-      },
-    ])
-    await store.shutdownThread(id)
-    const latest = await store.readDisplayWindow(id)
-    expect(latest?.records.map(({ seq }) => seq)).toEqual([4])
-    const oversized = await store.readDisplayWindow(id, 4)
-    expect(oversized?.records.map(({ seq }) => seq)).toEqual([3])
-    expect(oversized?.hasEarlier).toBe(true)
-    const previous = await store.readDisplayWindow(id, 3)
-    expect(previous?.records.map(({ seq }) => seq)).toEqual([1, 2])
   })
 
   it("omits provider records durably from display projections", async () => {

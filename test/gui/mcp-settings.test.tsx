@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
+import { useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ExtensionsSettings } from "../../src/gui/components/extensions-settings.tsx"
 import { McpSettings } from "../../src/gui/components/mcp-settings.tsx"
@@ -58,6 +59,23 @@ const docsServer = {
   state: "idle" as const,
   toolCount: 0,
   authenticated: false,
+}
+
+function EmbeddedMcpSettings() {
+  const [query, setQuery] = useState("")
+  const [browsing, setBrowsing] = useState<boolean>()
+  return (
+    <McpSettings
+      embedded={{
+        query,
+        setQuery,
+        browsing,
+        setBrowsing,
+        openAdd: false,
+        onAddHandled: () => {},
+      }}
+    />
+  )
 }
 
 function session(id: string): ApiSessionDetail {
@@ -133,7 +151,7 @@ it("starts with the marketplace and only requests authorization after the servic
         : [],
     }
   })
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   const connect = await screen.findByRole("button", { name: "Connect Notion" })
   await user.click(connect)
   expect((await screen.findByRole("alert")).textContent).toBe(
@@ -172,7 +190,7 @@ it("shows only the current project's configuration sources on request", async ()
     ],
     effective: { privateValue: "not for display" },
   })
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   const summary = await screen.findByText("View configuration sources")
   await userEvent.setup().click(summary)
   expect(summary.parentElement?.textContent).toContain(
@@ -219,7 +237,7 @@ it("keeps an empty allowlist restrictive and can re-enable a denied tool without
       ],
     }
   })
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   await user.click(
     await screen.findByRole("button", { name: "Tools for docs" }),
   )
@@ -253,7 +271,7 @@ it("does not let an old session response overwrite the current session", async (
       ? old
       : { servers: [{ ...docsServer, name: "current-docs" }] },
   )
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   act(() => useSessionStore.setState({ selectedSession: session("current") }))
   expect(await screen.findByText("current-docs")).toBeDefined()
   await act(async () =>
@@ -284,7 +302,7 @@ it("opens OAuth in the existing URL handler and follows pending login to complet
       ],
     }
   })
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   await act(async () => {})
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Tools for docs" })),
@@ -337,7 +355,7 @@ it("refreshes after logout and reconnect without sending credentials", async () 
       ],
     }
   })
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   await user.click(
     await screen.findByRole("button", { name: "Tools for docs" }),
   )
@@ -375,7 +393,7 @@ it("reports failed browser opening and offers no login action for local processe
         },
   )
   openUrlTarget.mockRejectedValueOnce(new Error("Browser could not open"))
-  render(<McpSettings />)
+  render(<EmbeddedMcpSettings />)
   await user.click(
     await screen.findByRole("button", { name: "Tools for docs" }),
   )

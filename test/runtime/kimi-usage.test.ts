@@ -1,30 +1,33 @@
 import { describe, expect, it, vi } from "vitest"
-import { parseKimiUsage, readKimiUsage } from "../../src/runtime/providers/kimi-usage.ts"
+import { readKimiUsage } from "../../src/runtime/providers/kimi-usage.ts"
 
 describe("Kimi subscription usage", () => {
-  it("maps the weekly summary and rolling quota windows", () => {
-    expect(
-      parseKimiUsage({
-        usage: {
-          used: "35",
-          limit: "100",
-          resetTime: "2026-09-18T04:09:10.001233Z",
-        },
-        limits: [
-          {
-            window: {
-              duration: 300,
-              timeUnit: "TIME_UNIT_MINUTE",
-            },
-            detail: {
-              used: "12",
+  it("maps the weekly summary and rolling quota windows", async () => {
+    await expect(
+      readKimiUsage("secret-key", {
+        fetchFn: async () =>
+          Response.json({
+            usage: {
+              used: "35",
               limit: "100",
-              resetTime: "2026-09-17T06:09:10.001233Z",
+              resetTime: "2026-09-18T04:09:10.001233Z",
             },
-          },
-        ],
+            limits: [
+              {
+                window: {
+                  duration: 300,
+                  timeUnit: "TIME_UNIT_MINUTE",
+                },
+                detail: {
+                  used: "12",
+                  limit: "100",
+                  resetTime: "2026-09-17T06:09:10.001233Z",
+                },
+              },
+            ],
+          }),
       }),
-    ).toEqual({
+    ).resolves.toEqual({
       buckets: [
         {
           name: "Kimi · Weekly limit",
@@ -42,21 +45,24 @@ describe("Kimi subscription usage", () => {
     })
   })
 
-  it("treats an omitted used value as zero and rejects invalid limits", () => {
-    expect(
-      parseKimiUsage({
-        usage: { used: "1", limit: "0" },
-        limits: [
-          {
-            window: {
-              duration: 300,
-              timeUnit: "TIME_UNIT_MINUTE",
-            },
-            detail: { limit: "100", resetTime: "not-a-date" },
-          },
-        ],
+  it("treats an omitted used value as zero and rejects invalid limits", async () => {
+    await expect(
+      readKimiUsage("secret-key", {
+        fetchFn: async () =>
+          Response.json({
+            usage: { used: "1", limit: "0" },
+            limits: [
+              {
+                window: {
+                  duration: 300,
+                  timeUnit: "TIME_UNIT_MINUTE",
+                },
+                detail: { limit: "100", resetTime: "not-a-date" },
+              },
+            ],
+          }),
       }),
-    ).toEqual({
+    ).resolves.toEqual({
       buckets: [
         { name: "Kimi · 5-hour limit", window: "5-hour", usedPercent: 0 },
       ],

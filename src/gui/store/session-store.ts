@@ -6,7 +6,7 @@ import type {
 import {
   createExecutionViewState,
   reduceExecutionView,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { inputRecoveryMemory } from "../input-recovery-memory.ts"
 import { revertNativeInput } from "../lib/conversation-actions.ts"

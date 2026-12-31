@@ -9,13 +9,13 @@ import {
 } from "node:fs"
 import path from "node:path"
 
-export type WindowAppearance = "system" | "light" | "dark"
+type WindowAppearance = "system" | "light" | "dark"
 
 export function isWindowAppearance(value: unknown): value is WindowAppearance {
   return value === "system" || value === "light" || value === "dark"
 }
 
-export const DEFAULT_WINDOW_SIZE = {
+const DEFAULT_WINDOW_SIZE = {
   width: 1440,
   height: 900,
 } as const
@@ -25,14 +25,14 @@ export const MIN_WINDOW_SIZE = {
   height: 600,
 } as const
 
-export type WindowBounds = Readonly<{
+type WindowBounds = Readonly<{
   x: number
   y: number
   width: number
   height: number
 }>
 
-export type DisplayWorkArea = Readonly<{
+type DisplayWorkArea = Readonly<{
   x: number
   y: number
   width: number

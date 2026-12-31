@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  open,
   realpath,
   rename,
   rm,
@@ -25,6 +26,11 @@ const pngBytes = Buffer.from(
 const svgBytes = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>',
   "utf8",
+)
+// Mono 8 kHz PCM WAV with one 16-bit sample.
+const wavBytes = Buffer.from(
+  "524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000003412",
+  "hex",
 )
 
 let root: string
@@ -75,12 +81,13 @@ async function startHttpFixture(
   }
 }
 
-it("issues opaque URLs and streams verified workspace and external conversation images with security headers", async () => {
+it("streams verified workspace assets and external conversation images through opaque URLs", async () => {
   const workspacePng = join(workspace, "docs", "assets", "chart one.png")
   const externalPng = join(externalDir, "sidebar-dark.png")
   const externalSvg = join(externalDir, "diagram.svg")
   await Promise.all([
     writeFile(workspacePng, pngBytes),
+    writeFile(join(workspace, "sample.wav"), wavBytes),
     writeFile(externalPng, pngBytes),
     writeFile(externalSvg, svgBytes),
   ])
@@ -114,6 +121,17 @@ it("issues opaque URLs and streams verified workspace and external conversation 
       headers: { "If-None-Match": etag },
     })
     expect(cached.status).toBe(304)
+
+    const audio = await fixture.assetAccess.createUrl({
+      kind: "workspace-media",
+      cwd: workspace,
+      path: "sample.wav",
+    })
+    expect(audio.mimeType).toBe("audio/wav")
+    const wav = await fetch(`${fixture.baseUrl}${audio.url}`)
+    expect(wav.status).toBe(200)
+    expect(wav.headers.get("content-type")).toBe("audio/wav")
+    expect(Buffer.from(await wav.arrayBuffer())).toEqual(wavBytes)
 
     const extGrant = await fixture.assetAccess.createUrl({
       kind: "conversation-image",
@@ -200,6 +218,82 @@ it("limits internal chat images to the session's current files at grant and read
   }
 })
 
+it("delivers the first TIFF page as a displayable PNG only for a validated workspace image", async () => {
+  const { default: sharp } = await import("sharp")
+  const path = "scan.tif"
+  await writeFile(
+    join(workspace, path),
+    await sharp(pngBytes).tiff().toBuffer(),
+  )
+  const fixture = await startHttpFixture({})
+  try {
+    const grant = await fixture.assetAccess.createUrl({
+      kind: "workspace-image",
+      cwd: workspace,
+      path,
+    })
+    expect(grant.mimeType).toBe("image/png")
+    const response = await fetch(`${fixture.baseUrl}${grant.url}`)
+    expect(response.headers.get("content-type")).toBe("image/png")
+    const bytes = Buffer.from(await response.arrayBuffer())
+    expect(bytes.length).toBe(Number(response.headers.get("content-length")))
+    expect(await sharp(bytes).metadata()).toMatchObject({
+      format: "png",
+      width: 16,
+      height: 16,
+    })
+    await writeFile(join(workspace, path), pngBytes)
+    expect((await fetch(`${fixture.baseUrl}${grant.url}`)).status).toBe(404)
+  } finally {
+    await fixture.close()
+  }
+})
+
+it("serves ranges beyond the image limit and rejects stale media URLs after an in-place rewrite", async () => {
+  const resource = {
+    kind: "workspace-media",
+    cwd: workspace,
+    path: "clip.mp4",
+  } as const
+  await using video = await open(join(workspace, resource.path), "w")
+  // A 24-byte ftyp box followed by an mdat extending to EOF.
+  await video.write("\0\0\0\x18ftypisom\0\0\x02\0isommp42\0\0\0\0mdat")
+  const start = 16 * 1024 * 1024
+  await video.write("old!", start)
+  const size = start + 4
+  await video.utimes(1, 1) // Keep the rewrite distinct even on coarse clocks.
+
+  const fixture = await startHttpFixture({ internalRoots: [internalStore] })
+  try {
+    const range = `${start}-${start + 2}`
+    const read = (url: string, bytes = range) =>
+      fetch(`${fixture.baseUrl}${url}`, {
+        headers: { Range: `bytes=${bytes}` },
+      })
+    const grant = await fixture.assetAccess.createUrl(resource)
+    expect(grant.mimeType).toBe("video/mp4")
+    const partial = await read(grant.url)
+    expect(partial.status).toBe(206)
+    expect(partial.headers.get("content-type")).toBe("video/mp4")
+    expect(partial.headers.get("accept-ranges")).toBe("bytes")
+    expect(partial.headers.get("content-range")).toBe(`bytes ${range}/${size}`)
+    expect(partial.headers.get("content-length")).toBe("3")
+    expect(Buffer.from(await partial.arrayBuffer())).toEqual(Buffer.from("old"))
+
+    const pastEnd = await read(grant.url, `${size}-`)
+    expect(pastEnd.status).toBe(416)
+    expect(pastEnd.headers.get("content-range")).toBe(`bytes */${size}`)
+
+    await video.write("new!", start)
+    expect((await read(grant.url)).status).toBe(404)
+    const fresh = await fixture.assetAccess.createUrl(resource)
+    const updated = await read(fresh.url)
+    expect(Buffer.from(await updated.arrayBuffer())).toEqual(Buffer.from("new"))
+  } finally {
+    await fixture.close()
+  }
+})
+
 it("rejects tampered tokens, sibling guesses, expired grants (even with matching ETag), and never falls back to SPA", async () => {
   const image = join(externalDir, "shot.png")
   const sibling = join(externalDir, "sibling.png")
@@ -280,7 +374,7 @@ it("invalidates a grant when the file is replaced or overwritten with non-image 
   }
 })
 
-it("blocks spoofed files, PDFs, symlinks, .git, internal roots, device paths, UNC paths, and disabled external reads", async () => {
+it("rejects mismatched asset types and paths outside each grant's scope", async () => {
   const fakePng = join(externalDir, "fake.png")
   const wrongExt = join(externalDir, "actually-png.jpg")
   const fakeSvg = join(externalDir, "fake.svg")
@@ -288,6 +382,7 @@ it("blocks spoofed files, PDFs, symlinks, .git, internal roots, device paths, UN
   const gitPng = join(workspace, ".git", "secret.png")
   const internalPng = join(internalStore, "provider-keys", "key.png")
   const validOutside = join(externalDir, "valid.png")
+  const outsideAudio = join(externalDir, "sample.wav")
   const externalSymlink = join(externalDir, "link.png")
   const workspaceEscape = join(workspace, "escape.png")
   const internalDirLink = join(externalDir, "link-to-internal")
@@ -299,9 +394,14 @@ it("blocks spoofed files, PDFs, symlinks, .git, internal roots, device paths, UN
     writeFile(gitPng, pngBytes),
     writeFile(internalPng, pngBytes),
     writeFile(validOutside, pngBytes),
+    writeFile(outsideAudio, wavBytes),
+    writeFile(join(workspace, "fake.mp4"), wavBytes),
+    writeFile(join(workspace, "fake.pdf"), pngBytes),
+    writeFile(join(workspace, "fake.avif"), wavBytes),
   ])
   await symlink(validOutside, externalSymlink)
   await symlink(validOutside, workspaceEscape)
+  await symlink(outsideAudio, join(workspace, "escape.wav"))
   await symlink(join(internalStore, "provider-keys"), internalDirLink)
 
   const assetAccess = createAssetAccess({ internalRoots: [internalStore] })
@@ -311,6 +411,7 @@ it("blocks spoofed files, PDFs, symlinks, .git, internal roots, device paths, UN
     { kind: "conversation-image", path: wrongExt },
     { kind: "conversation-image", path: fakeSvg },
     { kind: "conversation-image", path: pdf },
+    { kind: "conversation-image", path: outsideAudio },
     { kind: "conversation-image", path: gitPng },
     { kind: "conversation-image", path: internalPng },
     { kind: "conversation-image", path: join(internalDirLink, "key.png") },
@@ -326,6 +427,10 @@ it("blocks spoofed files, PDFs, symlinks, .git, internal roots, device paths, UN
     { kind: "workspace-image", cwd: workspace, path: "../external/valid.png" },
     { kind: "workspace-image", cwd: workspace, path: "escape.png" },
     { kind: "workspace-image", cwd: workspace, path: ".git/secret.png" },
+    { kind: "workspace-media", cwd: workspace, path: "fake.mp4" },
+    { kind: "workspace-media", cwd: workspace, path: "escape.wav" },
+    { kind: "workspace-pdf", cwd: workspace, path: "fake.pdf" },
+    { kind: "workspace-image", cwd: workspace, path: "fake.avif" },
   ] as const) {
     await expect(assetAccess.createUrl(resource)).rejects.toBeInstanceOf(
       AssetAccessError,

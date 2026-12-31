@@ -121,8 +121,11 @@ it("indexes successful titles across answer fragments and restores only visible 
   const scope = { sessionId: threadId, rolloutId: threadId, turnId }
   await expect.poll(() => thread.agentStatus).toHaveProperty("completed")
   async function verify(store: SqliteThreadStore) {
-    const page = await store.readDisplayWindow(threadId, undefined, true)
-    const end = page?.records.find(
+    const page = await store.readCompletedTurns(threadId, {
+      view: "summary",
+      limit: 10,
+    })
+    const end = page?.turns[0]?.records?.find(
       ({ item }) => item.type === "turn_completed",
     )?.item
     assert(end?.type === "turn_completed" && end.outcome === "completed")
@@ -389,8 +392,13 @@ it.each([
   } else {
     await expect.poll(() => thread.agentStatus).toMatchObject({ reason })
   }
-  const page = await store.readDisplayWindow(thread.id)
-  const receipt = page?.records.find(
+  const activity = await store.readDisplayActivity(
+    thread.id,
+    thread.id,
+    turnId,
+    Number.MAX_SAFE_INTEGER,
+  )
+  const receipt = activity?.records.find(
     ({ item }) =>
       item.type === "item_completed" && item.item.type === "visualization",
   )?.item
@@ -399,7 +407,11 @@ it.each([
       receipt.item.type === "visualization" &&
       receipt.item.visualizationId,
   )
-  const end = page?.records.find(
+  const page = await store.readCompletedTurns(thread.id, {
+    view: "summary",
+    limit: 10,
+  })
+  const end = page?.turns[0]?.records?.find(
     ({ item }) => item.type === "turn_completed",
   )?.item
   assert(end?.type === "turn_completed")
@@ -452,8 +464,11 @@ it("does not register a tool success that failed to reach the journal", async ()
     errored: expect.stringContaining("Could not save the tool result"),
   })
   expect(provider.callCount).toBe(1)
-  const page = await store.readDisplayWindow(thread.id)
-  const end = page?.records.find(
+  const page = await store.readCompletedTurns(thread.id, {
+    view: "summary",
+    limit: 10,
+  })
+  const end = page?.turns[0]?.records?.find(
     ({ item }) => item.type === "turn_completed",
   )?.item
   expect(end).toMatchObject({ outcome: "failed" })

@@ -39,6 +39,10 @@ export function UsageSources({
   const [error, setError] = useState<string>()
   const anchor = useRef<HTMLButtonElement>(null)
   const id = useId()
+  const enabledReadyCount = sources.filter(
+    (s) => s.enabled && (s.status === "ready" || s.sessions > 0),
+  ).length
+
   async function setEnabled(id: UsageSourceId, enabled: boolean) {
     setSaving({ id, enabled })
     setError(undefined)
@@ -80,7 +84,11 @@ export function UsageSources({
         aria-controls={id}
       >
         <Settings2 size={14} aria-hidden="true" />
-        {empty ? t("View data sources") : t("Sources")}
+        {empty
+          ? t("View data sources")
+          : enabledReadyCount > 0
+            ? `${t("Sources")} · ${enabledReadyCount}`
+            : t("Sources")}
       </button>
       <div
         id={id}
