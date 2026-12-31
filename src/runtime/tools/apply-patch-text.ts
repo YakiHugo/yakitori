@@ -91,7 +91,7 @@ export function parsePatch(patch: string): readonly PatchAction[] {
       const path = patchPath(header.slice("*** Update File: ".length))
       index += 1
       let movePath: string | undefined
-      const possibleMove = lines[index]?.trim()
+      const possibleMove = lines[index]?.trimEnd()
       if (possibleMove?.startsWith("*** Move to: ")) {
         movePath = patchPath(possibleMove.slice("*** Move to: ".length))
         index += 1
@@ -113,7 +113,7 @@ export function parsePatch(patch: string): readonly PatchAction[] {
       }
       while (index < lines.length && !isHunkHeader(lines[index])) {
         const line = lines[index] as string
-        const marker = line.trim()
+        const marker = line.trimEnd()
         if (marker === "@@" || marker.startsWith("@@ ")) {
           pushChunk()
           context = marker === "@@" ? undefined : marker.slice(3)
@@ -161,11 +161,11 @@ function patchPath(value: string): string {
 }
 
 function isHunkHeader(line: string | undefined): boolean {
-  const marker = line?.trim()
+  // Inside a change, a leading space marks literal context, even in a patch file.
   return (
-    marker?.startsWith("*** Add File: ") === true ||
-    marker?.startsWith("*** Delete File: ") === true ||
-    marker?.startsWith("*** Update File: ") === true
+    line?.startsWith("*** Add File: ") === true ||
+    line?.startsWith("*** Delete File: ") === true ||
+    line?.startsWith("*** Update File: ") === true
   )
 }
 
