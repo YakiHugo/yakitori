@@ -52,6 +52,22 @@ export async function resolveWorkspaceRoot(workspace: string): Promise<string> {
   return resolved
 }
 
+export async function resolveFileWorkspaceRoot(workspace: string) {
+  try {
+    return await resolveWorkspaceRoot(workspace)
+  } catch (error) {
+    if (
+      !(error instanceof InvalidWorkspaceRootError) &&
+      !(error instanceof Error && "code" in error && "syscall" in error)
+    )
+      throw error
+    return pathError(
+      "workspace_unavailable",
+      "The workspace directory could not be resolved.",
+    )
+  }
+}
+
 export async function resolveCommandCwd(
   workspaceRoot: string,
   cwd?: string,
@@ -91,7 +107,8 @@ export async function resolveReadPath(
 ): Promise<ResolvedFileTarget> {
   const validated = validatePathInput(requestedPath)
   if (!validated.ok) return validated
-  const canonicalRoot = await resolveWorkspaceRoot(workspaceRoot)
+  const canonicalRoot = await resolveFileWorkspaceRoot(workspaceRoot)
+  if (typeof canonicalRoot !== "string") return canonicalRoot
   const candidate = pathCandidate(canonicalRoot, validated.path)
   try {
     const absolutePath = await realpath(candidate)
@@ -140,20 +157,8 @@ export async function resolveWritePath(
 ): Promise<ResolvedWriteTarget | Extract<ResolvedFileTarget, { ok: false }>> {
   const validated = validatePathInput(requestedPath)
   if (!validated.ok) return validated
-  let canonicalRoot: string
-  try {
-    canonicalRoot = await resolveWorkspaceRoot(workspaceRoot)
-  } catch (error) {
-    if (
-      !(error instanceof InvalidWorkspaceRootError) &&
-      !(error instanceof Error && "code" in error)
-    )
-      throw error
-    return pathError(
-      "workspace_unavailable",
-      "The workspace directory could not be resolved.",
-    )
-  }
+  const canonicalRoot = await resolveFileWorkspaceRoot(workspaceRoot)
+  if (typeof canonicalRoot !== "string") return canonicalRoot
   const candidate = pathCandidate(canonicalRoot, validated.path)
   const suffix: string[] = []
   let ancestor = candidate
@@ -353,7 +358,8 @@ export async function resolveSearchPath(
 ): Promise<ResolvedFileTarget> {
   const validated = validatePathInput(requestedPath)
   if (!validated.ok) return validated
-  const canonicalRoot = await resolveWorkspaceRoot(workspaceRoot)
+  const canonicalRoot = await resolveFileWorkspaceRoot(workspaceRoot)
+  if (typeof canonicalRoot !== "string") return canonicalRoot
   const candidate = pathCandidate(canonicalRoot, validated.path)
   try {
     const absolutePath = await realpath(candidate)

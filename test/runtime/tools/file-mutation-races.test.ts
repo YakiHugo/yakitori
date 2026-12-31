@@ -14,6 +14,9 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { createApplyPatchTool } from "../../../src/runtime/tools/apply-patch.ts"
 import { createEditFileTool } from "../../../src/runtime/tools/edit-file.ts"
+import { createGlobTool } from "../../../src/runtime/tools/glob.ts"
+import { createGrepTool } from "../../../src/runtime/tools/grep.ts"
+import { createReadFileTool } from "../../../src/runtime/tools/read-file.ts"
 import {
   createVisibleFileObservations,
   grantsFromToolOutput,
@@ -187,6 +190,23 @@ it("labels a failed case-only rename diff with the source that was actually upda
       "after\n",
     )
     expect(await readdir(workspaceRoot)).toEqual(["file.txt"])
+  })
+})
+
+it("reports a missing workspace before file access without recreating it", async () => {
+  await withWorkspace(async (root) => {
+    const context = { workspaceRoot: join(root, "gone") }
+    const results = await Promise.all([
+      createReadFileTool().execute({ path: "file" }, context),
+      createGlobTool().execute({ pattern: "*" }, context),
+      createGrepTool().execute({ pattern: "needle" }, context),
+      ...editors.map(({ tool, additions }) =>
+        tool.execute(additions("new/file"), context),
+      ),
+    ])
+    for (const result of results)
+      expect(result).toMatchObject({ ok: false, code: "workspace_unavailable" })
+    expect(await readdir(root)).toEqual([])
   })
 })
 
