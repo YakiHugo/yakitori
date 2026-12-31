@@ -189,7 +189,7 @@ export function createUnifiedExecTools(
           type: "integer",
           minimum: MIN_YIELD_MS,
           maximum: MAX_YIELD_MS,
-          description: `Wait before yielding output, from ${MIN_YIELD_MS} to ${MAX_YIELD_MS} ms. Defaults to ${DEFAULT_EXEC_YIELD_MS} ms. Longer commands return a session_id; continue with write_stdin.`,
+          description: `Omit to wait up to ${DEFAULT_EXEC_YIELD_MS} ms for completion. Use ${MIN_YIELD_MS} ms for background work. If a plain pipe is still silent after a ${MIN_YIELD_MS + 1}–${DEFAULT_EMPTY_POLL_MS - 1} ms wait, it can wait up to ${DEFAULT_EMPTY_POLL_MS} ms total or ${MIN_YIELD_MS} ms after new output, whichever comes first. PTYs use the requested wait.`,
         },
         max_output_tokens: {
           type: "integer",
@@ -475,6 +475,7 @@ export function createUnifiedExecProcessManager(
         await waitForExitOrYield(
           entry,
           clamp(input.yieldTimeMs, MIN_YIELD_MS, MAX_YIELD_MS),
+          "exec",
         )
         // A cancelled foreground interaction retains ownership until actual
         // process exit. Yielding a session id transfers it to this manager.
@@ -525,8 +526,8 @@ export function createUnifiedExecProcessManager(
           await waitForExitOrYield(
             entry,
             input.yieldTimeMs,
+            input.chars ? "write" : "poll",
             signal,
-            !entry.tty && !input.chars,
           )
           const result = await observe(
             entry,
@@ -676,23 +677,33 @@ function observeChildExit(
 async function waitForExitOrYield(
   entry: ProcessEntry,
   yieldTimeMs: number,
+  interaction: "exec" | "poll" | "write",
   signal?: AbortSignal,
-  extendSilentPoll = false,
 ): Promise<void> {
   if (entry.exited !== undefined) return
+  // The minimum launch wait explicitly requests an early background session.
+  const extendSilentPipe =
+    !entry.tty &&
+    (interaction === "poll" ||
+      (interaction === "exec" && yieldTimeMs > MIN_YIELD_MS))
   let timer: NodeJS.Timeout | undefined
+  let outputTimer: NodeJS.Timeout | undefined
   let onAbort: (() => void) | undefined
   let stopWatching: (() => void) | undefined
   const yielded = new Promise<void>((resolve, reject) => {
     timer = setTimeout(() => {
       if (
-        !extendSilentPoll ||
+        !extendSilentPipe ||
         yieldTimeMs >= DEFAULT_EMPTY_POLL_MS ||
         entry.output.hasOutput
       )
         return resolve()
-      // Avoid another model round trip for a silent pipe. New output still wakes it.
-      stopWatching = entry.output.watch(() => resolve())
+      stopWatching = entry.output.watch(() => {
+        if (interaction === "poll") return resolve()
+        // Final stdout often precedes close. Allow one minimum wait for it,
+        // without resetting the deadline on each chunk of a streaming command.
+        outputTimer ??= setTimeout(resolve, MIN_YIELD_MS)
+      })
       timer = setTimeout(resolve, DEFAULT_EMPTY_POLL_MS - yieldTimeMs)
     }, yieldTimeMs)
     if (signal !== undefined) {
@@ -704,6 +715,7 @@ async function waitForExitOrYield(
     await Promise.race([entry.exit.then(() => undefined), yielded])
   } finally {
     stopWatching?.()
+    clearTimeout(outputTimer)
     if (timer !== undefined) clearTimeout(timer)
     if (signal !== undefined && onAbort !== undefined) {
       signal.removeEventListener("abort", onAbort)

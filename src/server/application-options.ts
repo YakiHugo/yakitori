@@ -29,6 +29,9 @@ export type YakitoriApplicationOptions = Readonly<{
     pollRetryDelayMs?: number
     pollBackoffDelayMs?: number
   }>
+  memory?: Readonly<{
+    isEphemeralPath?: (canonicalPath: string) => boolean
+  }>
   // Explicitly reachable by the model backend; the local GUI origin is not public.
   assetBaseUrl?: string
   activeMateId?: string
