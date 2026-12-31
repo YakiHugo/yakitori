@@ -5,7 +5,11 @@ import {
   completeFileSearchExecution,
   fileSearchExecution,
 } from "./execution-descriptors.ts"
-import { type RipgrepRecordStopReason, runRipgrepRecords } from "./ripgrep.ts"
+import {
+  normalizeRipgrepPath,
+  type RipgrepRecordStopReason,
+  runRipgrepRecords,
+} from "./ripgrep.ts"
 import type { RuntimeTool, ToolExecutionResult } from "./types.ts"
 import { plainToolName } from "./tool-name.ts"
 
@@ -99,7 +103,7 @@ export function createGlobTool(
           onRecord(record) {
             const path = workspaceRelativePath(
               resolved.displayPath,
-              normalizePath(record),
+              normalizeRipgrepPath(record),
             )
             if (isVcsWorkspacePath(path)) {
               return true
@@ -243,10 +247,6 @@ function parseGlobInput(input: unknown):
 
 function workspaceRelativePath(searchPath: string, listedPath: string): string {
   return searchPath === "." ? listedPath : `${searchPath}/${listedPath}`
-}
-
-function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//u, "")
 }
 
 function isVcsWorkspacePath(path: string): boolean {

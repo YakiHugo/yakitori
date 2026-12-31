@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process"
 import { rgPath } from "@vscode/ripgrep"
 
+export function normalizeRipgrepPath(path: string): string {
+  const normalized =
+    process.platform === "win32" ? path.replaceAll("\\", "/") : path
+  return normalized.replace(/^\.\//u, "")
+}
+
 export type RipgrepRecordStopReason =
   | "aborted"
   | "consumer_limit"

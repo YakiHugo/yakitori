@@ -10,7 +10,7 @@ import {
   parseGrepInput,
 } from "./grep-input.ts"
 import { resolveSearchPath } from "./path-policy.ts"
-import { runRipgrepRecords } from "./ripgrep.ts"
+import { normalizeRipgrepPath, runRipgrepRecords } from "./ripgrep.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool, ToolExecutionResult } from "./types.ts"
 
@@ -178,12 +178,12 @@ export function createGrepTool(
 function parseRecord(record: string, input: GrepInput): SearchEntry[] {
   if (record.length === 0) return []
   if (input.outputMode === "files_with_matches") {
-    return [{ content: normalizePath(record) }]
+    return [{ content: normalizeRipgrepPath(record) }]
   }
   if (input.outputMode === "count") {
     const separator = record.lastIndexOf("\0")
     if (separator < 0) return []
-    const path = normalizePath(record.slice(0, separator))
+    const path = normalizeRipgrepPath(record.slice(0, separator))
     return [{ content: `${path}:${record.slice(separator + 1)}` }]
   }
   return parseRipgrepJson(record, input.onlyMatching).map((match) => ({
@@ -234,7 +234,7 @@ function parseRipgrepJson(record: string, onlyMatching: boolean): Match[] {
         if (bytes[scanned] === 10) matchLine += 1
         scanned += 1
       }
-      matches.push({ path: normalizePath(path), line: matchLine, text })
+      matches.push({ path: normalizeRipgrepPath(path), line: matchLine, text })
     }
     return matches
   }
@@ -246,7 +246,7 @@ function parseRipgrepJson(record: string, onlyMatching: boolean): Match[] {
   const text = lines.replace(/\r\n$|\n$|\r$/u, "")
   return [
     {
-      path: normalizePath(path),
+      path: normalizeRipgrepPath(path),
       line,
       text,
       ...(start === undefined
@@ -481,10 +481,6 @@ function boundLine(entry: SearchEntry, maxCharacters: number) {
     content: shorten(prefix + displayText(text), maxCharacters),
     lineTruncated: true,
   }
-}
-
-function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//u, "")
 }
 
 function textValue(value: unknown): string | undefined {
