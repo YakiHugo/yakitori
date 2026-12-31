@@ -79,7 +79,6 @@ type ProcessEntry = {
   readonly handle: ProcessHandle
   readonly output: IntervalOutputBuffer
   readonly exit: Promise<ProcessExit>
-  readonly timeout: NodeJS.Timeout | undefined
   readonly tty: boolean
   interaction: Promise<void>
   interactionCount: number
@@ -88,7 +87,7 @@ type ProcessEntry = {
   exited?: ProcessExit
 }
 
-export type UnifiedExecProcessManager = Readonly<{
+type UnifiedExecProcessManager = Readonly<{
   exec(input: {
     readonly command: string
     readonly cwd: string
@@ -113,7 +112,6 @@ export function createUnifiedExecTools(
   options: {
     readonly userShellEnv?: UserShellEnv
     readonly maxCommandBytes?: number
-    readonly backgroundTimeoutMs?: number
     readonly killGraceMs?: number
     readonly log?: (message: string) => void
   } = {},
@@ -123,9 +121,6 @@ export function createUnifiedExecTools(
   const maxCommandBytes =
     options.maxCommandBytes ?? ToolLimitDefaults.commandTextBytes
   const manager = createUnifiedExecProcessManager({
-    ...(options.backgroundTimeoutMs === undefined
-      ? {}
-      : { backgroundTimeoutMs: options.backgroundTimeoutMs }),
     killGraceMs: options.killGraceMs ?? ToolLimitDefaults.commandKillGraceMs,
   })
   const log = options.log ?? (() => {})
@@ -352,12 +347,10 @@ export function createUnifiedExecTools(
 
 export function createUnifiedExecProcessManager(
   options: {
-    readonly backgroundTimeoutMs?: number
     readonly killGraceMs?: number
     readonly nextSessionId?: () => number
   } = {},
 ): UnifiedExecProcessManager {
-  const backgroundTimeoutMs = options.backgroundTimeoutMs
   const killGraceMs = options.killGraceMs ?? 2_000
   const entries = new Map<number, ProcessEntry>()
   const ownedProcesses = new Set<ProcessEntry>()
@@ -396,7 +389,6 @@ export function createUnifiedExecProcessManager(
       )
     if (candidate === undefined) return
     entries.delete(candidate.id)
-    clearTimeout(candidate.timeout)
     if (candidate.exited === undefined) terminateEntry(candidate, "SIGTERM")
   }
 
@@ -434,14 +426,6 @@ export function createUnifiedExecProcessManager(
         await output.finish()
         throw error
       }
-      const timeout =
-        backgroundTimeoutMs === undefined
-          ? undefined
-          : setTimeout(() => {
-              const entry = entries.get(id)
-              if (entry !== undefined) terminateEntry(entry, "SIGTERM")
-            }, backgroundTimeoutMs)
-      timeout?.unref()
       const entry: ProcessEntry = {
         id,
         handle: spawned.handle,
@@ -449,11 +433,9 @@ export function createUnifiedExecProcessManager(
         exit: spawned.exit.then(async (exit) => {
           // No more input can be delivered while the final log is flushing.
           entry.exited = exit
-          clearTimeout(timeout)
           await output.finish()
           return exit
         }),
-        timeout,
         tty: input.tty,
         interaction: Promise.resolve(),
         interactionCount: 1,
@@ -557,7 +539,6 @@ export function createUnifiedExecProcessManager(
       for (const entry of active) terminateEntry(entry, "SIGTERM")
       closing = Promise.allSettled(active.map((entry) => entry.exit)).then(
         () => {
-          for (const entry of active) clearTimeout(entry.timeout)
           entries.clear()
         },
       )
@@ -749,7 +730,6 @@ async function observe(
   }
   if (exit !== undefined) {
     entries.delete(entry.id)
-    clearTimeout(entry.timeout)
   }
   return {
     chunk_id: globalThis.crypto.randomUUID().slice(0, 6),
