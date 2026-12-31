@@ -99,6 +99,10 @@ or URL and distinguish local results from pending or skipped checks.
 Run `pnpm package`, `pnpm test:desktop-smoke`, `pnpm test:computer`,
 `pnpm test:computer:live`, `pnpm test:computer:web` or `pnpm bench:computer`
 locally only when the user explicitly requests local acceptance.
+This also covers individual desktop specs and direct fixture launches.
+Leave tests that can show windows or take focus to CI unless the user
+explicitly requests that local interaction. Background Electron windows
+can still appear on the user's desktop.
 Use isolated homes, fixture credentials and loopback endpoints for tests.
 Live provider checks need separate authorization, cost bounds and reporting.
 
@@ -110,9 +114,15 @@ shallow clone.
 - Default to no new test. Add one only for a plausible, consequential failure
   that existing checks miss. Prioritize core flows, permissions, external
   effects, data loss, recovery, ordering, concurrency and protocol boundaries.
-- Leave ordinary presentation, wording, layout and simple controls to review.
-  Skip static inventories, helper internals, mock call sequences and routine
-  success paths repeated across layers. See `test/README.md` for examples.
+- Skip or remove whole categories of low-risk tests without replacement,
+  even if they provide the only coverage. Remove unused fixtures and runner
+  entries with them.
+- Review ordinary layout, styling, colors, animation, pixel alignment, wording,
+  formatting and simple controls manually in the UI demo. Keep checks for real
+  input failures, focus traps, isolation breaches and lost state.
+- Skip static configuration lists, helper internals, mock call sequences,
+  assertions that just repeat test setup and duplicate checks across layers.
+  See `test/README.md` for examples.
 - Give each risk one owner at the lowest stable boundary that can observe it.
   Extend a shared case before creating another file. A new provider, model,
   pane or RPC method alone does not justify a new suite. Add another layer
@@ -126,10 +136,10 @@ shallow clone.
   such as a retry budget, a persistence barrier or preventing duplicate effects.
 - Name tests for the invariant. Add regression coverage for plausible
   recurrences that types, structure and existing tests do not already prevent
-  or detect. Avoid duplicating the same failure mode at the same boundary.
-- Remove whole suites when only low-risk or duplicate checks remain. Remove
-  their unused fixtures and runner entries too. Preserve consequential checks
-  and explain any risk left to manual verification.
+  or detect.
+- Before fixing a failing CI test, explain the real scenario, its consequences
+  and what other checks miss. Never change the product just to satisfy a
+  low-value test.
 
 ## Implementation style
 

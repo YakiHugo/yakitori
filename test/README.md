@@ -9,17 +9,17 @@ observe the failure. A new file needs a distinct responsibility.
 
 | Change | Usually leave to review | Worth automating |
 | --- | --- | --- |
-| UI | Icons, wording, date formatting, spacing, animation, routine menus and tabs | IME accidentally submits, focus traps, inaccessible actions, draft loss, stale updates, secrets exposed in previews |
+| UI | Icons, layout, colors, animation, pixel alignment, wording, formatting, routine menu and tab clicks | IME accidentally submits, focus traps, inaccessible actions, draft loss, stale updates, secrets exposed in previews |
 | Settings | Clicking every switch through component, RPC and browser tests | A stale write overwrites a newer edit, or switching accounts changes the wrong account |
-| Providers | A second copy of the model list, one full conversation per model or endpoint | Different wire formats, capability selection, limits, authentication, continuation ownership |
+| Providers | Static configuration and model lists, one full conversation per model or endpoint | Different wire formats, capability selection, limits, authentication, continuation ownership |
 | Prompts and tools | Exact prose, labels or private helper calls | Missing or conflicting policy, unavailable tools advertised, wrong arguments sent, unauthorized or repeated effects |
 | RPC and storage | Round trips of typed fixtures or another successful create/list flow | Invalid wire input, stale writers, recovery after a lost reply or a restart |
-| Test infrastructure | Unit tests of simple builders and scripted fake responses | A harness leaking credentials, reaching the public network or hiding a real failure |
+| Test infrastructure | Helper internals, scripted fake responses, assertions that only read back state the test set up | A harness leaking credentials, reaching the public network or hiding a real failure |
 
-Check visual changes in the rendered UI and include a capture as described in
-`AGENTS.md`. A demo need not become a permanent browser spec. Keep meaningful
-accessibility, safety and correctness checks even when the symptom is visual.
-For example, a failed write shown as successful can cause data loss.
+Manual review of the rendered UI demo is enough for ordinary visual changes.
+Include a capture as described in `AGENTS.md`. Keep checks for consequential
+failures even when the symptom is visual. For example, showing a failed write
+as successful can cause data loss.
 
 ## Choosing how much to keep
 
@@ -35,10 +35,10 @@ For example, a failed write shown as successful can cause data loss.
   after a lost acknowledgement. Check ordinary settings and visual variants
   during review. Use real input for focus, shortcuts and editor behavior when
   a simulated event cannot reproduce the failure.
-- **Reassess whole suites.** If you would skip every case when starting
-  today, delete the file, its private fixtures and its runner registration.
-  Check for other consumers first. Investigate failures before removing a
-  case. A failing privacy or recovery check can reveal a product decision.
+- **Reassess whole suites.** Even the only test for a low-risk behavior
+  can go. Drop whole categories without recreating them at another layer.
+  Keep consequential assertions in mixed cases and remove unused files,
+  fixtures and runner entries.
 
 ## Ownership
 
@@ -92,14 +92,20 @@ For example, a failed write shown as successful can cause data loss.
 - `pnpm test`: both disjoint Vitest projects, once per file.
 - `pnpm test:browser`: full headless Chromium smoke suite, run by CI.
 - `pnpm test:desktop-smoke`: serial packaged macOS Electron smoke.
-  Local smoke starts the app in the background by default. Set
-  `YAKITORI_TEST_BACKGROUND=0` for explicit foreground focus acceptance.
+  Even one Electron spec can show a window with `showInactive()` or
+  `YAKITORI_TEST_BACKGROUND=1`. Leave desktop specs and their fixtures to CI
+  unless the user explicitly requests local desktop acceptance. Use
+  `YAKITORI_TEST_BACKGROUND=0` only for explicit foreground focus acceptance.
 - `pnpm check`, `pnpm build`: aggregate local checks
   and both production bundles.
 
 Every PR runs both Vitest lanes and Chromium. CI selects Desktop by changed
 paths on PRs and always requests it on pushes to `main`. Desktop includes
 the macOS-only Computer panel spec in headless Chromium.
+
+Before fixing a failing CI test, explain the real trigger, its impact on users
+and what other checks miss. If the test only checks a low-risk detail, remove
+or narrow it. Never change the product just to make that test pass.
 
 `CI required` requires every selected lane to succeed. If GitHub confirms that
 no hosted Mac picked up the first job and no steps ran, CI can request one
@@ -150,6 +156,5 @@ use arbitrary sleeps, or a one-second mock polling default, as proof that a
 process or persistence operation has finished. Release blocked fixtures in
 `finally` so a useful assertion failure cannot deadlock cleanup.
 
-Remove low-risk checks without a replacement. For mixed cases, keep the
-assertions that detect consequential failures. In the change summary, name
-what moves to manual review and where each significant risk remains covered.
+When removing coverage, summarize what moves to manual review and where
+each significant risk remains covered.
