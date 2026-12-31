@@ -5,7 +5,10 @@ import sharp from "sharp"
 import { afterEach, describe, expect, it } from "vitest"
 import { createRolloutAssets } from "../../../src/core/rollout-assets.ts"
 import { createSessionId } from "../../../src/kernel/ids.ts"
-import { createReadDocumentTool } from "../../../src/runtime/tools/read-media.ts"
+import {
+  createReadDocumentTool,
+  createViewImageTool,
+} from "../../../src/runtime/tools/read-media.ts"
 import { readPdf } from "../../../src/runtime/tools/read-pdf.ts"
 import { finalizeToolOutput } from "../../../src/runtime/tools/result-output.ts"
 import { pdfFixture } from "./pdf-fixture.ts"
@@ -38,6 +41,17 @@ async function context(
     }),
   }
 }
+
+it("returns invalid_image for decodable SVG bytes with a PNG filename", async () => {
+  const ctx = await context()
+  await writeFile(
+    join(ctx.workspaceRoot, "icon.png"),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>',
+  )
+  await expect(
+    createViewImageTool().execute({ path: "icon.png" }, ctx),
+  ).resolves.toMatchObject({ ok: false, code: "invalid_image" })
+})
 
 const budget = { maxBytes: 10_000, maxLines: 100 }
 describe("PDF document reading", () => {

@@ -1,7 +1,10 @@
 import { hash } from "node:crypto"
 import { open } from "node:fs/promises"
 import { basename } from "node:path"
-import { inspectImageBytes } from "../../kernel/image-metadata.ts"
+import {
+  inspectImageBytes,
+  InvalidImageDataError,
+} from "../../kernel/image-metadata.ts"
 import { imageDecodeError } from "../models/prepare-model-image.ts"
 import { noToolApprovalRequired } from "./approval-requirements.ts"
 import { resolveReadPath } from "./path-policy.ts"
@@ -178,19 +181,24 @@ function createMediaTool(kind: "image" | "document", images = true): RuntimeTool
       } finally {
         await handle.close()
       }
-      if (kind === "document" && bytes.subarray(0, 5).toString() !== "%PDF-")
-        return failure(
-          "unsupported_document",
-          "read_document currently supports PDF files only.",
-        )
-      if (kind === "image") {
-        const error = await imageDecodeError(bytes)
-        if (error !== undefined)
-          return failure("invalid_image", `Unable to decode image: ${error}`)
-      }
-      if (kind === "document")
+      if (kind === "document") {
+        if (bytes.subarray(0, 5).toString() !== "%PDF-")
+          return failure(
+            "unsupported_document",
+            "read_document currently supports PDF files only.",
+          )
         return readDocument(bytes, path, { pages, format }, context)
-      const mediaType = inspectImageBytes(bytes).mediaType
+      }
+      let mediaType: ReturnType<typeof inspectImageBytes>["mediaType"]
+      try {
+        mediaType = inspectImageBytes(bytes).mediaType
+      } catch (error) {
+        if (!(error instanceof InvalidImageDataError)) throw error
+        return failure("invalid_image", error.message)
+      }
+      const decodeError = await imageDecodeError(bytes)
+      if (decodeError !== undefined)
+        return failure("invalid_image", `Unable to decode image: ${decodeError}`)
       const saved = await context.rolloutAssets.saveToolFile(
         context.rolloutId,
         context.toolCallId,
