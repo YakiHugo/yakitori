@@ -1,11 +1,9 @@
-import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
 import type {
   DirectEngineProtocol,
   EngineCapabilities,
   EngineCatalog,
   EngineEvent,
   EngineHistoryAccess,
-  EnginePromptCapabilities,
   EngineSendResult as SessionSendResult,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
@@ -67,13 +65,9 @@ export type { EngineCapabilities, EngineEvent }
 export type EngineInput = Readonly<{
   // Host-owned context sent to the engine separately from the authored input.
   sidePromptPrefix?: string
-  purpose?: "question_answer"
   requestId: string
   text: string
   content?: InputContent
-  modelSelection?: ModelSelection
-  metadata?: EventMetadata
-  parentInputId?: string
 }>
 
 // The host owns the queue. A direct send cannot return a queued receipt.
@@ -83,7 +77,6 @@ export type EnginePermissionResponse = Readonly<{
   requestId: string
   optionId: string
   turnId?: string
-  reason?: Readonly<{ kind: string; message?: string }>
 }>
 
 export class EngineSessionStateError extends Error {}
@@ -106,7 +99,6 @@ export interface EngineAdapter {
   readonly id: string
   readonly protocol?: DirectEngineProtocol
   readonly capabilities: EngineCapabilities
-  connect(): Promise<void>
   probeCatalog?(
     options?: Readonly<{ sweepModels?: boolean; cwd?: string }>,
   ): Promise<EngineCatalogProbeResult>
@@ -149,9 +141,6 @@ export interface EngineAdapter {
       cwd: string
     }>,
   ): Promise<EngineBinding>
-  promptCapabilities?(
-    binding: EngineBinding,
-  ): EnginePromptCapabilities | undefined
   hasParentHistoryTool?(binding: EngineBinding): boolean
   computerOffered?(appSessionId: string): boolean
   canSteer?(binding: EngineBinding): boolean
@@ -174,7 +163,6 @@ export interface EngineAdapter {
   cancel(
     binding: EngineBinding,
     turnId: string,
-    reason?: string,
   ): Promise<Readonly<{ status: "requested" | "not_running" }>>
   respondPermission(
     binding: EngineBinding,

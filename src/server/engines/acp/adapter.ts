@@ -128,7 +128,6 @@ export type AcpEngineOptions = AcpCommand & {
     environment: NodeJS.ProcessEnv,
   ) => (catalog: EngineCatalogObservation) => void
   onAuthenticationRequired?: () => void
-  initializeTimeoutMs?: number
   sessionTimeoutMs?: number
   configureTimeoutMs?: number
   readAttachment?: (source: AssetSource) => Promise<Buffer>
@@ -161,7 +160,6 @@ export class AcpEngine implements EngineAdapter {
       closing?: Promise<void>
     }
   >()
-  private connecting: Promise<void> | undefined
   private closed = false
   private sessions = new Map<string, Session>()
   private bindingRequests = new Map<string, Promise<EngineBinding>>()
@@ -183,15 +181,6 @@ export class AcpEngine implements EngineAdapter {
   }
   get capabilities(): EngineCapabilities {
     return this.negotiated
-  }
-
-  connect(): Promise<void> {
-    if (this.closed) return Promise.reject(new Error("ACP engine is closed"))
-    if (this.connecting) return this.connecting
-    this.connecting = this.withCatalogConnection(() => {}).finally(() => {
-      this.connecting = undefined
-    })
-    return this.connecting
   }
 
   listSessions({
@@ -246,10 +235,7 @@ export class AcpEngine implements EngineAdapter {
       this.options.cwd ?? process.cwd(),
     )
     try {
-      const { capabilities } = await initializeAcp(
-        connection,
-        this.options.initializeTimeoutMs,
-      )
+      const { capabilities } = await initializeAcp(connection)
       this.negotiated = capabilities
       return await use(connection, capabilities)
     } finally {
@@ -287,10 +273,7 @@ export class AcpEngine implements EngineAdapter {
             startup.push({ id: params.sessionId, update })
         },
       )
-      initialization = await initializeAcp(
-        connection,
-        this.options.initializeTimeoutMs,
-      )
+      initialization = await initializeAcp(connection)
       const result = object(
         await connection.request(
           "session/new",
@@ -596,7 +579,7 @@ export class AcpEngine implements EngineAdapter {
         supportsHttpMcp,
       } = await initializeAcp(
         connection,
-        this.options.initializeTimeoutMs,
+        undefined,
         this.options.elicit !== undefined,
       )
       this.negotiated = capabilities
@@ -1012,10 +995,6 @@ export class AcpEngine implements EngineAdapter {
     return this.requireSession(binding).parentHistoryAvailable === true
   }
 
-  promptCapabilities(binding: EngineBinding) {
-    return this.requireSession(binding).capabilities?.prompt
-  }
-
   async send(
     binding: EngineBinding,
     input: EngineInput,
@@ -1338,8 +1317,7 @@ export class AcpEngine implements EngineAdapter {
     try {
       const supportsClose = live
         ? session?.supportsClose
-        : (await initializeAcp(connection, this.options.initializeTimeoutMs))
-            .supportsSessionClose
+        : (await initializeAcp(connection)).supportsSessionClose
       if (!supportsClose) return false
       try {
         const result = await connection.request(

@@ -65,7 +65,6 @@ function testEngine(id = "test-external") {
       queue: false,
       subagents: false,
     },
-    async connect() {},
     async bind(input) {
       const { recordIntent, ...target } = input
       if (!target.engineSessionId) recordIntent?.()
