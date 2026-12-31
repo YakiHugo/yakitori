@@ -13,7 +13,10 @@ import {
   type EnvironmentSnapshot,
   renderEnvironmentContext,
 } from "./environment-context.ts"
-import type { NonInteractiveApprovalMode } from "../protocol/input-queue.ts"
+import type {
+  NonInteractiveApprovalMode,
+  TurnExecutionPolicy,
+} from "../protocol/input-queue.ts"
 import type { ResolvedStepConfiguration } from "./session-configuration.ts"
 import { getDelegationInstructions } from "./prompt-registry.ts"
 
@@ -53,7 +56,7 @@ export type WorldStateSection = Readonly<{
 
 export function buildWorldState(input: {
   readonly configuration: ResolvedStepConfiguration
-  readonly nonInteractiveApprovalMode?: NonInteractiveApprovalMode
+  readonly executionPolicy?: TurnExecutionPolicy
   readonly enabledToolNames?: ReadonlySet<string>
   readonly deferredToolNames?: ReadonlySet<string>
   readonly baseModelId?: string | undefined
@@ -82,7 +85,9 @@ export function buildWorldState(input: {
             ),
           ]),
       permissionSection(
-        input.nonInteractiveApprovalMode ?? input.configuration.approvalPolicy,
+        input.executionPolicy?.automationAccess === "web"
+          ? "automation-web"
+          : input.executionPolicy?.approvalMode ?? input.configuration.approvalPolicy,
       ),
       toolInstructionsSection(
         input.enabledToolNames ?? new Set(input.configuration.enabledTools),
@@ -99,7 +104,8 @@ export function buildWorldState(input: {
 function permissionSection(
   policy:
     | ResolvedStepConfiguration["approvalPolicy"]
-    | NonInteractiveApprovalMode,
+    | NonInteractiveApprovalMode
+    | "automation-web",
 ): WorldStateSection {
   return createWorldStateSection({
     id: WorldStateSectionId.Permissions,
@@ -112,9 +118,11 @@ function permissionSection(
           ? "Non-interactive read-only run: there is no user present to approve actions or answer questions. File modifications, shell commands, network fetches (including web and X searches), browser actions, desktop control, and non-read-only MCP tools are denied. Complete what you can with read-only tools and state any blocker clearly."
           : policy === "noninteractive-auto"
             ? "Non-interactive automated run: there is no user present to answer questions. File changes, network fetches (including web and X searches), and shell commands are automatically approved (subject to safety guards); desktop control, browser actions, model source changes, and non-read-only MCP tools are denied. Do not ask the user questions; make reasonable assumptions and state them."
-            : policy === "always_approve"
-              ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
-              : "File changes and network fetches (including web and X searches) are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
+            : policy === "automation-web"
+              ? "This unattended automation grants access only to web_search. No other network access, tools or approvals are available. Do not include private information in search queries."
+              : policy === "always_approve"
+                ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
+                : "File changes and network fetches (including web and X searches) are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
       return [
         createWorldStateFragment(
           WorldStateSectionId.Permissions,
@@ -199,10 +207,10 @@ function toolInstructionsSection(
       ? "Omit yield_time_ms on exec_command when you need the result next. It waits up to 10s and returns on exit. Use 250 ms to start a server or continue independent work. If you get a session_id, use write_stdin with a bounded wait to observe completion. There are no automatic completion reminders."
       : "",
     names.has("web_fetch")
-      ? "Use web_fetch to read a specific HTTP(S) URL; follow cross-origin redirects with a new call."
+      ? "When permitted, use web_fetch to read a specific HTTP(S) URL. Follow cross-origin redirects with a new call."
       : "",
     names.has("web_search")
-      ? "Use web_search for current information; read result pages with available URL-reading tools."
+      ? "When permitted, use web_search for current information. Read result pages with available URL-reading tools."
       : "",
     names.has("create_visualization")
       ? "Use create_visualization directly for interactive comparisons, prototypes or parameter exploration in an answer. Prefer prose for simple questions and Mermaid for static diagrams. Label mock data. Use responsive, theme-aware HTML with accessible controls and <canvas data-chartjs> for offline Chart.js charts. Explain the result in ordinary text for readers without an interactive view. Copy each returned anchor once as its own paragraph in the final answer. Acceptance does not confirm rendering or execution."

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { createUserInput } from "../../src/core/user-input.ts"
 import type { AutomationDraft } from "../../src/protocol/automation.ts"
 import type { StreamFn } from "../../src/runtime/index.ts"
@@ -139,6 +139,65 @@ it("preserves skipped and caught-up occurrences across a restart without replayi
     await expect.poll(() => tools.at(-1)).toContain("exec_command")
     expect(tools.at(-1)).not.toContain("manage_automation")
   } finally {
+    await app.close()
+    await env.cleanup()
+  }
+})
+
+it("permits an explicitly granted web search without exposing other automation tools", async () => {
+  const tools: string[][] = []
+  let answer = ""
+  const env = await fixture(async function* (request) {
+    tools.push((request.tools ?? []).map((tool) => tool.name))
+    if (tools.length === 1) {
+      yield {
+        type: "response",
+        response: {
+          stopReason: "tool_use",
+          content: [
+            {
+              type: "tool_call",
+              id: "search_1",
+              name: "web_search",
+              input: { query: "release notes" },
+            },
+          ],
+        },
+      }
+      return
+    }
+    answer = JSON.stringify(request.messages.find((m) => m.role === "tool"))
+    yield {
+      type: "response",
+      response: {
+        stopReason: "end_turn",
+        content: [{ type: "text", text: "Done" }],
+      },
+    }
+  })
+  const app = await env.open()
+  try {
+    vi.stubEnv("EXA_API_KEY", "fixture")
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: "fixture digest" }] },
+      }),
+    )
+    const plans = app.handlers.automations
+    if (!plans) throw new Error("Missing automations")
+    const at = Date.now() + 60_000
+    await plans.change({
+      action: "create",
+      draft: { ...draft, access: "web", trigger: { kind: "once", at } },
+    })
+    await plans.tick(at)
+    await expect.poll(() => plans.read().runs[0]?.status).toBe("completed")
+    expect(tools[0]).toEqual(["web_search"])
+    expect(answer).toContain("fixture digest")
+  } finally {
+    vi.unstubAllEnvs()
     await app.close()
     await env.cleanup()
   }
