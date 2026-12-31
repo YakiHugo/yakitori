@@ -1021,9 +1021,9 @@ describe("external ACP v1 process boundary", () => {
         cwd: "/tmp",
       }),
     ).rejects.toThrow("no session resume/load")
-    await expect(engine("v2").connect()).rejects.toThrow(
-      "does not support ACP v1",
-    )
+    await expect(
+      engine("v2").bind({ appSessionId: "v2", cwd: "/tmp" }),
+    ).rejects.toThrow("does not support ACP v1")
   })
 
   it("rejects callbacks it did not advertise", async () => {
@@ -1457,7 +1457,6 @@ describe("external ACP v1 process boundary", () => {
     const rejected = expect(binding).rejects.toThrow(/closed/)
     await adapter.close()
     await rejected
-    await expect(adapter.connect()).rejects.toThrow("closed")
     await expect(
       adapter.bind({ appSessionId: "new", cwd: "/tmp" }),
     ).rejects.toThrow("closed")
