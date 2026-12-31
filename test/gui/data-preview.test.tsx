@@ -1,9 +1,83 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
 import { DataPreview } from "../../src/gui/components/data-preview.tsx"
 
 afterEach(cleanup)
+
+it("keeps the last loaded row and column reachable together without mounting the entire table", () => {
+  const headers = Array.from({ length: 85 }, (_, index) => `key${index}`).join(
+    ",",
+  )
+  const emptyFields = ",".repeat(84)
+  const content = `${headers}\n${`${emptyFields}zero\n`.repeat(510)}${emptyFields}penultimate\n`
+  const { rerender } = render(
+    <DataPreview kind="csv" content={content} truncated />,
+  )
+  const table = screen.getByRole("table")
+  expect(table.querySelectorAll("td").length).toBeLessThan(2_000)
+  fireEvent.click(screen.getByRole("button", { name: "Last rows" }))
+  fireEvent.click(screen.getByRole("button", { name: "Last columns" }))
+  expect(table.textContent).toContain("penultimate")
+  rerender(
+    <DataPreview
+      kind="csv"
+      content={`${content}${emptyFields}last`}
+      truncated={false}
+    />,
+  )
+  expect(screen.getByText("key84")).toBeTruthy()
+  expect(screen.getByText("last").closest("tr")?.textContent).toContain("512")
+})
+
+it("waits for the end of a quoted TSV record across physical pages", () => {
+  const content =
+    '\ufeffid\tnote\r\n1\t"comma, tab\tand ""quotes"""\r\n2\t"multi\n'
+  const { rerender } = render(
+    <DataPreview kind="tsv" content={content} truncated />,
+  )
+  expect(screen.getByRole("table").textContent).toContain(
+    'comma, tab\tand "quotes"',
+  )
+  expect(screen.getByRole("table").textContent).not.toContain("multi")
+  rerender(
+    <DataPreview
+      kind="tsv"
+      content={`${content}line"\n3\tdone`}
+      truncated={false}
+    />,
+  )
+  expect(screen.getByRole("table").textContent).toContain("multi\nline")
+  expect(screen.getByText("done")).toBeTruthy()
+})
+
+it("keeps JSON Lines aligned by key across bad lines and defers the partial tail", () => {
+  const content = [
+    '{"name":"Ada","count":1}',
+    '{"name":"cut…[line truncated]…off"}',
+    "broken",
+    '{"count":2,"name":"Lin","meta":{"ok":true}}',
+    '{"name":"tail',
+  ].join("\n")
+  const { rerender } = render(
+    <DataPreview kind="jsonl" content={content} truncated />,
+  )
+  const table = screen.getByRole("table")
+  const row = screen.getByText("Lin").closest("tr")
+  expect(Array.from(row?.cells ?? [], (cell) => cell.textContent)).toEqual([
+    "4",
+    "Lin",
+    "2",
+    '{"ok":true}',
+  ])
+  expect(table.textContent).toContain("broken")
+  expect(table.textContent).toContain('{"name":"cut…[line truncated]…off"}')
+  expect(table.textContent).not.toContain("tail")
+  rerender(
+    <DataPreview kind="jsonl" content={`${content}"}`} truncated={false} />,
+  )
+  expect(screen.getByText("tail")).toBeTruthy()
+})
 
 it("surfaces malformed records and keeps only preceding valid rows in the table", () => {
   render(
