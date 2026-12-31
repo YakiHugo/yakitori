@@ -278,14 +278,31 @@ export function createEditFileTool(
               plan.target.displayPath,
             )
           }
-          const written = await locked.write(plan.target.absolutePath, {
-            workspaceRoot: context.workspaceRoot,
-            path: plan.requestedPath,
-            content: plan.content,
-            expectedSha256: plan.expectedSha256,
-            maxBytes,
-            createParentDirectories: plan.expectedSha256 === null,
-          })
+          let written: Awaited<ReturnType<typeof locked.write>>
+          try {
+            written = await locked.write(plan.target.absolutePath, {
+              workspaceRoot: context.workspaceRoot,
+              path: plan.requestedPath,
+              content: plan.content,
+              expectedSha256: plan.expectedSha256,
+              maxBytes,
+              createParentDirectories: plan.expectedSha256 === null,
+              ...(plan.aliases.size > 1
+                ? {
+                    validateTarget: validateEditAliases(
+                      context.workspaceRoot,
+                      plan,
+                    ),
+                  }
+                : {}),
+            })
+          } catch (error) {
+            if (!(error instanceof EditAliasChangedError)) throw error
+            return failureWithProgress(
+              editFailure("path_changed", error.message),
+              error.path,
+            )
+          }
           if (!written.ok) {
             const failure =
               written.code === "file_exists" && plan.expectedSha256 === null
@@ -404,6 +421,28 @@ type EditPlan = {
   expectedSha256: string | null
   edits: JsonObject[]
   aliases: Set<string>
+}
+
+class EditAliasChangedError extends Error {
+  readonly path: string
+
+  constructor(path: string) {
+    super(`The target of ${path} changed while preparing the edit.`)
+    this.path = path
+  }
+}
+
+// The writer rechecks the first path. A merged edit must still refer to the
+// same file through every other spelling, including after the write is staged.
+function validateEditAliases(workspaceRoot: string, plan: EditPlan) {
+  return async (absolutePath: string) => {
+    for (const path of plan.aliases) {
+      if (path === plan.target.requestedDisplayPath) continue
+      const current = await resolveWritePath(workspaceRoot, path, true)
+      if (!current.ok || current.absolutePath !== absolutePath)
+        throw new EditAliasChangedError(path)
+    }
+  }
 }
 
 function parseEdits(
