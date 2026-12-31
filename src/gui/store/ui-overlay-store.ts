@@ -5,6 +5,7 @@ export type ExtensionsTab = "skills" | "mcp" | "hooks"
 export type SettingsSection =
   | "general"
   | "runtime"
+  | "memory"
   | "computer"
   | "engines"
   | "notifications"
