@@ -8,6 +8,7 @@ import {
   Cpu,
   Layers,
   MessageCircle,
+  Mic,
   Monitor,
   MonitorCog,
   Server,
@@ -30,6 +31,7 @@ import {
 } from "./settings-panel.tsx"
 import { SubscriptionsSection } from "./subscription-panel.tsx"
 import { UsageSection } from "./usage-section.tsx"
+import { VoiceSettingsSection } from "./voice-settings.tsx"
 import { WeixinSettings } from "./weixin-settings.tsx"
 
 type SectionItem = Readonly<{
@@ -48,6 +50,7 @@ const sectionGroups: readonly SectionGroup[] = [
     label: "Preferences",
     items: [
       { id: "general", label: "General", icon: Monitor },
+      { id: "voice", label: "Voice", icon: Mic },
       { id: "notifications", label: "Notifications", icon: Bell },
     ],
   },
@@ -79,6 +82,7 @@ const sections = sectionGroups.flatMap((group) => group.items)
 
 const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
+  voice: "Voice settings",
   runtime: "Runtime settings",
   engines: "Engine settings",
   computer: "Computer Use settings",
@@ -190,6 +194,8 @@ export function SettingsPage() {
                 <EngineSettings />
               ) : section === "computer" ? (
                 <ComputerSettings />
+              ) : section === "voice" ? (
+                <VoiceSettingsSection />
               ) : section === "notifications" ? (
                 <NotificationSettingsSection />
               ) : section === "subscriptions" ? (

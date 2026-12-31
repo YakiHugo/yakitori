@@ -11,6 +11,7 @@ import {
   useDictation,
 } from "../hooks/use-dictation.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { DictationBar, DictationButton } from "./dictation-bar.tsx"
 
 export function ExcerptCommentEditor({
@@ -90,7 +91,11 @@ export function ExcerptCommentEditor({
       }
     },
   })
-  const dictation = useDictation(editor, surface, false)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const cwd = useSessionStore(
+    (state) => state.selectedSession?.workingDirectory,
+  )
+  const dictation = useDictation(editor, surface, false, { apiBase, cwd })
   const dictating = dictation.phase !== undefined
   useLayoutEffect(() => {
     const field = input.current

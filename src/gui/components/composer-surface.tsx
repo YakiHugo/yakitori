@@ -265,7 +265,10 @@ export function ComposerSurface({
   const [importsPending, setImportsPending] = useState(false)
   const surfaceRef = useRef<HTMLElement>(null)
   const dictationDisabled = sending || importsPending || readingAttachments
-  const dictation = useDictation(editorRef, surfaceRef, dictationDisabled)
+  const dictation = useDictation(editorRef, surfaceRef, dictationDisabled, {
+    apiBase,
+    cwd: fileSearchRoot,
+  })
   const dictating = dictation.phase !== undefined
   const contextPanelRef = useRef<HTMLDivElement>(null)
   const addContextRef = useRef<HTMLButtonElement>(null)

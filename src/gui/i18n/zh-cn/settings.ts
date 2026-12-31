@@ -1061,4 +1061,62 @@ export const zhCNSettings = {
   "Working directory: {0}": "工作目录：{0}",
   "Source: {0}": "来源：{0}",
   "{0} (~{1} tokens)": "{0}（约 {1} 个 Token）",
+  Voice: "语音",
+  "Voice settings": "语音设置",
+  "Recognition engine": "识别引擎",
+  "Apple Speech (macOS)": "Apple 语音识别 (macOS)",
+  "Local offline model (GGUF)": "本地离线模型 (GGUF)",
+  "Configured provider (Codex / OpenAI / Qwen / Gemini)":
+    "已配置的服务商 (Codex / OpenAI / Qwen / Gemini)",
+  "Custom endpoint / Local app": "自定义接口 / 本地应用",
+  "Local models": "本地模型",
+  "Apple Metal": "Apple Metal",
+  CPU: "CPU",
+  "Runtime unavailable": "运行时不可用",
+  "Unload from memory": "从内存卸载",
+  "Unloading…": "正在卸载…",
+  "Local offline transcription runtime is unavailable in this environment.":
+    "当前环境中本地离线转写运行时不可用。",
+  "Download mirror": "下载镜像",
+  "Choose where model weights are downloaded from.": "选择模型权重的下载源。",
+  "Auto (fastest)": "自动（最快）",
+  "Loading speech status…": "正在加载语音状态…",
+  "Could not load speech status.": "无法加载语音状态。",
+  Recommended: "推荐",
+  Loaded: "已加载",
+  Use: "使用",
+  Download: "下载",
+  "Verifying download…": "正在校验下载…",
+  "Downloading… {0}%": "正在下载… {0}%",
+  "Provider transcription": "服务商转写",
+  "Transcription model": "转写模型",
+  "Auto (first available)": "自动（首个可用）",
+  "No transcription models are available yet. Connect a Codex subscription, OpenAI, Qwen (DashScope), or Gemini account in Providers & accounts.":
+    "暂无可用的转写模型。请在「服务商与账号」中连接 Codex 订阅、OpenAI、通义千问 (DashScope) 或 Gemini 账号。",
+  "Custom endpoint": "自定义接口",
+  "Hex detected (running)": "检测到 Hex（运行中）",
+  "Hex detected": "检测到 Hex",
+  "Use Hex": "使用 Hex",
+  "Endpoint URL": "接口地址",
+  "OpenAI-compatible audio transcription endpoint.":
+    "兼容 OpenAI 的音频转写接口地址。",
+  "Model name (optional)": "模型名称（可选）",
+  "Sent as the model field in multipart transcription requests.":
+    "作为音频转写请求中的 model 字段发送。",
+  "Cleanup & dictionary": "润色与词典",
+  "Clean up transcripts": "自动润色转写文本",
+  "Remove filler words (um, uh, 呃), fix punctuation, and apply spoken self-corrections using a configured chat model.":
+    "使用已配置的对话模型去除口头禅（如 um、uh、呃）、修正标点，并处理口语中的自我纠正。",
+  "Cleanup model": "润色模型",
+  "Custom dictionary": "自定义词典",
+  "One term per line, or use wrong => right to fix recurring misrecognitions (for example, Yagitory => Yakitori).":
+    "每行一个词条，或使用 错误词 => 正确词 修正固定误识别（例如 Yagitory => Yakitori）。",
+  "Best balance for Chinese, English, and mixed code-switching":
+    "中英文及中英混说综合体验最均衡",
+  "Strong Mandarin and Asian multilingual recognition":
+    "普通话与亚洲多语种识别准确率高",
+  "Lightweight and fastest local Chinese/English model":
+    "体积极小、速度最快的本地中英文模型",
+  "Highest accuracy for Chinese and English": "中英文识别准确率最高（体积较大）",
+  "Broad multilingual Whisper turbo model": "通用多语种 Whisper Turbo 模型",
 } as const
