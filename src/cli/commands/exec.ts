@@ -17,6 +17,7 @@ import {
   MAX_EXEC_TIMEOUT_MS,
   type NonInteractiveApprovalMode,
 } from "../../protocol/input-queue.ts"
+import type { LiveAssistantDelta } from "../../protocol/live-events.ts"
 import type { SessionTurnSummary } from "../../protocol/session-turns.ts"
 import { completedAnswer } from "../../shared/completed-answer.ts"
 import {
@@ -248,6 +249,7 @@ async function executeTurnAndWait(input: {
 }): Promise<number> {
   const { connection, sessionId, requestId } = input
   const bufferedEvents: AppSessionEventEnvelope[] = []
+  const beforeAck: (AppSessionEventEnvelope | LiveAssistantDelta)[] = []
   let targetRolloutId: string | undefined
   let targetTurnId: string | undefined
   let submitted = false
@@ -270,9 +272,35 @@ async function executeTurnAndWait(input: {
     | Readonly<{ kind: "signal"; signal: NodeJS.Signals }>
   >()
 
-  const checkEvent = (event: AppSessionEventEnvelope): void => {
+  const checkEvent = (
+    event: AppSessionEventEnvelope | LiveAssistantDelta,
+  ): void => {
+    if (!submitted || finished) return
+    if (targetTurnId === undefined) {
+      beforeAck.push(event)
+      return
+    }
+    if (event.type === "assistant.delta") {
+      if (event.turnId === targetTurnId) {
+        void input
+          .emitLine({
+            type: "delta",
+            sessionId: event.sessionId,
+            turnId: event.turnId,
+            delta: event.delta,
+          })
+          .catch(() => {})
+      }
+      return
+    }
+    if (
+      event.type === "input.admitted"
+        ? event.data.requestId !== requestId
+        : !("turnId" in event.data) || event.data.turnId !== targetTurnId
+    )
+      return
     bufferedEvents.push(event)
-    if (input.outputMode === "jsonl" && targetTurnId !== undefined) {
+    if (input.outputMode === "jsonl") {
       void input
         .emitLine({
           type: "event",
@@ -283,24 +311,16 @@ async function executeTurnAndWait(input: {
         })
         .catch(() => {})
     }
-    if (
-      event.type === "turn.completed" &&
-      targetTurnId !== undefined &&
-      event.data.turnId === targetTurnId
-    ) {
-      if (!finished) {
-        finished = true
-        settled.resolve({
-          kind: "completed",
-          turnId: targetTurnId,
-          rolloutId: targetRolloutId ?? "",
-          outcome: event.data.outcome,
-          ...(event.data.usage === undefined
-            ? {}
-            : { usage: event.data.usage }),
-          events: [...bufferedEvents],
-        })
-      }
+    if (event.type === "turn.completed") {
+      finished = true
+      settled.resolve({
+        kind: "completed",
+        turnId: targetTurnId,
+        rolloutId: targetRolloutId ?? "",
+        outcome: event.data.outcome,
+        ...(event.data.usage === undefined ? {} : { usage: event.data.usage }),
+        events: bufferedEvents,
+      })
     }
   }
 
@@ -321,21 +341,8 @@ async function executeTurnAndWait(input: {
     },
     onEvent: checkEvent,
     onTransient(event) {
-      if (
-        input.outputMode === "jsonl" &&
-        targetTurnId !== undefined &&
-        event.type === "assistant.delta" &&
-        event.turnId === targetTurnId
-      ) {
-        void input
-          .emitLine({
-            type: "delta",
-            sessionId: event.sessionId,
-            turnId: event.turnId,
-            delta: event.delta,
-          })
-          .catch(() => {})
-      }
+      if (input.outputMode === "jsonl" && event.type === "assistant.delta")
+        checkEvent(event)
     },
     onReady() {
       streamReady.resolve()
@@ -442,28 +449,9 @@ async function executeTurnAndWait(input: {
     targetRolloutId = execResponse.rolloutId
     targetTurnId = execResponse.turnId
 
-    // The turn could have already completed before the RPC acknowledgement returned.
-    const alreadyCompleted = bufferedEvents.find(
-      (event) =>
-        event.type === "turn.completed" && event.data.turnId === targetTurnId,
-    )
-    if (
-      alreadyCompleted !== undefined &&
-      alreadyCompleted.type === "turn.completed" &&
-      !finished
-    ) {
-      finished = true
-      settled.resolve({
-        kind: "completed",
-        turnId: targetTurnId,
-        rolloutId: targetRolloutId,
-        outcome: alreadyCompleted.data.outcome,
-        ...(alreadyCompleted.data.usage === undefined
-          ? {}
-          : { usage: alreadyCompleted.data.usage }),
-        events: [...bufferedEvents],
-      })
-    }
+    // The subscription can deliver even the terminal event before the RPC reply.
+    for (const event of beforeAck) checkEvent(event)
+    beforeAck.length = 0
 
     const resolution = await settled.promise
 
@@ -732,10 +720,7 @@ async function tryRecoverTurnOutcome(input: {
       limit: 5,
     })
     if (turns.view !== "summary") return undefined
-    if (
-      input.rolloutId !== undefined &&
-      turns.rolloutId !== input.rolloutId
-    ) {
+    if (input.rolloutId !== undefined && turns.rolloutId !== input.rolloutId) {
       return undefined
     }
     const turn: SessionTurnSummary | undefined = turns.turns.find(
@@ -937,12 +922,17 @@ function mapExecRpcError(error: unknown): CliError {
       "details" in error.data &&
       typeof (error.data as { details?: unknown }).details === "object" &&
       (error.data as { details?: unknown }).details !== null
-        ? ((error.data as { details: Record<string, unknown> }).details)
+        ? (error.data as { details: Record<string, unknown> }).details
         : undefined
     const reason =
       typeof details?.reason === "string" ? details.reason : undefined
     if (reason === "unsupported_engine") {
-      return new CliError(error.message, EXIT_FAILED, "unsupported_engine", error)
+      return new CliError(
+        error.message,
+        EXIT_FAILED,
+        "unsupported_engine",
+        error,
+      )
     }
     if (reason === "session_busy") {
       return new CliError(error.message, EXIT_FAILED, "session_busy", error)
