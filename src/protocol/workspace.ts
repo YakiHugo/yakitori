@@ -18,12 +18,6 @@ export type WorkspaceReadResponse = {
   binary: boolean
 }
 
-export type WorkspaceReadMediaResponse = Readonly<{
-  path: string
-  mimeType: string
-  base64: string
-}>
-
 export type WorkspaceReadHtmlResponse = Readonly<{
   content: string
   /** Only for rendering. Copy and edit always use the original file. */

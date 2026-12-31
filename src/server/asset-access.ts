@@ -9,21 +9,31 @@ import {
   resolve,
   sep,
 } from "node:path"
-import type { Readable } from "node:stream"
+import { Readable } from "node:stream"
 import {
-  inspectImageBytes,
   InvalidImageDataError,
+  inspectImageBytes,
 } from "../kernel/image-metadata.ts"
+import { videoContainer } from "../kernel/video-container.ts"
 import type {
   AssetCreateUrlResponse,
   AssetResource,
 } from "../protocol/asset-access.ts"
+import {
+  workspaceImageMime,
+  workspaceMediaMime,
+} from "../shared/workspace-media.ts"
 
 export const ASSET_API_PREFIX = "/api/assets"
 
 // Bound single-image reads and in-memory opaque grant tracking so a burst of
 // chat images or a hostile file cannot exhaust memory or file descriptors.
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024
+// PDF.js reserves a typed array for the entire document even in range mode.
+// Cap that buffer at the cost of one 32-megapixel RGBA image.
+const MAX_DOCUMENT_BYTES = 128 * 1024 * 1024
+// Same decoded-pixel ceiling as T3's fallback image worker (a8f9f9d06).
+const MAX_TIFF_PIXELS = 32_000_000
 const IMAGE_HEADER_PROBE_BYTES = 64 * 1024
 const DEFAULT_GRANT_TTL_MS = 60 * 60 * 1000
 const MAX_ACTIVE_GRANTS = 2_048
@@ -69,12 +79,15 @@ export type AssetAccessService = Readonly<{
     readonly token: string
     readonly filename: string
     readonly ifNoneMatch?: string | undefined
+    readonly selectRange?: (
+      size: number,
+    ) => { start: number; end: number } | undefined
   }): Promise<ResolvedAssetHttpResponse | undefined>
   revokeAll(): void
 }>
 
 export type AssetAccessOptions = Readonly<{
-  /** Internal application paths (state, config, credentials) denied to image reads. */
+  /** Internal application paths (state, config, credentials) denied to asset reads. */
   internalRoots?: readonly string[]
   /** Expected directory under the canonical store, derived from server metadata. */
   resolveSessionFilesRoot?(sessionId: string): Promise<string | undefined>
@@ -91,23 +104,38 @@ type IssuedAssetGrant = Readonly<{
   imageSessionId: string | undefined
   basename: string
   mimeType: string
+  maxBytes: number
   device: bigint
   inode: bigint
   revision: string
   expiresAt: number
 }>
 
-type InspectedImage = Readonly<{
+type InspectedAsset = Readonly<{
   mimeType: string
   width?: number | undefined
   height?: number | undefined
 }>
 
-type OpenedImageFile = Readonly<{
+type OpenedAssetFile = Readonly<{
   handle: FileHandle
   info: BigIntStats
   revision: string
 }>
+
+function assetByteLimit(resource: AssetResource, mimeType: string): number {
+  // Audio and video only need offsets representable by Node's seek API.
+  if (resource.kind === "workspace-media") return Number.MAX_SAFE_INTEGER
+  // Preserve the smaller conversation budget. SVG validation and TIFF
+  // conversion can also read the entire input into server memory.
+  if (
+    resource.kind === "conversation-image" ||
+    mimeType === "image/svg+xml" ||
+    mimeType === "image/tiff"
+  )
+    return MAX_IMAGE_BYTES
+  return MAX_DOCUMENT_BYTES
+}
 
 export function createAssetAccess(
   options: AssetAccessOptions = {},
@@ -168,23 +196,20 @@ export function createAssetAccess(
 
   return {
     async createUrl(resource: AssetResource): Promise<AssetCreateUrlResponse> {
-      const target = await resolveImagePath(
+      const target = await resolveAssetPath(
         resource,
         allowExternalConversationImages,
       )
       const imageSessionId =
         resource.kind === "conversation-image" ? resource.sessionId : undefined
       if (!(await canReadPath(target.canonicalPath, imageSessionId))) {
-        throw new AssetAccessError("Image path is not allowed.", "forbidden")
+        throw new AssetAccessError("Asset path is not allowed.", "forbidden")
       }
-      const opened = await openVerifiedImageFile(target.canonicalPath)
-      let inspected: InspectedImage
+      const maxBytes = assetByteLimit(resource, target.mimeType)
+      const opened = await openVerifiedAssetFile({ ...target, maxBytes })
+      let inspected: InspectedAsset
       try {
-        inspected = await inspectOpenedImage(
-          opened.handle,
-          opened.info.size,
-          target.mimeType,
-        )
+        inspected = await inspectOpenedAsset(opened, target.mimeType)
       } finally {
         await opened.handle.close()
       }
@@ -199,6 +224,7 @@ export function createAssetAccess(
         imageSessionId,
         basename: fileBasename,
         mimeType: inspected.mimeType,
+        maxBytes,
         device: opened.info.dev,
         inode: opened.info.ino,
         revision: opened.revision,
@@ -207,7 +233,7 @@ export function createAssetAccess(
       return {
         url: `${ASSET_API_PREFIX}/${token}/${encodeURIComponent(fileBasename)}`,
         expiresAt,
-        mimeType: inspected.mimeType,
+        mimeType: responseMime(inspected.mimeType),
         revision: opened.revision,
         ...(inspected.width === undefined ? {} : { width: inspected.width }),
         ...(inspected.height === undefined ? {} : { height: inspected.height }),
@@ -228,45 +254,63 @@ export function createAssetAccess(
         return undefined
       }
 
-      let opened: OpenedImageFile
+      let opened: OpenedAssetFile
       try {
-        opened = await openVerifiedImageFile(grant.canonicalPath, {
-          device: grant.device,
-          inode: grant.inode,
-        })
+        opened = await openVerifiedAssetFile(grant)
       } catch {
         return undefined
       }
 
       let handedOff = false
       try {
-        await inspectOpenedImage(
-          opened.handle,
-          opened.info.size,
-          grant.mimeType,
-        )
+        const image = grant.mimeType.startsWith("image/")
+        // Each seek must read the same revision, including after in-place edits.
+        if (!image && opened.revision !== grant.revision) return undefined
+        await inspectOpenedAsset(opened, grant.mimeType)
+        const mimeType = responseMime(grant.mimeType)
         const etag = `W/"${opened.revision}"`
         const cacheControl = "private, no-store"
         const contentSecurityPolicy = "sandbox; default-src 'none'"
         if (matchesIfNoneMatch(input.ifNoneMatch, etag)) {
           return {
             kind: "not_modified",
-            mimeType: grant.mimeType,
+            mimeType,
             etag,
             cacheControl,
             contentSecurityPolicy,
           }
         }
         const size = Number(opened.info.size)
+        if (grant.mimeType === "image/tiff") {
+          // Chromium cannot display TIFF. Decode just the first page from the
+          // verified handle, never by reopening a renderer-supplied path.
+          const { default: sharp } = await import("sharp")
+          const bytes = await readBytesFromStart(opened.handle, size)
+          if (!matchesImageHeader(bytes, grant.mimeType)) return undefined
+          const png = await sharp(bytes, { limitInputPixels: MAX_TIFF_PIXELS })
+            .autoOrient()
+            .png()
+            .toBuffer()
+          return {
+            kind: "stream",
+            mimeType,
+            size: png.length,
+            etag,
+            cacheControl,
+            contentSecurityPolicy,
+            stream: Readable.from([png]),
+          }
+        }
+        const range = image ? undefined : input.selectRange?.(size)
         const stream = opened.handle.createReadStream({
-          start: 0,
-          end: size - 1,
+          start: range?.start ?? 0,
+          end: range?.end ?? size - 1,
           autoClose: true,
         })
         handedOff = true
         return {
           kind: "stream",
-          mimeType: grant.mimeType,
+          mimeType,
           size,
           etag,
           cacheControl,
@@ -286,12 +330,25 @@ export function createAssetAccess(
   }
 }
 
-async function resolveImagePath(
+function responseMime(mimeType: string): string {
+  return mimeType === "image/tiff" ? "image/png" : mimeType
+}
+
+async function resolveAssetPath(
   resource: AssetResource,
   allowExternalConversationImages: boolean,
 ): Promise<Readonly<{ canonicalPath: string; mimeType: string }>> {
-  if (resource.kind === "workspace-image") {
-    return resolveWorkspaceImagePath(resource.cwd, resource.path)
+  if (resource.kind !== "conversation-image") {
+    return resolveWorkspaceAssetPath(
+      resource.cwd,
+      resource.path,
+      resource.kind === "workspace-image"
+        ? workspaceImageMime
+        : resource.kind === "workspace-media"
+          ? workspaceMediaMime
+          : (extension) =>
+              extension === ".pdf" ? "application/pdf" : undefined,
+    )
   }
   const rawPath = resource.path
   if (!rawPath || rawPath.includes("\0") || isNetworkOrDevicePath(rawPath)) {
@@ -304,7 +361,7 @@ async function resolveImagePath(
         "invalid_input",
       )
     }
-    return resolveWorkspaceImagePath(resource.cwd, rawPath)
+    return resolveWorkspaceAssetPath(resource.cwd, rawPath)
   }
   if (hasGitSegment(rawPath) || isPosixDevicePath(rawPath)) {
     throw new AssetAccessError("Image path is not allowed.", "forbidden")
@@ -326,7 +383,7 @@ async function resolveImagePath(
           "invalid_input",
         )
       }
-      return resolveWorkspaceImagePath(resource.cwd, rel)
+      return resolveWorkspaceAssetPath(resource.cwd, rel)
     }
   }
   if (!allowExternalConversationImages) {
@@ -365,9 +422,10 @@ async function resolveImagePath(
   return { canonicalPath, mimeType: canonicalMime }
 }
 
-async function resolveWorkspaceImagePath(
+async function resolveWorkspaceAssetPath(
   cwd: string,
   path: string,
+  mimeFromExtension = imageMimeFromExtension,
 ): Promise<Readonly<{ canonicalPath: string; mimeType: string }>> {
   if (
     !path ||
@@ -380,10 +438,10 @@ async function resolveWorkspaceImagePath(
       "invalid_input",
     )
   }
-  const expectedMime = imageMimeFromExtension(extname(path).toLowerCase())
+  const expectedMime = mimeFromExtension(extname(path).toLowerCase())
   if (expectedMime === undefined) {
     throw new AssetAccessError(
-      "Only PNG, JPEG, WebP, GIF, and SVG images can be previewed.",
+      "Unsupported workspace asset type.",
       "invalid_input",
     )
   }
@@ -408,12 +466,10 @@ async function resolveWorkspaceImagePath(
       "forbidden",
     )
   }
-  const canonicalMime = imageMimeFromExtension(
-    extname(canonicalPath).toLowerCase(),
-  )
+  const canonicalMime = mimeFromExtension(extname(canonicalPath).toLowerCase())
   if (canonicalMime !== expectedMime) {
     throw new AssetAccessError(
-      "Only PNG, JPEG, WebP, GIF, and SVG images can be previewed.",
+      "Workspace asset type does not match its target.",
       "invalid_input",
     )
   }
@@ -435,29 +491,30 @@ async function resolveWorkspaceRoot(cwd: string): Promise<string> {
   return canonical
 }
 
-async function openVerifiedImageFile(
-  canonicalPath: string,
-  expectedIdentity?: Readonly<{ device: bigint; inode: bigint }>,
-): Promise<OpenedImageFile> {
+async function openVerifiedAssetFile(
+  target:
+    | Readonly<{ canonicalPath: string; maxBytes: number }>
+    | IssuedAssetGrant,
+): Promise<OpenedAssetFile> {
+  const { canonicalPath, maxBytes } = target
   const before = await lstatOrThrow(canonicalPath)
   if (!before.isFile()) {
     throw new AssetAccessError(
-      "Only regular image files can be previewed.",
+      "Only regular files can be previewed.",
       "forbidden",
     )
   }
-  if (before.size <= 0n || before.size > BigInt(MAX_IMAGE_BYTES)) {
+  if (before.size <= 0n || before.size > maxBytes) {
     throw new AssetAccessError(
-      `Image must be between 1 and ${MAX_IMAGE_BYTES} bytes.`,
+      "File is empty or exceeds the preview size limit.",
       "invalid_input",
     )
   }
   if (
-    expectedIdentity !== undefined &&
-    (before.dev !== expectedIdentity.device ||
-      before.ino !== expectedIdentity.inode)
+    "device" in target &&
+    (before.dev !== target.device || before.ino !== target.inode)
   ) {
-    throw new AssetAccessError("Image file changed.", "conflict")
+    throw new AssetAccessError("Asset file changed.", "conflict")
   }
   const flags =
     constants.O_RDONLY |
@@ -478,23 +535,16 @@ async function openVerifiedImageFile(
       info.dev !== before.dev ||
       info.ino !== before.ino ||
       info.size <= 0n ||
-      info.size > BigInt(MAX_IMAGE_BYTES)
+      info.size > maxBytes
     ) {
       throw new AssetAccessError(
-        "Image file changed while opening.",
+        "Asset file changed while opening.",
         "conflict",
       )
     }
-    if (
-      expectedIdentity !== undefined &&
-      (info.dev !== expectedIdentity.device ||
-        info.ino !== expectedIdentity.inode)
-    ) {
-      throw new AssetAccessError("Image file changed.", "conflict")
-    }
     if ((await realpathOrThrow(canonicalPath)) !== canonicalPath) {
       throw new AssetAccessError(
-        "Image path changed while opening.",
+        "Asset path changed while opening.",
         "conflict",
       )
     }
@@ -509,20 +559,43 @@ async function openVerifiedImageFile(
   }
 }
 
-async function inspectOpenedImage(
-  handle: FileHandle,
-  sizeBigInt: bigint,
+async function inspectOpenedAsset(
+  { handle, info }: OpenedAssetFile,
   expectedMime: string,
-): Promise<InspectedImage> {
-  const size = Number(sizeBigInt)
-  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_IMAGE_BYTES) {
-    throw new AssetAccessError(
-      `Image exceeds the ${MAX_IMAGE_BYTES}-byte limit.`,
-      "invalid_input",
-    )
+): Promise<InspectedAsset> {
+  const size = Number(info.size)
+  if (expectedMime === "application/pdf") {
+    // Match PDF.js's header scan, which tolerates leading bytes.
+    const header = await readBytesFromStart(handle, Math.min(size, 1024))
+    if (!header.includes("%PDF-"))
+      throw new AssetAccessError("File is not a PDF.", "invalid_input")
+    return { mimeType: expectedMime }
+  }
+  if (!expectedMime.startsWith("image/")) {
+    // The longest signature we check is WebM's EBML segment in the first 256 bytes.
+    const header = await readBytesFromStart(handle, Math.min(size, 256))
+    if (!matchesMediaHeader(header, expectedMime))
+      throw new AssetAccessError(
+        "Media contents do not match the file extension.",
+        "invalid_input",
+      )
+    return { mimeType: expectedMime }
   }
   const initialLength = Math.min(size, IMAGE_HEADER_PROBE_BYTES)
   let bytes = await readBytesFromStart(handle, initialLength)
+  if (
+    expectedMime === "image/bmp" ||
+    expectedMime === "image/x-icon" ||
+    expectedMime === "image/avif" ||
+    expectedMime === "image/tiff"
+  ) {
+    if (!matchesImageHeader(bytes, expectedMime))
+      throw new AssetAccessError(
+        "Image contents do not match its file extension.",
+        "invalid_input",
+      )
+    return { mimeType: expectedMime }
+  }
   if (expectedMime === "image/svg+xml") {
     if (size > initialLength) bytes = await readBytesFromStart(handle, size)
     if (bytes.includes(0)) {
@@ -563,13 +636,16 @@ async function inspectOpenedImage(
     }
   } catch (error) {
     // JPEG files with large EXIF/ICC headers may place the SOF frame past the
-    // initial probe window; retry once with the bounded full file before failing.
+    // initial probe window. Keep the retry bounded for streamed workspace files.
     if (
       error instanceof InvalidImageDataError &&
       expectedMime === "image/jpeg" &&
       size > initialLength
     ) {
-      const full = await readBytesFromStart(handle, size)
+      const full = await readBytesFromStart(
+        handle,
+        Math.min(size, MAX_IMAGE_BYTES),
+      )
       try {
         const metadata = inspectImageBytes(full)
         if (metadata.mediaType !== expectedMime) {
@@ -596,6 +672,37 @@ async function inspectOpenedImage(
   }
 }
 
+function matchesImageHeader(header: Buffer, mime: string): boolean {
+  if (header.length < 8) return false
+  switch (mime) {
+    case "image/bmp":
+      return header.length >= 26 && header.toString("latin1", 0, 2) === "BM"
+    case "image/x-icon":
+      return (
+        header.length >= 22 &&
+        header.readUInt32LE() === 0x10000 &&
+        header.readUInt16LE(4) > 0
+      )
+    case "image/tiff":
+      return (
+        header.readUInt32BE() === 0x49492a00 ||
+        header.readUInt32BE() === 0x4d4d002a
+      )
+    case "image/avif": {
+      if (header.toString("latin1", 4, 8) !== "ftyp") return false
+      const end = Math.min(header.readUInt32BE(), header.length)
+      for (let offset = 8; offset + 4 <= end; offset += 4) {
+        if (offset === 12) continue // minor version, not a brand
+        const brand = header.toString("latin1", offset, offset + 4)
+        if (brand === "avif" || brand === "avis") return true
+      }
+      return false
+    }
+    default:
+      return false
+  }
+}
+
 async function readBytesFromStart(
   handle: FileHandle,
   length: number,
@@ -613,6 +720,34 @@ async function readBytesFromStart(
     offset += bytesRead
   }
   return buffer.subarray(0, offset)
+}
+
+function matchesMediaHeader(header: Buffer, mime: string): boolean {
+  if (header.length < 12) return false
+  const signature = header.toString("latin1", 0, 4)
+  const frame = header.readUInt16BE()
+  switch (mime) {
+    case "audio/wav":
+      return signature === "RIFF" && header.toString("latin1", 8, 12) === "WAVE"
+    case "audio/flac":
+      return signature === "fLaC"
+    case "audio/ogg":
+    case "video/ogg":
+      return signature === "OggS" && header[4] === 0
+    case "audio/mpeg":
+      return signature.startsWith("ID3") || (frame & 0xffe6) === 0xffe2
+    case "audio/aac":
+      return signature.startsWith("ID3") || (frame & 0xfff6) === 0xfff0
+    case "audio/mp4":
+      return (
+        header.toString("latin1", 4, 12) === "ftypM4A " ||
+        videoContainer(header) === "video/mp4"
+      )
+    case "audio/webm":
+      return videoContainer(header) === "video/webm"
+    default:
+      return videoContainer(header) === mime
+  }
 }
 
 function imageMimeFromExtension(extension: string): string | undefined {
@@ -689,10 +824,10 @@ async function realpathOrThrow(path: string): Promise<string> {
 function mapFsError(error: unknown): AssetAccessError {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   if (code === "ENOENT" || code === "ENOTDIR") {
-    return new AssetAccessError("Image path does not exist.", "not_found")
+    return new AssetAccessError("Asset path does not exist.", "not_found")
   }
   if (code === "EACCES" || code === "EPERM" || code === "ELOOP") {
-    return new AssetAccessError("Image path cannot be accessed.", "forbidden")
+    return new AssetAccessError("Asset path cannot be accessed.", "forbidden")
   }
   if (error instanceof AssetAccessError) return error
   throw error
