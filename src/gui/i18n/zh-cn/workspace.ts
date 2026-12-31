@@ -158,6 +158,7 @@ export const zhCNWorkspace = {
   "Edit comment": "编辑评论",
   "Edit excerpt {0}: {1}": "编辑摘录 {0}：{1}",
   "Edit file": "编辑文件",
+  "Embedded image": "嵌入的图片",
   "Discard changes to {0}?": "要放弃对「{0}」的更改吗？",
   "Edit goal": "编辑目标",
   Editing: "正在编辑",
