@@ -213,7 +213,7 @@ function toolInstructionsSection(
       ? "When permitted, use web_search for current information. Read result pages with available URL-reading tools."
       : "",
     names.has("create_visualization")
-      ? "Use create_visualization directly for interactive comparisons, prototypes or parameter exploration in an answer. Prefer prose for simple questions and Mermaid for static diagrams. Label mock data. Use responsive, theme-aware HTML with accessible controls and <canvas data-chartjs> for offline Chart.js charts. Explain the result in ordinary text for readers without an interactive view. Copy each returned anchor once as its own paragraph in the final answer. Acceptance does not confirm rendering or execution."
+      ? "Use create_visualization directly when interaction helps the answer. Match the layout to the task. Show comparisons in a table or chart, let readers try workflows with working controls, and update results as parameters change. Prefer prose for simple questions and Mermaid for static diagrams. The chat already frames and titles each visual. Lead with the result or action, keep secondary detail in <details> or nearby prose, and label mock data. Explain the takeaway in ordinary text for readers without an interactive view. Copy each returned anchor once as its own paragraph in the final answer. Acceptance does not confirm rendering or execution."
       : "",
     browserAvailable
       ? "For web pages in Yakitori, prefer the browser tools. Use the observed tabId and refs. Check new tabs before repeating clicks. Apply the same approval rules to local, internal and public pages."
