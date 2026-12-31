@@ -38,6 +38,7 @@ import { DataPreview } from "./data-preview.tsx"
 import { HtmlPreview } from "./html-preview.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { MarkdownView } from "./markdown.tsx"
+import { MermaidDiagram } from "./mermaid-diagram.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
 import { SourceCode } from "./source-code.tsx"
 import { WorkspaceMediaPlayer } from "./workspace-media-player.tsx"
@@ -244,11 +245,23 @@ function FilePreview({
           extension === "json"
         ? extension
         : undefined
+  const mermaid = extension === "mmd" || extension === "mermaid"
   const diff = extension === "diff" || extension === "patch"
   const hasRenderedView =
-    markdown || hasFullDocument || data !== undefined || diff || isSvg
+    markdown ||
+    hasFullDocument ||
+    data !== undefined ||
+    diff ||
+    isSvg ||
+    mermaid
   const documentOnly =
-    hasRenderedView && !data && !notebook && !onEdit && !skill && !lineTarget
+    hasRenderedView &&
+    !data &&
+    !mermaid &&
+    !notebook &&
+    !onEdit &&
+    !skill &&
+    !lineTarget
   const rendered = documentOnly || (hasRenderedView && mode === "preview")
   const documentView = hasFullDocument && rendered
   const liveRevision = documentView && active ? documentRevision : undefined
@@ -593,7 +606,7 @@ function FilePreview({
     if (hasFullDocument) setError(undefined)
     // A line link may have loaded a window in the middle of a quoted record.
     // Table headers and record numbers must always start at the start of the file.
-    const fromStart = data && page && page.offset > 1
+    const fromStart = (data || mermaid) && page && page.offset > 1
     if (loading || (!fromStart && (!isSvg || asset))) return
     const id = ++request.current
     setLoading(true)
@@ -1007,6 +1020,13 @@ function FilePreview({
                       : preview.nextOffset !== undefined
                   }
                 />
+              ) : rendered &&
+                mermaid &&
+                !preview.truncated &&
+                preview.offset === 1 ? (
+                <div className="file-preview-markdown">
+                  <MermaidDiagram source={preview.content} streaming={false} />
+                </div>
               ) : rendered && diff ? (
                 <DiffView
                   diff={{ text: preview.content, truncated: preview.truncated }}
