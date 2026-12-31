@@ -511,12 +511,12 @@ async function openMainWindow(
     if (flushWindowState === persistWindowStateNow) flushWindowState = undefined
     if (mainWindow === window) mainWindow = undefined
   })
+  const allowedOrigin = new URL(targetUrl).origin
   registerProjectPicker(window)
-  registerResourceOpener(workspace, window)
+  registerResourceOpener(workspace, window, allowedOrigin)
   registerClipboardWriter(window)
   registerWindowFocus(window)
   registerCompletionNotifications(window)
-  const allowedOrigin = new URL(targetUrl).origin
   registerVisualizations(window, allowedOrigin)
   if (process.platform === "darwin") {
     registerDockAttention(window)

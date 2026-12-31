@@ -16,23 +16,30 @@ const executableExtensions = new Set([
   ".scr",
 ])
 
+// LaunchServices can dispatch scripts, profiles or URLs without an executable
+// bit. Quick Look does not invoke the file's default handler.
+const externalLaunchExtensions = new Set([
+  ".applescript",
+  ".fileloc",
+  ".inetloc",
+  ".jar",
+  ".mobileconfig",
+  ".scpt",
+  ".shortcut",
+  ".terminal",
+  ".webloc",
+  ".workflow",
+])
+
 export async function resolvePreviewableWorkspaceFile(
   workspace: string,
   requestedPath: string,
 ): Promise<string> {
-  if (!path.isAbsolute(workspace) || !(await stat(workspace)).isDirectory())
-    throw new TypeError(
-      "File previews require an absolute workspace directory.",
-    )
-
   // Check both names: a symlink can lead into or out of Git metadata.
   requireWithinWorkspace(workspace, path.resolve(workspace, requestedPath))
   rejectGitPath(workspace)
   rejectGitPath(requestedPath)
-  const targetPath = await resolveOpenableWorkspaceFile(
-    workspace,
-    requestedPath,
-  )
+  const targetPath = await resolveWorkspaceFile(workspace, requestedPath)
   rejectGitPath(targetPath)
   return targetPath
 }
@@ -46,6 +53,20 @@ export async function resolveOpenableWorkspaceFile(
   workspace: string,
   requestedPath: string,
 ): Promise<string> {
+  const targetPath = await resolveWorkspaceFile(workspace, requestedPath)
+  if (externalLaunchExtensions.has(path.extname(targetPath).toLowerCase()))
+    throw new Error("This file type cannot be opened externally.")
+  return targetPath
+}
+
+async function resolveWorkspaceFile(
+  workspace: string,
+  requestedPath: string,
+): Promise<string> {
+  if (!path.isAbsolute(workspace) || !(await stat(workspace)).isDirectory())
+    throw new TypeError(
+      "File requests require an absolute workspace directory.",
+    )
   const workspacePath = await realpath(workspace)
   const targetPath = await realpath(
     path.isAbsolute(requestedPath)
