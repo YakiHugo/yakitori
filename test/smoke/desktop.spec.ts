@@ -16,7 +16,11 @@ import {
   computerPreviewCatalog,
   computerPreviewFrame,
 } from "../fixtures/computer-preview.ts"
-import { createSmokeEnvironment, runFauxTurn } from "./fixtures.ts"
+import {
+  createSmokeEnvironment,
+  enableDeveloperTools,
+  runFauxTurn,
+} from "./fixtures.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -24,6 +28,7 @@ type DesktopSmoke = Readonly<{
   application: ElectronApplication
   page: Page
   userData: string
+  workspace: string
   sidecarUrl: URL
   rendererErrors: string[]
 }>
@@ -151,7 +156,14 @@ const test = base.extend<{ desktop: DesktopSmoke }>({
 
       await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/?$/)
       const sidecarUrl = new URL(page.url())
-      await use({ application, page, userData, sidecarUrl, rendererErrors })
+      await use({
+        application,
+        page,
+        userData,
+        workspace: join(fixture.root, "workspace"),
+        sidecarUrl,
+        rendererErrors,
+      })
       if (testInfo.status !== testInfo.expectedStatus) await attachDiagnostics()
       // Playwright gives test-scoped fixture teardown a separate bounded timeout.
       // Keep artifact export and shutdown acceptance out of the unchanged 60s
@@ -1204,6 +1216,68 @@ test("packaged Chromium enumerates a directory for its owned cross-site frame", 
   } finally {
     source.closeAllConnections()
     await new Promise<void>((resolve) => source.close(() => resolve()))
+  }
+})
+
+test("Quick Look shows the selected workspace file in the packaged app", async ({
+  desktop,
+}) => {
+  const { application, page, userData, workspace } = desktop
+  test.skip(
+    await application.evaluate(
+      () => process.env.YAKITORI_TEST_BACKGROUND === "1",
+    ),
+    "Quick Look takes focus when it opens.",
+  )
+
+  // Electron only reports dispatch. Inspect AppKit in the main process without
+  // requesting Accessibility or Screen Recording permissions on the CI runner.
+  const probe = join(userData, "quick-look.node")
+  await execFileAsync("clang", [
+    "-bundle",
+    "-undefined",
+    "dynamic_lookup",
+    "-framework",
+    "Quartz",
+    "-framework",
+    "AppKit",
+    "-I",
+    resolve(process.execPath, "../../include/node"),
+    "test/desktop/quick-look.m",
+    "-o",
+    probe,
+  ])
+  const visiblePreview = await application.evaluateHandle(
+    (_electron, probe) => {
+      const load = process.getBuiltinModule("node:module").createRequire(probe)
+      return load(probe) as () => string | null
+    },
+    probe,
+  )
+  const currentFile = () => visiblePreview.evaluate((read) => read())
+  try {
+    await page.getByRole("button", { name: "New session", exact: true }).click()
+    await enableDeveloperTools(page)
+    await page
+      .getByRole("button", { name: "Show workspace", exact: true })
+      .click()
+    await page
+      .getByRole("textbox", { name: "Search files or enter a URL" })
+      .fill("smoke.png")
+    await page.getByRole("button", { name: "smoke.png", exact: true }).click()
+    const quickLook = page.getByRole("button", {
+      name: "Quick Look",
+      exact: true,
+    })
+    await expect(quickLook).toBeVisible()
+    expect(await currentFile()).toBeNull()
+    await quickLook.click()
+    await expect.poll(currentFile).toBe(join(workspace, "smoke.png"))
+  } finally {
+    await application.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.closeFilePreview()
+    })
+    await visiblePreview.dispose()
   }
 })
 
