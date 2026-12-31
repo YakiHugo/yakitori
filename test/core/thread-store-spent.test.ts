@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
@@ -117,12 +118,20 @@ describe.each(["memory", "sqlite"] as const)("%s actual spent", (kind) => {
     await store.shutdownThread(id)
 
     {
-      if (kind === "sqlite") await store.close()
+      if (kind === "sqlite") {
+        await store.close()
+        // Rebuild from the journal with an empty current version. All spend
+        // must come from the retained versions, even after deleting the fork.
+        using db = new DatabaseSync(join(root, "sessions.sqlite"))
+        db.exec("UPDATE projection_version SET version=0")
+      }
       const reader =
         kind === "sqlite" ? await openTestSqliteThreadStore(root) : store
       expect((await reader.readRawUsageRecords()).turns).toEqual(retained.turns)
       await reader.deleteThread("session_fork")
-      expect((await reader.readRawUsageRecords()).turns).toEqual(retained.turns)
+      const remaining = await reader.readRawUsageRecords()
+      expect(remaining.turns).toEqual(retained.turns)
+      expect(remaining.messages).toEqual(retained.messages)
       await reader.close()
     }
   })

@@ -76,18 +76,23 @@ export class SqliteSessionProjections {
     this.search = new SqliteThreadSearchProjection(db)
     this.usage = new SqliteThreadUsageProjection(db)
     const missing = db
-      .prepare(`SELECT s.id,s.segment_id FROM sessions s
+      .prepare(`SELECT s.id FROM sessions s
       LEFT JOIN projection_threads p ON p.thread_id=s.id WHERE p.thread_id IS NULL`)
       .all()
     for (const [processed, row] of missing.entries()) {
       onProgress?.(processed)
+      const threadId = String(row.id)
+      this.usage.delete(threadId)
       // A broken cross-record reference may only surface after other views
       // have been written. Leave no partial rows so the next open retries it.
       db.exec("SAVEPOINT replay_session")
       try {
-        const versions = journal.versions(String(row.id))
-        const current = versions[0]
-        if (current) this.replace(current, versions)
+        const [current, ...previous] = journal.versions(threadId)
+        if (current) {
+          for (const version of previous.reverse())
+            this.usage.append(current.metadata, version.rollout)
+          this.create(current)
+        }
       } catch (error) {
         if (!(error instanceof InvalidSessionHistory)) throw error
         db.exec("ROLLBACK TO replay_session")
@@ -130,11 +135,17 @@ export class SqliteSessionProjections {
     return rows.map(projectedThreadSummary)
   }
 
-  replace(stored: StoredThread, versions: readonly StoredThread[]) {
-    const { metadata, rollout } = stored
-    this.#db
+  replaceCurrent(stored: StoredThread) {
+    // Revert and promotion replace visible history. Spent usage belongs to the
+    // session across all versions and is already indexed by physical origin.
+    const removed = this.#db
       .prepare("DELETE FROM projection_threads WHERE thread_id=?")
-      .run(metadata.id)
+      .run(stored.metadata.id)
+    if (!removed.changes) throw new Error("Missing session projection.")
+    this.create(stored)
+  }
+
+  create({ metadata, rollout }: StoredThread) {
     this.#db
       .prepare("INSERT INTO projection_threads VALUES(?,?,'{}',?,?,0)")
       .run(
@@ -143,9 +154,6 @@ export class SqliteSessionProjections {
         metadata.title ?? "",
         metadata.updatedAt,
       )
-    this.usage.delete(metadata.id)
-    for (const version of versions.toReversed().slice(0, -1))
-      this.usage.append(metadata, version.rollout)
     this.append(metadata, rollout)
   }
 
