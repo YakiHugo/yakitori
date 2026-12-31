@@ -236,8 +236,7 @@ export function createSessionEventCoordinator(
   const pendingInitialDrafts = new Map<string, readonly InputContent[]>()
   const pendingSteerDrafts = new Map<string, readonly InputContent[]>()
   const startingQueuedInputs = new Map<string, InputContent>()
-  const inputQueue =
-    options.inputQueue ?? new InputQueue(options.inputQueueDatabasePath)
+  const inputQueue = options.inputQueue ?? new InputQueue()
   const queueOptions = { ...options, inputQueue }
   const queuedItems = new QueuedItemService({
     queue: inputQueue,

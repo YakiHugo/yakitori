@@ -118,7 +118,6 @@ export type ThreadServerHandlerOptions = Readonly<{
   // Enables projectId on session create/list and orphan suppression on reads.
   projectStore?: ProjectStore
   inputQueue?: InputQueue
-  inputQueueDatabasePath?: string
   notifyQueueChanged?: (sessionId: string) => void
   reportOperationalFailure?: OperationalFailureReporter
   onRootTurnCompleted?: (event: SessionCompletedNotification) => void

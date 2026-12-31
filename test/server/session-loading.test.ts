@@ -182,7 +182,6 @@ async function setup(
     sidebar: store.sidebar,
     manager,
     store,
-    inputQueueDatabasePath: ":memory:",
   })
   cleanups.push(async () => {
     await handlers.close()
