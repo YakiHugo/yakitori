@@ -24,6 +24,7 @@ import type {
   MemoryArchiveParams,
   MemoryCreateParams,
   MemoryForgetParams,
+  MemoryImportParams,
   MemoryListParams,
   MemorySessionModeGetParams,
   MemorySessionModeSetParams,
@@ -162,9 +163,7 @@ function parseThreadMemoryMode(value: unknown): ThreadMemoryMode {
     typeof value !== "string" ||
     !(threadMemoryModes as readonly string[]).includes(value)
   ) {
-    throw invalidParams(
-      `mode must be one of: ${threadMemoryModes.join(", ")}.`,
-    )
+    throw invalidParams(`mode must be one of: ${threadMemoryModes.join(", ")}.`)
   }
   return value as ThreadMemoryMode
 }
@@ -330,7 +329,72 @@ function parseSessionModeSetParams(
   return { threadId, mode }
 }
 
+function parseImportParams(
+  record: Record<string, unknown>,
+): MemoryImportParams {
+  const { platform } = record
+  if (
+    platform !== "chatgpt" &&
+    platform !== "gemini" &&
+    platform !== "yakitori"
+  ) {
+    throw invalidParams("Unsupported memory source.")
+  }
+  return {
+    ...parseSyncParams(record),
+    scope: parseMemoryScope(record.scope),
+    platform,
+    text: requiredNonEmptyString(record.text, "text"),
+  }
+}
+
 export const memoryMethods: readonly RpcMethodDefinition[] = [
+  {
+    method: "memory/import/preview",
+    scope: () => ({ kind: "globalSharedRead", name: "memory" }),
+    async invoke(params, context) {
+      const memory = requireMemoryService(context, "memory/import/preview")
+      const parsed = parseImportParams(
+        requireParamsRecord(params, "memory/import/preview"),
+      )
+      return {
+        result: await runMemoryService(() => memory.previewImport(parsed)),
+      }
+    },
+  },
+  {
+    method: "memory/import/commit",
+    scope: () => ({ kind: "global", name: "memory" }),
+    async invoke(params, context) {
+      const memory = requireMemoryService(context, "memory/import/commit")
+      const record = requireParamsRecord(params, "memory/import/commit")
+      const { selected } = record
+      if (
+        !Array.isArray(selected) ||
+        !selected.length ||
+        !selected.every((key) => typeof key === "string")
+      )
+        throw invalidParams("Select memories to import.")
+      const parsed = parseImportParams(record)
+      return {
+        result: await runMemoryService(() =>
+          memory.commitImport({ ...parsed, selected }),
+        ),
+      }
+    },
+  },
+  {
+    method: "memory/import/undo",
+    scope: () => ({ kind: "global", name: "memory" }),
+    async invoke(params, context) {
+      const memory = requireMemoryService(context, "memory/import/undo")
+      const record = requireParamsRecord(params, "memory/import/undo")
+      const revisionId = requiredNonEmptyString(record.revisionId, "revisionId")
+      return {
+        result: await runMemoryService(() => memory.undoImport(revisionId)),
+      }
+    },
+  },
   {
     method: "memory/list",
     scope: () => ({ kind: "globalSharedRead", name: "memory" }),

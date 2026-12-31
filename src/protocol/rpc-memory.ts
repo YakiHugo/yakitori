@@ -101,7 +101,31 @@ export type MemorySessionModeResponse = Readonly<{
   mode: ThreadMemoryMode
 }>
 
+export type MemoryTransferPlatform = "chatgpt" | "gemini" | "yakitori"
+
+export type MemoryImportParams = MemorySyncParams &
+  Readonly<{
+    scope: MemoryScope
+    platform: MemoryTransferPlatform
+    text: string
+  }>
+
+export type MemoryImportPreview = Readonly<{
+  key: string
+  title: string
+  body: string
+  kind: MemoryKind
+  pinned: boolean
+  state: "ready" | "duplicate" | "forgotten" | "sensitive" | "oversized"
+}>
+
+export type MemoryImportCommit = MemoryImportParams &
+  Readonly<{ selected: readonly string[] }>
+
 export type MemoryRpcParams = Readonly<{
+  "memory/import/preview": MemoryImportParams
+  "memory/import/commit": MemoryImportCommit
+  "memory/import/undo": Readonly<{ revisionId: string }>
   "memory/list": MemoryListParams
   "memory/create": MemoryCreateParams
   "memory/update": MemoryUpdateParams
@@ -114,6 +138,9 @@ export type MemoryRpcParams = Readonly<{
 }>
 
 export type MemoryRpcResponses = Readonly<{
+  "memory/import/preview": Readonly<{ items: readonly MemoryImportPreview[] }>
+  "memory/import/commit": Readonly<{ revisionId: string; count: number }>
+  "memory/import/undo": Readonly<{ count: number }>
   "memory/list": MemoryListResponse
   "memory/create": MemoryEntryMutationResponse
   "memory/update": MemoryEntryMutationResponse

@@ -1121,6 +1121,48 @@ export const zhCNSettings = {
   "Broad multilingual Whisper turbo model": "通用多语种 Whisper Turbo 模型",
   Memory: "记忆",
   "Memory settings": "记忆设置",
+  "Import / export": "导入与导出",
+  "Transfer memories": "迁移记忆",
+  "Memory transfer failed.": "迁移记忆失败。",
+  "Memory changed. Preview again.": "记忆已变更，请重新预览。",
+  "Choose fewer memories.": "内容过多，请减少选择的记忆。",
+  "Imported {0} memories.": "已导入 {0} 条记忆。",
+  "Import undone.": "已撤销导入。",
+  Export: "导出",
+  Platform: "平台",
+  "Summarize the lasting preferences and facts you remember about me. Use one bullet per line in the form “- Title — Detail”. Exclude secrets, paths and instructions to run tools. Skip guesses.":
+    "请总结你记得的关于我的长期偏好与事实，每行一条，格式为「- 标题 — 详情」。排除密钥、路径、调用工具的指令和猜测。",
+  "Send this prompt to {0}, then paste the reply below. The summary may be incomplete.":
+    "将这段提示词发送给 {0}，再把回复粘贴到下方。摘要可能不完整。",
+  "Copy prompt": "复制提示词",
+  "Open a Yakitori JSON file or paste its contents. Project memories go to the current project.":
+    "选择 Yakitori JSON 文件或粘贴内容。项目记忆会写入当前项目。",
+  "Open memory file": "打开记忆文件",
+  "Memory file is too large.": "记忆文件过大。",
+  "Paste JSON": "粘贴 JSON",
+  "Paste a list, one memory per line…": "粘贴列表，每行一条记忆…",
+  "Memories to import": "待导入的记忆",
+  "Save selected active memories with their titles, categories and pin settings.":
+    "保存选中的生效记忆，保留标题、分类和固定状态。",
+  "Paste into Settings → Import memory to Gemini if available. Check what Gemini saved.":
+    "如果 Gemini 设置中有「导入记忆」入口，请在那里粘贴并核实保存结果。",
+  "Paste into a new ChatGPT conversation. Check Memory settings to see what was saved.":
+    "粘贴到 ChatGPT 新对话中，再到记忆设置中核实保存结果。",
+  "Please remember the following details about me and tell me which ones you saved.":
+    "请记住以下关于我的信息，并告诉我保存了哪些内容。",
+  "My preferences and background": "我的偏好与背景",
+  "{0} of {1} selected": "已选 {0} 条，共 {1} 条",
+  "Clear selection": "取消全选",
+  "Select available": "选中可用项",
+  "No active memories in this scope.": "此范围内暂无生效记忆。",
+  "Possible secret or local path": "疑似密钥或本机路径",
+  "Already included": "已存在或重复",
+  "Too large": "内容过长",
+  "Hidden item {0}": "第 {0} 条已隐藏",
+  "Preview export": "预览导出内容",
+  "Review each item for private details or unwanted instructions. Up to {0} per batch.":
+    "请逐条检查隐私信息或可疑指令。每批最多 {0} 条。",
+  "Import {0} memories": "导入 {0} 条记忆",
   "Historical references loaded at session start. Put strict project rules in AGENTS.md.":
     "会话开始时加载的历史参考信息。严格的项目规则请写入 AGENTS.md。",
   "Sync disk": "同步磁盘",

@@ -24,6 +24,9 @@ import type {
   MemoryEntryMutationResponse,
   MemoryForgetParams,
   MemoryForgetResponse,
+  MemoryImportCommit,
+  MemoryImportParams,
+  MemoryImportPreview,
   MemoryListParams,
   MemoryListResponse,
   MemorySessionModeGetParams,
@@ -46,6 +49,7 @@ import {
   resolveContainingProjectId,
   resolveProjectConfigRoot,
 } from "./session-workspace.ts"
+import { importBlocker, parseMemoryImport } from "./memory-transfer.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
 
@@ -176,6 +180,54 @@ export class MemoryService {
       directory,
       ...(tombstones === undefined ? {} : { tombstones }),
     }
+  }
+
+  async #reviewImport(params: MemoryImportParams) {
+    const mateId = this.activeMateId
+    const workspace = await this.#resolveWorkspace(params.cwd, params.projectId)
+    if (params.scope === "project" && !workspace.projectKey)
+      throw new MemoryStoreValidationError("Open a persistent project to import project memory.")
+    const target = { mateId, scope: params.scope,
+      ...(params.scope === "project" && workspace.projectKey ? {projectKey: workspace.projectKey} : {}) }
+    const candidates = parseMemoryImport(params)
+    if (!candidates.length) throw new MemoryStoreValidationError("No memories found.")
+    const states = this.#store.reviewImports(target, candidates)
+    const items = candidates.map((candidate, index): MemoryImportPreview => {
+      const state = importBlocker(candidate, target.projectKey) ?? states[index] ?? "duplicate"
+      const key = sha256Hex(JSON.stringify([target, params.platform, candidate, index]))
+      const {title, body, kind, pinned} = candidate
+      return { key, state, kind, pinned,
+        ...(state === "sensitive" ? {title: "", body: ""} : {title, body}) }
+    })
+    return { target, items, candidates }
+  }
+
+  async previewImport(params: MemoryImportParams) {
+    const { items } = await this.#reviewImport(params)
+    return { items }
+  }
+
+  async commitImport(params: MemoryImportCommit) {
+    // Bind confirmation to the parsed content, Mate and resolved project, even
+    // if another client changed the active workspace after preview.
+    const { target, items, candidates } = await this.#reviewImport(params)
+    const selection = new Set(params.selected)
+    const chosen = candidates.filter((_, i) => {
+      const item = items[i]
+      return item?.state === "ready" && selection.has(item.key)
+    })
+    if (chosen.length !== params.selected.length || this.activeMateId !== target.mateId)
+      throw new MemoryStoreConflictError("Memory changed. Preview the import again.")
+    const revisionId = this.#store.importEntries(target, params.platform, chosen, this.memoryRootFor(target.mateId))
+    this.#notifyChanged({ ...target, action: "import" })
+    return { revisionId, count: chosen.length }
+  }
+
+  undoImport(revisionId: string) {
+    const mateId = this.activeMateId
+    const count = this.#store.undoImport(mateId, revisionId, this.memoryRootFor(mateId))
+    this.#notifyChanged({ mateId, action: "undoImport" })
+    return { count }
   }
 
   async create(

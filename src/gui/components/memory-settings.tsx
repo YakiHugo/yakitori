@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Folder,
   Pin,
   Plus,
@@ -25,6 +26,7 @@ import type { Message, Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
+import { MemoryTransferDialog } from "./memory-transfer-dialog.tsx"
 import { Button } from "./ui/button.tsx"
 import { Select } from "./ui/select.tsx"
 import "./memory-settings.css"
@@ -132,6 +134,7 @@ function MemorySettingsView({
   const [formError, setFormError] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [refreshToken, setRefreshToken] = useState(0)
+  const [transferring, setTransferring] = useState(false)
   const requestSeq = useRef(0)
 
   const workspaceParams = useMemo(
@@ -577,6 +580,11 @@ function MemorySettingsView({
           </p>
         </div>
         <div className="memory-header-actions">
+          <Button type="button" variant="outline" size="sm" disabled={!data || saving || syncing}
+            onClick={() => setTransferring(true)}>
+            <ArrowLeftRight size={14} aria-hidden="true" />
+            {t("Import / export")}
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -598,6 +606,16 @@ function MemorySettingsView({
         </div>
       </div>
 
+      {transferring && directory ? (
+        <MemoryTransferDialog apiBase={apiBase} workspace={workspaceParams} directory={directory}
+          onClose={() => setTransferring(false)}
+          onChange={(scope) => {
+            setTab(scope)
+            setQuery("")
+            setNotice(undefined)
+            setRefreshToken(value => value + 1)
+          }} />
+      ) : null}
       {data && stats && directory ? (
         <div className="memory-status-card">
           <div className="memory-status-top">
