@@ -1,10 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
-import type {
-  Session,
-  SessionTaskRunner,
-  TurnCompletion,
-} from "../core/session.ts"
+import type { Session, SessionTaskRunner } from "../core/session.ts"
+import type { TurnCompletion } from "../protocol/events.ts"
 import type { TurnInput } from "../core/session-io.ts"
 import type { ExecutionContext, TurnControl } from "../core/session-task.ts"
 import { settleTaskResources, TaskCleanupError } from "../core/session-task.ts"
@@ -80,7 +77,7 @@ import { modelRoutingRequirements } from "./models/model-routing-requirements.ts
 import { consumeModelWarmup } from "./models/model-warmup.ts"
 import { createPermissionGate, type PermissionGate } from "./permission-gate.ts"
 import {
-  createTurnContext,
+  type ResolvedStepConfiguration,
   resolveModelRequestPolicy,
   SessionConfiguration,
   toolHistoryOutputBudget,
@@ -427,15 +424,12 @@ async function executeTurn(input: {
       input.context.configuration,
       models,
     ).resolveStep(input.context.selection, models)
-    const turn = createTurnContext({
-      requestSettings,
-      mateId: requireValue(metadata.mateId, "Mate id"),
-      mateRevisionId: requireValue(metadata.mateRevisionId, "Mate revision id"),
-    })
-    if (turn.requestSettings.modelInfo.usedFallbackModelMetadata) {
+    requireValue(metadata.mateId, "Mate id")
+    requireValue(metadata.mateRevisionId, "Mate revision id")
+    if (requestSettings.modelInfo.usedFallbackModelMetadata) {
       input.session.emitWarning(
         input.execution,
-        `Complete model metadata for ${turn.requestSettings.target.provider}/${turn.requestSettings.target.model} was not found. Yakitori is using defaults for unreported settings.`,
+        `Complete model metadata for ${requestSettings.target.provider}/${requestSettings.target.model} was not found. Yakitori is using defaults for unreported settings.`,
       )
     }
     const stream = modelSession?.stream ?? input.options.stream
@@ -482,7 +476,7 @@ async function executeTurn(input: {
     try {
       return await executeTurnModelLoop(
         input,
-        turn,
+        requestSettings,
         stream,
         modelSession,
         loop,
@@ -522,7 +516,7 @@ async function executeTurn(input: {
 
 async function executeTurnModelLoop(
   input: Parameters<typeof executeTurn>[0],
-  turn: ReturnType<typeof createTurnContext>,
+  requestSettings: ResolvedStepConfiguration,
   stream: StreamFn,
   modelSession: ModelClientSession | undefined,
   loop: { finalize?: () => Promise<void> },
@@ -765,7 +759,7 @@ async function executeTurnModelLoop(
       )
       const preparedContext =
         (await input.options.prepareStepContext?.({
-          workingDirectory: turn.requestSettings.workspaceRoot,
+          workingDirectory: requestSettings.workspaceRoot,
           signal: input.signal,
           ...(initialStepSnapshot.context.worldStateBaseline === undefined
             ? {}
@@ -829,10 +823,10 @@ async function executeTurnModelLoop(
       // Depth is fixed for this agent. Temporary slot pressure is checked at spawn.
       let stepEnabledTools =
         multiAgent !== undefined && multiAgent.depth >= multiAgent.maxDepth
-          ? turn.requestSettings.enabledTools.filter(
+          ? requestSettings.enabledTools.filter(
               (name) => name !== "spawn_agent",
             )
-          : turn.requestSettings.enabledTools
+          : requestSettings.enabledTools
       if (input.input.executionPolicy?.automationAccess) {
         stepEnabledTools = input.toolRegistry.trustedToolNames()
       }
@@ -844,7 +838,7 @@ async function executeTurnModelLoop(
         )
       }
       const settings = {
-        ...turn.requestSettings,
+        ...requestSettings,
         enabledTools: stepEnabledTools,
         // Disable shellFirst under noninteractive-deny so read-only runs
         // keep grep/glob eager rather than steering the model into denied shell calls.

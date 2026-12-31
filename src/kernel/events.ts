@@ -155,12 +155,7 @@ export type {
   ModelUserMessage,
 } from "./conversation.ts"
 
-export type TurnExecutionLimits = Readonly<{
-  modelVisibleToolResultBytes: number
-  modelVisibleToolResultLines: number
-}>
-
-export type BaseInstructionsSnapshot = {
+type BaseInstructionsSnapshot = {
   readonly text: string
   readonly revision: string
   readonly provenance:
@@ -212,26 +207,6 @@ export type SessionConfigurationSnapshot = Readonly<{
   modelAutoCompactTokenLimitScope: AutoCompactTokenLimitScope
   modelTransport?: ModelTransportPolicy
 }>
-
-export type TurnExecutionContext = {
-  readonly mateId: string
-  readonly mateRevisionId: string
-  readonly provider: string
-  readonly model: string
-  readonly effort?: string
-  readonly speed?: string
-  readonly instructionProfileId: string
-  readonly baseInstructionsRevision: string
-  readonly modelInstructionsRevision: string
-  /** Selected window after applying the session configuration override. */
-  readonly modelContextWindowTokens?: number
-  /** Window available to the harness after the model's safety margin. */
-  readonly effectiveModelContextWindowTokens?: number
-  readonly workingDirectory: string
-  readonly enabledTools: readonly string[]
-  readonly approvalPolicy: ApprovalPolicy
-  readonly executionPolicy: TurnExecutionLimits
-}
 
 export type WorldStateFragment = {
   readonly id: string

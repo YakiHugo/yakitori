@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
 import {
-  createTurnContext,
+  resolveModelRequestPolicy,
   SessionConfiguration,
 } from "../../src/runtime/session-configuration.ts"
 
@@ -50,11 +50,7 @@ describe("session configuration", () => {
       }).snapshot.executionPolicyDefaults,
     ).toEqual(created.snapshot.executionPolicyDefaults)
     expect(
-      createTurnContext({
-        requestSettings: restored.resolveStep(persisted.defaultTarget),
-        mateId: "mate",
-        mateRevisionId: "revision",
-      }).execution.executionPolicy,
+      restored.resolveStep(persisted.defaultTarget).executionPolicy,
     ).toEqual(created.snapshot.executionPolicyDefaults)
     expect(persisted.executionPolicyDefaults.assistantResponseBytes).toBe(
       262_144,
@@ -320,12 +316,10 @@ describe("session configuration", () => {
       },
     })
     expect(
-      session.resolveStep({ provider: "kimi-code", model: "k3" })
-        .modelRequestPolicy,
+      resolveModelRequestPolicy(session.snapshot.modelTransport, "kimi-code"),
     ).toEqual({ maxAttempts: 6, streamIdleTimeoutMs: 420_000 })
     expect(
-      session.resolveStep({ provider: "openai", model: "gpt-5" })
-        .modelRequestPolicy,
+      resolveModelRequestPolicy(session.snapshot.modelTransport, "openai"),
     ).toEqual({ maxAttempts: 4, streamIdleTimeoutMs: 300_000 })
   })
 
