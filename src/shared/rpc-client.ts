@@ -661,6 +661,9 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     if (transport !== current) return
     transport = undefined
     ready = false
+    // A restarted server can reuse RPC ids. session/open replays the answer
+    // channels for approvals that are still pending on the new connection.
+    permissionResponders.clear()
     clearBrowserOwners()
     // Pending requests can settle while disconnected. Never replay their alerts.
     for (const listener of attentionListeners) listener(undefined)
@@ -952,6 +955,8 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
   }
 
   function dispatchTransient(event: LiveSessionEvent): void {
+    if (event.type === "permission.resolved")
+      permissionResponders.delete(event.permissionRequestId)
     const record = streams.get(event.sessionId)
     if (
       record === undefined ||
@@ -1274,6 +1279,7 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     },
     close() {
       closed = true
+      permissionResponders.clear()
       clearBrowserOwners()
       for (const listener of attentionListeners) listener(undefined)
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer)
