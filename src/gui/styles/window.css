@@ -93,6 +93,26 @@
   flex: 1;
   min-width: 0;
 }
+.window-session-title {
+  padding: 2px 5px;
+  margin-left: -5px;
+  border-radius: 5px;
+  cursor: text;
+  transition: background-color 100ms ease;
+}
+.window-session-title:hover {
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+.window-session-rename-input {
+  flex: 0 1 320px;
+  max-width: 100%;
+  height: 26px;
+  margin-left: -5px;
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 26px;
+}
 .window-session-actions {
   display: flex;
   align-items: center;
@@ -123,7 +143,14 @@ html[data-desktop="macos"] .window-titlebar {
   -webkit-app-region: drag;
 }
 html[data-desktop="macos"]
-  .window-titlebar :is(button, [role="tablist"], [popover]) {
+  .window-titlebar
+  :is(
+    button,
+    input,
+    [role="tablist"],
+    [popover],
+    [data-inline-rename-trigger]
+  ) {
   -webkit-app-region: no-drag;
 }
 /* Top-layer modal dialogs overlap the titlebar and must not yield clicks to window dragging. */

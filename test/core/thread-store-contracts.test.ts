@@ -131,9 +131,12 @@ describe("SqliteThreadStore", () => {
       target: metadata(leafId, { parentThreadId: childId }),
     })
     // A leaf without local prompts still pages all its inherited generations.
-    const inherited = await store.readDisplayWindow(leafId)
-    expect(inherited?.records.map((record) => record.seq)).toEqual([
-      11, 12, 13, 14, 15,
+    const inherited = await store.readCompletedTurns(leafId, {
+      view: "summary",
+      limit: 1,
+    })
+    expect(inherited?.turns[0]?.records?.map(({ seq }) => seq)).toEqual([
+      11, 13, 15,
     ])
     await store.appendItems(leafId, turn("leaf"))
     await store.appendItems(rootId, turn("outside_root_cutoff"))
@@ -143,27 +146,31 @@ describe("SqliteThreadStore", () => {
     )
 
     const pages = []
-    let page = await store.readDisplayWindow(leafId)
-    while (page !== undefined) {
-      pages.unshift(page)
-      if (!page.hasEarlier) break
-      const before = page.records[0]?.seq
-      expect(before).toBeDefined()
-      page = await store.readDisplayWindow(leafId, before)
+    let before: number | undefined
+    for (let i = 0; i < 4; i++) {
+      const page = await store.readCompletedTurns(leafId, {
+        view: "summary",
+        limit: 1,
+        ...(before === undefined ? {} : { before }),
+      })
+      expect(page?.turns).toHaveLength(1)
+      pages.unshift(page?.turns[0]?.records?.map(({ seq }) => seq))
+      before = page?.nextBefore
+      if (before === undefined) break
     }
-    expect(
-      pages.map((window) => window.records.map((record) => record.seq)),
-    ).toEqual([
-      [1, 2, 3, 4, 5],
-      [6, 7, 8, 9, 10],
-      [11, 12, 13, 14, 15],
-      [16, 17, 18, 19, 20],
+    expect(before).toBeUndefined()
+    expect(pages).toEqual([
+      [1, 3, 5],
+      [6, 8, 10],
+      [11, 13, 15],
+      [16, 18, 20],
     ])
-    expect(pages.map((window) => window.endSeq)).toEqual([20, 20, 20, 20])
     const full = await store.readThread(leafId)
-    expect(pages.flatMap((window) => window.records)).toEqual(
-      full?.rollout.filter((record) => record.item.type !== "session_meta"),
-    )
+    expect(
+      full?.rollout
+        .filter(({ item }) => item.type !== "session_meta")
+        .map(({ seq }) => seq),
+    ).toEqual(Array.from({ length: 20 }, (_, i) => i + 1))
   })
 
   it("retains full tool results and rebuilds their captured history budget on resume", async () => {

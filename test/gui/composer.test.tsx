@@ -16,7 +16,7 @@ import {
   createExecutionViewState,
   prependExecutionHistory,
   reduceExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import { rememberGoalReviewer } from "../../src/gui/lib/goal-reviewer.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {

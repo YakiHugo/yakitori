@@ -221,12 +221,9 @@ describe("thread usage projection", () => {
       message("input_same"),
       completed(40, 10),
     ])
-    projection.rebuild(parent)
-    projection.rebuild({
-      ...child,
-      rollout: [...parent.rollout, ...child.rollout],
-    })
-    projection.rebuild({ ...thread("sibling", []), rollout: parent.rollout })
+    projection.append(parent.metadata, parent.rollout)
+    projection.append(child.metadata, [...parent.rollout, ...child.rollout])
+    projection.append(thread("sibling", []).metadata, parent.rollout)
     const before = projection.readRawUsageRecords()
     expect(before.turns).toMatchObject([
       {
@@ -284,11 +281,11 @@ describe("thread usage projection", () => {
       },
       completed(200, 30),
     ])
-    projection.rebuild({ ...thread("late", []), rollout: origin.rollout })
-    projection.rebuild({
-      ...thread("early", []),
-      rollout: origin.rollout.slice(0, 2),
-    })
+    projection.append(thread("late", []).metadata, origin.rollout)
+    projection.append(
+      thread("early", []).metadata,
+      origin.rollout.slice(0, 2),
+    )
     expect(projection.readRawUsageRecords().turns).toMatchObject([
       {
         threadId: "late",

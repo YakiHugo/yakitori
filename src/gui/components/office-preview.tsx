@@ -5,8 +5,11 @@ import {
   FileSpreadsheet,
   Presentation,
 } from "lucide-react"
-import { useState } from "react"
-import type { WorkspaceReadOfficeResponse } from "../../protocol/workspace.ts"
+import { type ReactNode, useState } from "react"
+import type {
+  OfficeParagraph,
+  WorkspaceReadOfficeResponse,
+} from "../../protocol/workspace.ts"
 import "./office-preview.css"
 
 export function OfficePreview({
@@ -14,7 +17,15 @@ export function OfficePreview({
 }: Readonly<{ document: WorkspaceReadOfficeResponse }>) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState(0)
-  if (document.kind === "docx")
+  if (document.kind === "docx") {
+    const renderParagraph = (paragraph: OfficeParagraph, index: number) => (
+      <DocumentParagraph
+        key={index}
+        paragraph={paragraph}
+        images={document.images}
+        imageLabel={t("Embedded image")}
+      />
+    )
     return (
       <div className="office-preview office-document">
         <article
@@ -28,8 +39,7 @@ export function OfficePreview({
           ) : (
             document.blocks.map((block, index) =>
               block.kind === "paragraph" ? (
-                // biome-ignore lint/suspicious/noArrayIndexKey: document blocks are ordered positions.
-                <p key={index}>{block.text || "\u00a0"}</p>
+                renderParagraph(block, index)
               ) : (
                 // biome-ignore lint/suspicious/noArrayIndexKey: document blocks are ordered positions.
                 <div className="office-document-table-scroll" key={index}>
@@ -40,7 +50,11 @@ export function OfficePreview({
                         <tr key={rowIndex}>
                           {row.map((cell, cellIndex) => (
                             // biome-ignore lint/suspicious/noArrayIndexKey: table cells are ordered positions.
-                            <td key={cellIndex}>{cell}</td>
+                            <td key={cellIndex}>
+                              {typeof cell === "string"
+                                ? cell
+                                : cell.map(renderParagraph)}
+                            </td>
                           ))}
                         </tr>
                       ))}
@@ -58,6 +72,7 @@ export function OfficePreview({
         ) : null}
       </div>
     )
+  }
 
   if (document.kind === "xlsx") {
     const sheet = document.sheets[selected]
@@ -125,6 +140,8 @@ export function OfficePreview({
   }
 
   const slide = document.slides[selected]
+  const images =
+    slide?.images?.flatMap((id) => document.images?.[id] ?? []) ?? []
   return (
     <div className="office-preview office-presentation">
       {slide ? (
@@ -157,7 +174,7 @@ export function OfficePreview({
             className="office-slide"
             aria-label={t("Slide {0}", slide.number)}
           >
-            {slide.paragraphs.length === 0 ? (
+            {slide.paragraphs.length === 0 && images.length === 0 ? (
               <p className="office-preview-empty">
                 {t("No readable slide text.")}
               </p>
@@ -167,6 +184,14 @@ export function OfficePreview({
                 <p key={index}>{paragraph}</p>
               ))
             )}
+            {images.map((image, index) => (
+              <img
+                // biome-ignore lint/suspicious/noArrayIndexKey: slide images are ordered positions.
+                key={index}
+                alt={t("Embedded image")}
+                src={`data:image/webp;base64,${image}`}
+              />
+            ))}
           </section>
           {slide.notes.length > 0 ? (
             <aside
@@ -190,6 +215,66 @@ export function OfficePreview({
         </p>
       ) : null}
     </div>
+  )
+}
+
+function DocumentParagraph({
+  paragraph,
+  images,
+  imageLabel,
+}: Readonly<{
+  paragraph: OfficeParagraph
+  images: (string | null)[] | undefined
+  imageLabel: string
+}>) {
+  const { heading, text, runs } = paragraph
+  const Tag = heading ? (`h${heading}` as const) : "p"
+  if (!runs) return <Tag>{text || "\u00a0"}</Tag>
+  const content: ReactNode[] = []
+  let offset = 0
+  for (const run of runs) {
+    if (run.start > offset) content.push(text.slice(offset, run.start))
+    offset = run.start
+    if ("image" in run) {
+      const image = images?.[run.image]
+      if (image)
+        content.push(
+          <img
+            key={content.length}
+            src={`data:image/webp;base64,${image}`}
+            alt={run.alt || imageLabel}
+            width={run.width}
+            loading="lazy"
+          />,
+        )
+    } else {
+      content.push(
+        <span
+          key={content.length}
+          style={{
+            color: run.color,
+            fontSize: run.sizePt ? `${run.sizePt}pt` : undefined,
+            fontWeight: run.bold ? 700 : undefined,
+            fontStyle: run.italic ? "italic" : undefined,
+            textDecoration: [
+              run.underline && "underline",
+              run.strike && "line-through",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          }}
+        >
+          {text.slice(run.start, run.end)}
+        </span>,
+      )
+      offset = run.end
+    }
+  }
+  return (
+    <Tag>
+      {content}
+      {text.slice(offset)}
+    </Tag>
   )
 }
 

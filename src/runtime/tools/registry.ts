@@ -2,6 +2,10 @@ import { isDeepStrictEqual } from "node:util"
 import { deepFreeze } from "../../kernel/deep-freeze.ts"
 import type { JsonValue, ToolExecutionDescriptor } from "../../kernel/index.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
+import type {
+  MemoryCapabilities,
+  MemoryRuntimePort,
+} from "../extensions/memory.ts"
 import type { ModelToolDefinition, ToolWireProtocol } from "../models/model.ts"
 import type { UserShellEnv } from "../user-shell-env.ts"
 import { createApplyPatchTool } from "./apply-patch.ts"
@@ -10,6 +14,11 @@ import { dynamicToolExecution } from "./execution-descriptors.ts"
 import { createGlobTool } from "./glob.ts"
 import { createSkillTool } from "./skill.ts"
 import { createGrepTool } from "./grep.ts"
+import {
+  createMemoryTools,
+  MEMORY_READ_TOOL_NAMES,
+  MEMORY_WRITE_TOOL_NAMES,
+} from "./memory.ts"
 import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
 import { createReadFileTool } from "./read-file.ts"
 import { createReadDocumentTool, createViewImageTool } from "./read-media.ts"
@@ -56,6 +65,8 @@ type Retirement = {
 const TOOL_SEARCH_NAME = "tool_search"
 const USE_TOOL_NAME = "use_tool"
 const DEFAULT_TOOL_SEARCH_LIMIT = 8
+const MEMORY_READ_TOOLS = new Set<string>(MEMORY_READ_TOOL_NAMES)
+const MEMORY_WRITE_TOOLS = new Set<string>(MEMORY_WRITE_TOOL_NAMES)
 const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
   "create_visualization",
   "exec_command",
@@ -71,6 +82,8 @@ export type ToolFinalizeOptions = Readonly<{
   textOnly?: boolean
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
+  memoryCapabilities?: MemoryCapabilities
+  memoryPort?: MemoryRuntimePort
   enabledTrustedTools: ReadonlySet<string>
   customToolMode: "function" | "native"
   wireProtocol: ToolWireProtocol
@@ -239,7 +252,11 @@ export function createToolRegistry(
           options.toolPolicy !== "chat_only" &&
           (entry.source.kind === "external" ||
             (options.enabledTrustedTools.has(name) &&
-              (name !== "skill" || options.skillTool !== undefined))),
+              (name !== "skill" || options.skillTool !== undefined) &&
+              (!MEMORY_READ_TOOLS.has(name) ||
+                options.memoryCapabilities?.canRead === true) &&
+              (!MEMORY_WRITE_TOOLS.has(name) ||
+                options.memoryCapabilities?.canWrite === true))),
       )
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
@@ -450,7 +467,11 @@ export function createToolRegistry(
               content: message,
             }
           }
-          return tool.execute(input, context)
+          const executionContext =
+            options.memoryPort !== undefined && context.memory === undefined
+              ? { ...context, memory: options.memoryPort }
+              : context
+          return tool.execute(input, executionContext)
         },
         release() {
           releasePromise ??= (async () => {
@@ -901,6 +922,7 @@ export function createDefaultTools(
     createWebSearchTool(input.webSearch && { provider: input.webSearch }),
     createVisualizationTool(),
     createUserQuestionsTool(),
+    ...createMemoryTools(),
     ...(input.includeMultiAgent === false
       ? []
       : [...createMultiAgentTools(), ...createThreadCollaborationTools()]),

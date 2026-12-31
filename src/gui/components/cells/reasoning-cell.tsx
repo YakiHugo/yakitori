@@ -1,7 +1,7 @@
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { ChevronRight } from "lucide-react"
 import { useId } from "react"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import { formatElapsed } from "../../lib/format.ts"
 import { rawReasoningPreview } from "../../conversation-activity.ts"
 import { useActivityDetail } from "../activity-disclosure.ts"

@@ -14,7 +14,7 @@ export const nativeHelperBundles = {
   speech: "Contents/Resources/speech/Yakitori Speech.app",
 } as const
 
-export type ParsedSigningIdentity = Readonly<{
+type ParsedSigningIdentity = Readonly<{
   fingerprint: string
   name: string
   failure?: string
@@ -29,14 +29,14 @@ export type SigningIdentity =
       argument: string
     }>
 
-export type BundleSignatureInfo = Readonly<{
+type BundleSignatureInfo = Readonly<{
   designatedRequirement?: string
   certificateFingerprint?: string
 }>
 
 const sha1FingerprintPattern = /^[a-fA-F0-9]{40}$/
 
-export function isSha1Fingerprint(value: string): boolean {
+function isSha1Fingerprint(value: string): boolean {
   return sha1FingerprintPattern.test(value)
 }
 
@@ -157,7 +157,7 @@ export async function requireAvailableSigningIdentity(
   return identity
 }
 
-export async function readDesignatedRequirement(
+async function readDesignatedRequirement(
   bundlePath: string,
 ): Promise<string | undefined> {
   const output = await exec("/usr/bin/codesign", ["-d", "-r-", bundlePath])

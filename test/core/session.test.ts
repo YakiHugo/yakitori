@@ -1899,7 +1899,7 @@ type TestProcessor = {
     input: TurnInput,
     control: TurnControl,
     // biome-ignore lint/suspicious/noConfusingVoidType: Test processors may complete synchronously without metadata.
-  ): Promise<import("../../src/core/session.ts").TurnCompletion | void> | void
+  ): Promise<import("../../src/kernel/events.ts").TurnCompletion | void> | void
   abort?(): void
   dispose?(): void | Promise<void>
 }

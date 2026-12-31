@@ -20,6 +20,7 @@ import { validateLocalRequest } from "./cors.ts"
 import type { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "./event-hub.ts"
 import type { McpService } from "./mcp-service.ts"
+import type { MemoryService } from "./memory-service.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
@@ -51,6 +52,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly chatgpt?: ChatGPTConnections
   readonly weixin?: WeixinService
   readonly mcp?: McpService
+  readonly memory?: MemoryService
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
   readonly goals?: SessionGoalService
@@ -173,6 +175,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { providerConfiguration: options.providerConfiguration }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
       ...(options.interactions === undefined
         ? {}
         : { interactions: options.interactions }),
@@ -287,6 +290,7 @@ async function handleRequest(
   }
 
   if (route.kind === "readAsset") {
+    const transfer = assetTransfer(request, response)
     const ifNoneMatch =
       typeof request.headers["if-none-match"] === "string"
         ? request.headers["if-none-match"]
@@ -295,6 +299,7 @@ async function handleRequest(
       token: route.token,
       filename: route.filename,
       ifNoneMatch,
+      selectRange: transfer.selectRange,
     })
     if (resolved === undefined) {
       writeResult(
@@ -317,11 +322,7 @@ async function handleRequest(
       return
     }
     try {
-      response.writeHead(200, {
-        ...headers,
-        "Content-Length": resolved.size,
-      })
-      await pipeline(resolved.stream, response)
+      await transfer.send(resolved.stream, resolved.size, headers)
     } catch {
       resolved.stream.destroy()
       if (response.headersSent) {
@@ -745,11 +746,15 @@ function applyCorsHeaders(
 ): void {
   if (origin !== undefined) {
     response.setHeader("Access-Control-Allow-Origin", origin)
+    response.setHeader(
+      "Access-Control-Expose-Headers",
+      "Accept-Ranges, Content-Range",
+    )
     response.setHeader("Vary", "Origin")
   }
   // Only GET routes remain on the HTTP surface; API traffic moved to /rpc.
   response.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS")
-  response.setHeader("Access-Control-Allow-Headers", "content-type")
+  response.setHeader("Access-Control-Allow-Headers", "content-type, range")
 }
 
 type Route =

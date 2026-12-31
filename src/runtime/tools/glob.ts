@@ -23,9 +23,6 @@ export type GlobToolOptions = {
   // Runtime hard cap if usage shows repeated broad searches followed by manual
   // narrowing or substantial unused result output.
   readonly limit?: number
-  // Deliberately construction-time state. A later startup setting may enable
-  // ignored-file discovery without exposing the switch to the model.
-  readonly includeIgnored?: boolean
   readonly timeoutMs?: number
   readonly maxRawBytes?: number
 }
@@ -35,7 +32,6 @@ export function createGlobTool(
   runRecords: GlobRunner = runRipgrepRecords,
 ): RuntimeTool {
   const limit = options.limit ?? DEFAULT_LIMIT
-  const includeIgnored = options.includeIgnored ?? false
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const maxRawBytes = options.maxRawBytes ?? DEFAULT_RAW_BYTES
   return {
@@ -92,7 +88,7 @@ export function createGlobTool(
 
       const paths: string[] = []
       const result = await runRecords(
-        buildRipgrepArguments(parsed.pattern, includeIgnored),
+        buildRipgrepArguments(parsed.pattern),
         {
           cwd: resolved.absolutePath,
           ...(context.signal === undefined ? {} : { signal: context.signal }),
@@ -144,10 +140,7 @@ export function createGlobTool(
   }
 }
 
-function buildRipgrepArguments(
-  pattern: string,
-  includeIgnored: boolean,
-): readonly string[] {
+function buildRipgrepArguments(pattern: string): readonly string[] {
   return [
     "--files",
     "--null",
@@ -156,7 +149,6 @@ function buildRipgrepArguments(
     ...VCS_DIRECTORIES.flatMap((directory) => ["--glob", `!${directory}`]),
     "--glob",
     pattern,
-    ...(includeIgnored ? ["--no-ignore"] : []),
     "--",
     ".",
   ]

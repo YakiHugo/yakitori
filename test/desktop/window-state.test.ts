@@ -3,7 +3,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  DEFAULT_WINDOW_SIZE,
   readWindowState,
   resolveInitialWindowBounds,
   writeWindowStateAtomic,
@@ -55,9 +54,10 @@ describe("desktop window state", () => {
     const primary = { x: 0, y: 25, width: 1512, height: 957 }
     const external = { x: 1512, y: 0, width: 2560, height: 1415 }
 
-    expect(resolveInitialWindowBounds(undefined, [primary])).toEqual(
-      DEFAULT_WINDOW_SIZE,
-    )
+    expect(resolveInitialWindowBounds(undefined, [primary])).toEqual({
+      width: 1440,
+      height: 900,
+    })
 
     const onExternal = { x: 1700, y: 100, width: 1280, height: 860 }
     expect(resolveInitialWindowBounds(onExternal, [primary, external])).toEqual(

@@ -9,7 +9,6 @@ import type {
   VisualizationState,
   VisualizationUpdateResult,
 } from "../protocol/visualization.ts"
-import type { DisplayWindowRead } from "./display-window.ts"
 import type {
   HistoryPosition,
   SideThreadSource,
@@ -20,8 +19,6 @@ import type {
   ThreadSummary,
 } from "./rollout.ts"
 import type { ThreadSearchOccurrence } from "./thread-search.ts"
-
-export type { DisplayWindowRead } from "./display-window.ts"
 
 export const PersistContext = {
   Standard: "standard",
@@ -203,24 +200,13 @@ export type ThreadStore = {
   // Current history first, followed by retained versions of this same Thread.
   readThreadVersions(threadId: string): Promise<readonly StoredThread[]>
   readThreadSummary(threadId: string): Promise<ThreadSummary | undefined>
-  readCompletedTurns?(
+  readCompletedTurns(
     threadId: string,
     query: CompletedTurnsQuery,
   ): Promise<CompletedTurnsRead | undefined>
   readProjectedThreadSummary(
     threadId: string,
   ): Promise<ThreadSummary | undefined>
-  // Bounded recent display records plus supplemental Turn/model/cache state.
-  readDisplayWindow(
-    threadId: string,
-    beforeSeqExclusive?: number,
-    transcript?: boolean,
-  ): Promise<DisplayWindowRead | undefined>
-  readDisplayLocation?(
-    threadId: string,
-    location: HistoryLocation,
-    page: Readonly<{ before?: number; after?: number }>,
-  ): Promise<(DisplayWindowRead & { historyAfter?: number }) | undefined>
   readDisplayActivity(
     threadId: string,
     rolloutId: string,

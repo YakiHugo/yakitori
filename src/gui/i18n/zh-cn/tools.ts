@@ -35,6 +35,8 @@ export const zhCNTools = {
   "{0} tool calls": "{0} 次工具调用",
   "{0} web search": "{0} 次网页搜索",
   "{0} web searches": "{0} 次网页搜索",
+  "{0} X search": "{0} 次 X 搜索",
+  "{0} X searches": "{0} 次 X 搜索",
   "Allow this": "允许一次",
   "Allow once": "允许一次",
   "Allow forever": "始终允许",

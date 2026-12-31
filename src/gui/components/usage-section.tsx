@@ -1,27 +1,25 @@
-import { Clock3, X } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
-import { flushSync } from "react-dom"
+import { X } from "lucide-react"
+import { useMemo, useState } from "react"
+import { hasIncompleteCost } from "../../protocol/usage.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useProvidersStore } from "../store/renderer-stores.ts"
 import { usageFormat } from "../usage-format.ts"
 import {
+  metricValue,
+  totalTokens,
   usageView,
   type UsageMetric,
   type UsageSource,
 } from "../usage-view.ts"
 import { TooltipProvider } from "./ui/tooltip.tsx"
-import {
-  UsageBreakdownBars,
-  UsageProjects,
-  UsageTokenBreakdown,
-} from "./usage/usage-breakdowns.tsx"
+import { UsageAreaChart } from "./usage/usage-area-chart.tsx"
 import { UsageCostPacing } from "./usage/usage-cost-pacing.tsx"
 import { UsageDayChart } from "./usage/usage-day-chart.tsx"
 import { UsageDetails, type UsageDetail } from "./usage/usage-details.tsx"
 import { UsageHourlyChart } from "./usage/usage-hourly-chart.tsx"
-import { UsageKpiStrip } from "./usage/usage-kpi-strip.tsx"
 import { UsagePricing } from "./usage/usage-pricing.tsx"
 import { UsageSources } from "./usage/usage-sources.tsx"
+import { UsageTokenOverview } from "./usage/usage-token-overview.tsx"
 import "./usage/usage-dashboard.css"
 
 const dayRanges = [7, 30, 90, 366] as const
@@ -33,11 +31,9 @@ export function UsageSection() {
   const window = useProvidersStore((state) => state.usageWindow)
   const loadUsage = useProvidersStore((state) => state.loadUsage)
   const [source, setSource] = useState<UsageSource>("all")
-  const [metric, setMetric] = useState<UsageMetric>("tokens")
-  const [project, setProject] = useState<string>()
+  const [metric, setMetric] = useState<UsageMetric>("cost")
   const [tab, setTab] = useState<UsageDetail>("models")
-  const [detailsOpen, setDetailsOpen] = useState(false)
-  const projectHeader = useRef<HTMLTableCellElement>(null)
+
   const summary = usage.summary
   const sources =
     summary?.sources.filter(
@@ -49,15 +45,16 @@ export function UsageSection() {
     () => summary && usageView(summary, activeSource, displayed),
     [summary, activeSource, displayed],
   )
+
   const selectDay = (date: string, range = window.range) =>
     void loadUsage(
       window.date === date ? { range: window.range } : { range, date },
     )
+
   const period = displayed.date
     ? f.date(displayed.date)
-    : displayed.range === "all"
-      ? t("All time")
-      : t("Last {0} days", displayed.range)
+    : f.rangeLabel(displayed.range)
+
   const empty = view?.agents.length === 0
   // Keep day navigation mounted when a user inspects a blank date in a populated range.
   const showCharts =
@@ -67,6 +64,17 @@ export function UsageSection() {
     activeSource === "all" || activeSource === "yakitori"
       ? (summary?.unavailableThreads ?? 0)
       : 0
+
+  const heroTotal = view ? totalTokens(view.totals) : 0
+  const heroIncomplete = view ? hasIncompleteCost(view.totals) : false
+  const heroSavings = view?.totals.estimatedCacheSavingsUsd
+  const heroTotalMetric = view ? metricValue(view.totals, metric) : 0
+  const rankedAgents = view
+    ? [...view.agents].sort(
+        (a, b) => metricValue(b, metric) - metricValue(a, metric),
+      )
+    : []
+
   return (
     <TooltipProvider delayDuration={150}>
       <div
@@ -74,50 +82,43 @@ export function UsageSection() {
         aria-busy={usage.loading}
         data-metric={metric}
       >
-        <header className="usage-header">
-          <div className="usage-header-line">
+        <header className="usage-topbar">
+          <div className="usage-topbar-left">
             <h2 className="settings-title">{t("Usage")}</h2>
-            {summary && (
-              <fieldset
-                className="usage-source-pills"
-                aria-label={t("Agent filter")}
+            {summary && <span className="usage-period-label">{period}</span>}
+            {window.date && (
+              <button
+                type="button"
+                className="usage-clear"
+                aria-label={t("Clear day filter")}
+                onClick={() => void loadUsage({ range: window.range })}
               >
-                <button
-                  type="button"
-                  aria-pressed={activeSource === "all"}
-                  onClick={() => setSource("all")}
-                >
-                  {t("All agents")}
-                </button>
-                {sources.map((s) => (
-                  <button
-                    type="button"
-                    key={s.id}
-                    aria-pressed={activeSource === s.id}
-                    onClick={() => setSource(s.id)}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </fieldset>
+                {f.date(window.date)}
+                <X size={12} />
+              </button>
+            )}
+            {activeSource !== "all" && (
+              <button
+                type="button"
+                className="usage-clear"
+                aria-label={t("Clear agent filter")}
+                onClick={() => setSource("all")}
+              >
+                {sources.find((s) => s.id === activeSource)?.label ??
+                  activeSource}
+                <X size={12} />
+              </button>
             )}
           </div>
-          {view && !empty && (
-            <p className="usage-summary-meta">
-              {period}
-              {view.models[0] ? ` · ${view.models[0].model}` : ""}
-            </p>
-          )}
-          <div className="usage-toolbar">
+
+          <div className="usage-topbar-controls">
             <fieldset className="usage-segment" aria-label={t("Usage period")}>
               {([...dayRanges, "all"] as const).map((range) => (
                 <button
                   key={range}
                   type="button"
                   aria-pressed={window.range === range && !window.date}
-                  aria-label={
-                    range === "all" ? t("All time") : t("Last {0} days", range)
-                  }
+                  aria-label={f.rangeLabel(range)}
                   onClick={() => void loadUsage({ range })}
                 >
                   {range === "all"
@@ -128,54 +129,41 @@ export function UsageSection() {
                 </button>
               ))}
             </fieldset>
-            {window.date && (
-              <button
-                type="button"
-                className="usage-clear"
-                aria-label={t("Clear day filter")}
-                onClick={() => void loadUsage({ range: window.range })}
-              >
-                {f.date(window.date)}
-                <X size={13} />
-              </button>
-            )}
+
             {showCharts && (
               <fieldset
-                className="usage-segment usage-metric"
+                className="usage-segment"
                 aria-label={t("Chart metric")}
               >
-                {(["tokens", "cost"] as const).map((value) => (
+                {(["cost", "tokens"] as const).map((value) => (
                   <button
                     type="button"
                     key={value}
                     aria-pressed={metric === value}
                     onClick={() => setMetric(value)}
                   >
-                    {value === "tokens" ? t("Tokens") : t("Cost")}
+                    {value === "cost" ? t("Cost") : t("Tokens")}
                   </button>
                 ))}
               </fieldset>
             )}
+
             {summary && (
-              <>
-                <UsageSources
-                  empty={empty}
-                  sources={summary.sources}
-                  busy={usage.loading}
-                />
-                <span className="usage-timezone" title={summary.timeZone}>
-                  <Clock3 size={12} aria-hidden="true" />
-                  {summary.timeZone}
-                </span>
-              </>
+              <UsageSources
+                empty={Boolean(empty)}
+                sources={summary.sources}
+                busy={usage.loading}
+              />
             )}
           </div>
         </header>
+
         {usage.loading && (
-          <p role="status" className="usage-muted">
+          <p role="status" className="usage-muted usage-status">
             {t("Loading usage…")}
           </p>
         )}
+
         {(usage.error || unavailable > 0) && (
           <div className="usage-load-error">
             <p role="alert">
@@ -202,92 +190,212 @@ export function UsageSection() {
             </button>
           </div>
         )}
+
         {empty && !usage.loading && !usage.error && unavailable === 0 && (
-          <p className="usage-card usage-muted" role="status">
+          <p className="usage-empty-state" role="status">
             {t("No usage recorded for this selection.")}
           </p>
         )}
+
         {summary && view && showCharts && (
           <>
-            {!empty && <UsageKpiStrip view={view} />}
-            <div className="usage-grid">
-              <UsageDayChart
-                days={view.chartDays}
+            {/* Tier 1: Hero summary + Layered smooth area/line trend chart */}
+            <section className="usage-hero" aria-label={t("Period totals")}>
+              <div className="usage-hero-summary">
+                {!empty ? (
+                  <>
+                    <div className="usage-hero-headline">
+                      <span className="sr-only">
+                        {metric === "cost"
+                          ? t("Estimated cost")
+                          : t("Processed tokens")}
+                      </span>
+                      <strong
+                        className="usage-hero-figure"
+                        title={
+                          metric === "cost"
+                            ? f.exactMoney(view.totals.estimatedCostUsd)
+                            : f.exact(heroTotal)
+                        }
+                      >
+                        {metric === "cost"
+                          ? f.cost(view.totals)
+                          : f.compact(heroTotal)}
+                      </strong>
+                      {metric === "cost" && heroIncomplete && (
+                        <span className="usage-pill-warning">
+                          {t("Partial pricing")}
+                        </span>
+                      )}
+                    </div>
+                    <p className="usage-hero-meta">
+                      {f.count("sessions", view.totals.sessions)}
+                      {" · "}
+                      {f.count("activeDays", view.activeDays)}
+                      {metric === "cost" &&
+                      heroSavings !== undefined &&
+                      heroSavings > 0 ? (
+                        <>
+                          {" · "}
+                          <span className="usage-savings-inline">
+                            {t("Est. {0} saved", f.money(heroSavings))}
+                          </span>
+                        </>
+                      ) : metric === "tokens" ? (
+                        <> · {f.estimate(view.totals)}</>
+                      ) : null}
+                    </p>
+
+                    <fieldset
+                      className="usage-agent-list"
+                      aria-label={t("Agent filter")}
+                    >
+                      {rankedAgents.map((agent) => {
+                        const val = metricValue(agent, metric)
+                        const unpricedCost =
+                          hasIncompleteCost(agent) &&
+                          agent.estimatedCostUsd === 0
+                        const share =
+                          metric === "cost" && unpricedCost
+                            ? undefined
+                            : heroTotalMetric > 0
+                              ? f.percent(val / heroTotalMetric)
+                              : undefined
+                        const selected = activeSource === agent.source
+                        return (
+                          <button
+                            key={agent.source}
+                            type="button"
+                            className="usage-agent-item"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setSource(selected ? "all" : agent.source)
+                            }
+                          >
+                            <span className="usage-agent-row">
+                              <span className="usage-agent-name">
+                                <i
+                                  className="usage-dot"
+                                  style={{ background: agent.color }}
+                                  aria-hidden="true"
+                                />
+                                <span>{agent.label}</span>
+                                <small>
+                                  {f.count(
+                                    "sessions",
+                                    agent.sessions,
+                                    "compact",
+                                  )}
+                                </small>
+                              </span>
+                              <span
+                                className={
+                                  metric === "cost" && unpricedCost
+                                    ? "usage-agent-val usage-muted"
+                                    : "usage-agent-val"
+                                }
+                              >
+                                {metric === "cost"
+                                  ? unpricedCost
+                                    ? t("Unpriced")
+                                    : f.cost(agent)
+                                  : f.compact(totalTokens(agent))}
+                              </span>
+                            </span>
+                            <span className="usage-agent-sub">
+                              {share ? `${share} · ` : ""}
+                              {metric === "cost"
+                                ? f.count(
+                                    "tokens",
+                                    totalTokens(agent),
+                                    "compact",
+                                  )
+                                : unpricedCost
+                                  ? t("Unpriced")
+                                  : f.cost(agent)}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </fieldset>
+                  </>
+                ) : (
+                  <p className="usage-muted">
+                    {t("No usage recorded for this selection.")}
+                  </p>
+                )}
+              </div>
+
+              <UsageAreaChart
+                view={view}
                 metric={metric}
                 selectedDate={displayed.date}
-                allTime={displayed.range === "all"}
                 onSelect={selectDay}
               />
-              {!empty && <UsageHourlyChart hours={view.hours} />}
-              <UsageCostPacing pacing={view.pacing} />
-              {!empty && (
-                <>
-                  {activeSource === "all" ? (
-                    <UsageBreakdownBars
-                      view={view}
-                      metric={metric}
-                      kind="agents"
-                      onSource={setSource}
-                    />
-                  ) : (
-                    <UsageTokenBreakdown view={view} />
-                  )}
-                  <UsageBreakdownBars
-                    view={view}
+            </section>
+
+            {/* Tier 2: Calendar cost pacing & forecast (ABOVE Breakdown) */}
+            <UsageCostPacing pacing={view.pacing} />
+
+            {/* Tier 3: Token overview & composition (always visible) */}
+            {!empty && <UsageTokenOverview view={view} />}
+
+            {/* Tier 4: Activity patterns — Annual heatmap + 24h Working hours */}
+            <section className="usage-section-block">
+              <header className="usage-section-head">
+                <div className="usage-section-head-left">
+                  <h3>{t("Activity patterns")}</h3>
+                </div>
+              </header>
+              <div className="usage-patterns-grid">
+                <UsageDayChart
+                  days={view.calendar}
+                  metric={metric}
+                  selectedDate={displayed.date}
+                  onSelect={(date) => {
+                    if (view.chartDays.some((day) => day.date === date)) {
+                      selectDay(date)
+                      return
+                    }
+                    const daysToInclude =
+                      view.calendar.length -
+                      view.calendar.findIndex((day) => day.date === date)
+                    selectDay(
+                      date,
+                      dayRanges.find((days) => days >= daysToInclude) ?? 366,
+                    )
+                  }}
+                />
+                {!empty && (
+                  <UsageHourlyChart
+                    hours={view.hours}
                     metric={metric}
-                    kind="models"
-                    onSource={setSource}
+                    periodLabel={period}
                   />
-                  <UsageProjects
-                    view={view}
-                    timeZone={summary.timeZone}
-                    generatedAt={summary.generatedAt}
-                    selected={project}
-                    onSelect={(key) => {
-                      // Mount the destination before moving focus to its row header.
-                      flushSync(() => {
-                        setProject(key)
-                        setTab("projects")
-                        setDetailsOpen(true)
-                      })
-                      projectHeader.current?.focus()
-                    }}
-                  />
-                </>
-              )}
-              <UsageDayChart
-                calendar
-                days={view.calendar}
-                metric={metric}
-                selectedDate={displayed.date}
-                onSelect={(date) => {
-                  if (view.chartDays.some((day) => day.date === date)) {
-                    selectDay(date)
-                    return
-                  }
-                  const daysToInclude =
-                    view.calendar.length -
-                    view.calendar.findIndex((day) => day.date === date)
-                  selectDay(
-                    date,
-                    dayRanges.find((days) => days >= daysToInclude) ?? 366,
-                  )
-                }}
-              />
-            </div>
+                )}
+              </div>
+            </section>
+
+            {/* Tier 5: Breakdown table (anchored at bottom, all 5 tabs + Full columns) */}
             {!empty && (
               <>
                 <UsageDetails
                   view={view}
+                  metric={metric}
+                  timeZone={summary.timeZone}
+                  generatedAt={summary.generatedAt}
                   tab={tab}
                   onTab={setTab}
-                  open={detailsOpen}
-                  onOpenChange={setDetailsOpen}
-                  selectedProject={project}
-                  projectHeader={projectHeader}
                   onDay={selectDay}
+                  onSource={(next) =>
+                    setSource((prev) => (prev === next ? "all" : next))
+                  }
                 />
-                <UsagePricing pricing={summary.pricing} view={view} />
+                <UsagePricing
+                  pricing={summary.pricing}
+                  view={view}
+                  timeZone={summary.timeZone}
+                />
               </>
             )}
           </>

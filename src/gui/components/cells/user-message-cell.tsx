@@ -13,7 +13,7 @@ import type { ReplayedInputPart } from "../../../protocol/execution-view.ts"
 import { inputContent } from "../../../protocol/user-input.ts"
 import { attachmentUrl } from "../../composer-attachments.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   type EditorPart,

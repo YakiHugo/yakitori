@@ -68,8 +68,6 @@ import {
 import { createUserInput, inputContentToModelMessage } from "./user-input.ts"
 import { advanceActiveTurn } from "./thread-status.ts"
 
-export type { TurnCompletion } from "../kernel/events.ts"
-
 const submissionCapacity = 512
 const gracefulInterruptionTimeoutMs = 100
 

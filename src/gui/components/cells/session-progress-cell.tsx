@@ -13,8 +13,8 @@ import type {
   UserQuestions,
 } from "../../../protocol/user-interaction.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
-import { executionEntries } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
+import { executionEntries } from "../../../shared/execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../../lib/rpc-client.ts"
 import { cn } from "../../lib/utils.ts"

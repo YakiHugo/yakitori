@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { citationSources } from "../../src/gui/citation-sources.ts"
+import { citationSources } from "../../src/shared/citation-sources.ts"
 import type {
   CanonicalAnnotation,
   ModelAssistantTextBlock,

@@ -29,11 +29,8 @@ import { citationSources } from "./citation-sources.ts"
 
 export type {
   ActiveModelRetry,
-  ActiveTurnActivity,
-  ContextTokens,
   ExecutionEntry,
   ExecutionView,
-  SessionTelemetry,
   ToolDiff,
   TurnActivityPage,
   TurnTiming,

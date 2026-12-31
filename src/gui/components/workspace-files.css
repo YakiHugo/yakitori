@@ -139,6 +139,17 @@
 .file-preview-empty strong {
   font-weight: 500;
   color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.workspace-empty-action.file-preview-quick-look {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.workspace-empty-action.file-preview-quick-look:hover {
+  opacity: 0.88;
 }
 
 .file-preview-status {

@@ -79,7 +79,6 @@ type ProcessEntry = {
   readonly handle: ProcessHandle
   readonly output: IntervalOutputBuffer
   readonly exit: Promise<ProcessExit>
-  readonly timeout: NodeJS.Timeout | undefined
   readonly tty: boolean
   interaction: Promise<void>
   interactionCount: number
@@ -88,7 +87,7 @@ type ProcessEntry = {
   exited?: ProcessExit
 }
 
-export type UnifiedExecProcessManager = Readonly<{
+type UnifiedExecProcessManager = Readonly<{
   exec(input: {
     readonly command: string
     readonly cwd: string
@@ -113,7 +112,6 @@ export function createUnifiedExecTools(
   options: {
     readonly userShellEnv?: UserShellEnv
     readonly maxCommandBytes?: number
-    readonly backgroundTimeoutMs?: number
     readonly killGraceMs?: number
     readonly log?: (message: string) => void
   } = {},
@@ -123,9 +121,6 @@ export function createUnifiedExecTools(
   const maxCommandBytes =
     options.maxCommandBytes ?? ToolLimitDefaults.commandTextBytes
   const manager = createUnifiedExecProcessManager({
-    ...(options.backgroundTimeoutMs === undefined
-      ? {}
-      : { backgroundTimeoutMs: options.backgroundTimeoutMs }),
     killGraceMs: options.killGraceMs ?? ToolLimitDefaults.commandKillGraceMs,
   })
   const log = options.log ?? (() => {})
@@ -189,7 +184,7 @@ export function createUnifiedExecTools(
           type: "integer",
           minimum: MIN_YIELD_MS,
           maximum: MAX_YIELD_MS,
-          description: `Wait before yielding output, from ${MIN_YIELD_MS} to ${MAX_YIELD_MS} ms. Defaults to ${DEFAULT_EXEC_YIELD_MS} ms. Longer commands return a session_id; continue with write_stdin.`,
+          description: `Omit to wait up to ${DEFAULT_EXEC_YIELD_MS} ms for completion. Use ${MIN_YIELD_MS} ms for background work. If a plain pipe is still silent after a ${MIN_YIELD_MS + 1}–${DEFAULT_EMPTY_POLL_MS - 1} ms wait, it can wait up to ${DEFAULT_EMPTY_POLL_MS} ms total or ${MIN_YIELD_MS} ms after new output, whichever comes first. PTYs use the requested wait.`,
         },
         max_output_tokens: {
           type: "integer",
@@ -352,12 +347,10 @@ export function createUnifiedExecTools(
 
 export function createUnifiedExecProcessManager(
   options: {
-    readonly backgroundTimeoutMs?: number
     readonly killGraceMs?: number
     readonly nextSessionId?: () => number
   } = {},
 ): UnifiedExecProcessManager {
-  const backgroundTimeoutMs = options.backgroundTimeoutMs
   const killGraceMs = options.killGraceMs ?? 2_000
   const entries = new Map<number, ProcessEntry>()
   const ownedProcesses = new Set<ProcessEntry>()
@@ -396,7 +389,6 @@ export function createUnifiedExecProcessManager(
       )
     if (candidate === undefined) return
     entries.delete(candidate.id)
-    clearTimeout(candidate.timeout)
     if (candidate.exited === undefined) terminateEntry(candidate, "SIGTERM")
   }
 
@@ -434,14 +426,6 @@ export function createUnifiedExecProcessManager(
         await output.finish()
         throw error
       }
-      const timeout =
-        backgroundTimeoutMs === undefined
-          ? undefined
-          : setTimeout(() => {
-              const entry = entries.get(id)
-              if (entry !== undefined) terminateEntry(entry, "SIGTERM")
-            }, backgroundTimeoutMs)
-      timeout?.unref()
       const entry: ProcessEntry = {
         id,
         handle: spawned.handle,
@@ -449,11 +433,9 @@ export function createUnifiedExecProcessManager(
         exit: spawned.exit.then(async (exit) => {
           // No more input can be delivered while the final log is flushing.
           entry.exited = exit
-          clearTimeout(timeout)
           await output.finish()
           return exit
         }),
-        timeout,
         tty: input.tty,
         interaction: Promise.resolve(),
         interactionCount: 1,
@@ -475,6 +457,7 @@ export function createUnifiedExecProcessManager(
         await waitForExitOrYield(
           entry,
           clamp(input.yieldTimeMs, MIN_YIELD_MS, MAX_YIELD_MS),
+          "exec",
         )
         // A cancelled foreground interaction retains ownership until actual
         // process exit. Yielding a session id transfers it to this manager.
@@ -525,8 +508,8 @@ export function createUnifiedExecProcessManager(
           await waitForExitOrYield(
             entry,
             input.yieldTimeMs,
+            input.chars ? "write" : "poll",
             signal,
-            !entry.tty && !input.chars,
           )
           const result = await observe(
             entry,
@@ -556,7 +539,6 @@ export function createUnifiedExecProcessManager(
       for (const entry of active) terminateEntry(entry, "SIGTERM")
       closing = Promise.allSettled(active.map((entry) => entry.exit)).then(
         () => {
-          for (const entry of active) clearTimeout(entry.timeout)
           entries.clear()
         },
       )
@@ -676,23 +658,33 @@ function observeChildExit(
 async function waitForExitOrYield(
   entry: ProcessEntry,
   yieldTimeMs: number,
+  interaction: "exec" | "poll" | "write",
   signal?: AbortSignal,
-  extendSilentPoll = false,
 ): Promise<void> {
   if (entry.exited !== undefined) return
+  // The minimum launch wait explicitly requests an early background session.
+  const extendSilentPipe =
+    !entry.tty &&
+    (interaction === "poll" ||
+      (interaction === "exec" && yieldTimeMs > MIN_YIELD_MS))
   let timer: NodeJS.Timeout | undefined
+  let outputTimer: NodeJS.Timeout | undefined
   let onAbort: (() => void) | undefined
   let stopWatching: (() => void) | undefined
   const yielded = new Promise<void>((resolve, reject) => {
     timer = setTimeout(() => {
       if (
-        !extendSilentPoll ||
+        !extendSilentPipe ||
         yieldTimeMs >= DEFAULT_EMPTY_POLL_MS ||
         entry.output.hasOutput
       )
         return resolve()
-      // Avoid another model round trip for a silent pipe. New output still wakes it.
-      stopWatching = entry.output.watch(() => resolve())
+      stopWatching = entry.output.watch(() => {
+        if (interaction === "poll") return resolve()
+        // Final stdout often precedes close. Allow one minimum wait for it,
+        // without resetting the deadline on each chunk of a streaming command.
+        outputTimer ??= setTimeout(resolve, MIN_YIELD_MS)
+      })
       timer = setTimeout(resolve, DEFAULT_EMPTY_POLL_MS - yieldTimeMs)
     }, yieldTimeMs)
     if (signal !== undefined) {
@@ -704,6 +696,7 @@ async function waitForExitOrYield(
     await Promise.race([entry.exit.then(() => undefined), yielded])
   } finally {
     stopWatching?.()
+    clearTimeout(outputTimer)
     if (timer !== undefined) clearTimeout(timer)
     if (signal !== undefined && onAbort !== undefined) {
       signal.removeEventListener("abort", onAbort)
@@ -737,7 +730,6 @@ async function observe(
   }
   if (exit !== undefined) {
     entries.delete(entry.id)
-    clearTimeout(entry.timeout)
   }
   return {
     chunk_id: globalThis.crypto.randomUUID().slice(0, 6),

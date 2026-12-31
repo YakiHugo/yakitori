@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import type { AgentSummary } from "../../protocol/agents.ts"
 import { translate } from "../i18n/use-translation.ts"
-import { executionEntries } from "../execution-view.ts"
+import { executionEntries } from "../../shared/execution-view.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 

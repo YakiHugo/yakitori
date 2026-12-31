@@ -11,7 +11,7 @@ import {
 
 const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024
 export type ProjectInstructions = Readonly<{ directory: string; text: string }>
-export type ProjectInstructionInput = Readonly<{
+type ProjectInstructionInput = Readonly<{
   workspaceRoot?: string
   workingDirectory: string
   maxBytes?: number
@@ -21,15 +21,11 @@ export type ProjectInstructionInput = Readonly<{
   onDiagnostic?: (diagnostic: InstructionDiagnostic) => void
 }>
 
-export async function loadProjectInstructions(
+export type ProjectInstructionsLoader = (
   input: ProjectInstructionInput,
-): Promise<ProjectInstructions | undefined> {
-  return createProjectInstructionsLoader()(input)
-}
+) => Promise<ProjectInstructions | undefined>
 
-export function createProjectInstructionsLoader(): (
-  input: ProjectInstructionInput,
-) => Promise<ProjectInstructions | undefined> {
+export function createProjectInstructionsLoader(): ProjectInstructionsLoader {
   const files = new Map<
     string,
     {

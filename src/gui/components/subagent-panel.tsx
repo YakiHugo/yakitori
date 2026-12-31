@@ -19,7 +19,7 @@ import {
   type ExecutionViewAction,
   executionEntryKey,
   projectExecutionView,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { inputDisplayParts } from "../input-draft.ts"
 import {

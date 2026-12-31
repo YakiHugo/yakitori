@@ -25,12 +25,43 @@ const zero: UsageCounts = {
   estimatedCacheSavingsUsd: 0,
 }
 
+const SOURCE_PALETTE = [
+  "var(--usage-series-1)",
+  "var(--usage-series-2)",
+  "var(--usage-series-3)",
+  "var(--usage-series-4)",
+  "var(--usage-series-5)",
+] as const
+
+const KNOWN_SOURCE_COLORS: Partial<Record<UsageSourceId, string>> = {
+  yakitori: "var(--usage-series-1)",
+  "claude-code": "var(--usage-series-2)",
+  codex: "var(--usage-series-3)",
+  antigravity: "var(--usage-series-4)",
+  "gemini-cli": "var(--usage-series-5)",
+  opencode: "var(--usage-series-4)",
+}
+
+export function sourceColor(source: UsageSourceId, index = 0): string {
+  return (
+    KNOWN_SOURCE_COLORS[source] ??
+    SOURCE_PALETTE[index % SOURCE_PALETTE.length] ??
+    "var(--usage-series-1)"
+  )
+}
+
 export function totalTokens(row: UsageTokenTotals) {
   return row.inputTokens + row.outputTokens
 }
 
 export function metricValue(row: UsageMetrics, metric: UsageMetric) {
   return metric === "tokens" ? totalTokens(row) : row.estimatedCostUsd
+}
+
+export function cacheHitRate(row: UsageTokenTotals): number | undefined {
+  return row.inputTokens > 0
+    ? row.cacheReadInputTokens / row.inputTokens
+    : undefined
 }
 
 function addCounts(a: UsageCounts, b: UsageCounts): UsageCounts {
@@ -80,7 +111,11 @@ export function usageView(
   const matches = (row: { source: UsageSourceId }) => included.has(row.source)
   const agents = summary.totalsBySource
     .filter(matches)
-    .map((row) => ({ ...row, label: included.get(row.source) ?? row.source }))
+    .map((row, index) => ({
+      ...row,
+      label: included.get(row.source) ?? row.source,
+      color: sourceColor(row.source, index),
+    }))
   // A source's server total counts distinct sessions across the entire window.
   const totals = agents.reduce(addCounts, zero)
   const modelRows = new Map<
@@ -129,12 +164,19 @@ export function usageView(
       b.sessions - a.sessions || b.lastActiveAt.localeCompare(a.lastActiveAt),
   )
   const active = new Map<string, UsageDay>()
+  const dailyByDateAndSource = new Map<string, Map<UsageSourceId, UsageCounts>>()
   for (const row of summary.dailyBySource) {
-    if (matches(row))
-      active.set(row.date, {
-        ...addCounts(active.get(row.date) ?? zero, row),
-        date: row.date,
-      })
+    if (!matches(row)) continue
+    active.set(row.date, {
+      ...addCounts(active.get(row.date) ?? zero, row),
+      date: row.date,
+    })
+    let bySource = dailyByDateAndSource.get(row.date)
+    if (!bySource) {
+      bySource = new Map()
+      dailyByDateAndSource.set(row.date, bySource)
+    }
+    bySource.set(row.source, addCounts(bySource.get(row.source) ?? zero, row))
   }
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: summary.timeZone,
@@ -173,6 +215,7 @@ export function usageView(
     days,
     chartDays,
     calendar,
+    dailyByDateAndSource,
     pacing: summary.costWindowsBySource[source],
   }
 }

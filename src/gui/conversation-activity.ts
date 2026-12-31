@@ -1,5 +1,5 @@
 import { isComputerToolEntry as isComputerEntry } from "./computer-activity.ts"
-import { type ExecutionEntry, executionEntryKey } from "./execution-view.ts"
+import { type ExecutionEntry, executionEntryKey } from "../shared/execution-view.ts"
 import { type Message, type Translate, translators } from "./i18n/messages.ts"
 
 type ToolEntry = Extract<ExecutionEntry, { kind: "tool" }>
@@ -125,6 +125,7 @@ type BatchActionCategory =
   | "edit"
   | "command"
   | "web_search"
+  | "x_search"
   | "web_fetch"
   | "computer_action"
   | "skill"
@@ -142,6 +143,7 @@ const batchCategoryLabels: Readonly<
   edit: ["{0} edit", "{0} edits"],
   command: ["{0} command", "{0} commands"],
   web_search: ["{0} web search", "{0} web searches"],
+  x_search: ["{0} X search", "{0} X searches"],
   web_fetch: ["{0} page fetch", "{0} page fetches"],
   computer_action: ["{0} computer action", "{0} computer actions"],
   skill: ["{0} skill", "{0} skills"],
@@ -181,7 +183,7 @@ function batchCategoryOf(entry: ActivityActionEntry): BatchActionCategory {
     case "command_execution":
       return "command"
     case "web_search":
-      return "web_search"
+      return entry.execution.name === "x_search" ? "x_search" : "web_search"
     case "web_fetch":
       return "web_fetch"
     case "collaboration_tool_call":

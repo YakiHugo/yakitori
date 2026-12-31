@@ -228,7 +228,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             sessionId,
             hasExcerpts: excerpts.length > 0 || selection !== undefined,
             sectionId: selected?.sectionId,
-            rename: () => useUiOverlayStore.getState().openRenameDialog(),
+            rename: () => useUiOverlayStore.getState().startSessionRename(),
             changeSidebar: selected ? changeSidebar : undefined,
             sideChat: {
               sourceSessionId: sessionId,

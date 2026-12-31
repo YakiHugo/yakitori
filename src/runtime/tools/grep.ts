@@ -39,9 +39,6 @@ type GrepRunner = typeof runRipgrepRecords
 type GrepTruncationReason = "result_limit" | "output_byte_limit"
 
 export type GrepToolOptions = {
-  // This is startup/permission state and is deliberately absent from the
-  // model-visible schema.
-  readonly includeIgnored?: boolean
   readonly timeoutMs?: number
   readonly maxResults?: number
   readonly maxLineCharacters?: number
@@ -66,7 +63,6 @@ export function createGrepTool(
     maxOutputBytes,
     maxRawBytes: options.maxRawBytes ?? DEFAULT_RAW_BYTES,
   }
-  const includeIgnored = options.includeIgnored ?? false
 
   // TODO(grep-edit-monitoring): Measure grep -> read_file -> edit_file
   // sequences before reconsidering grep-derived edit authorization.
@@ -122,7 +118,7 @@ export function createGrepTool(
       }
 
       const result = await runRecords(
-        buildGrepArguments(parsed, resolved.displayPath, includeIgnored),
+        buildGrepArguments(parsed, resolved.displayPath),
         {
           cwd: context.workspaceRoot,
           ...(context.signal === undefined ? {} : { signal: context.signal }),

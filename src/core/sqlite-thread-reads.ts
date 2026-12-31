@@ -1,10 +1,8 @@
 import { displayRecord } from "./display-window.ts"
 import type { StoredThread } from "./rollout.ts"
-import type { HistoryLocation } from "../protocol/application.ts"
 import { advanceThreadModelRouting } from "./thread-model-routing.ts"
 import type { SqliteSessionProjections } from "./sqlite-session-projections.ts"
 import type { SqliteSessionJournal } from "./sqlite-session-journal.ts"
-import { windowFromRecords } from "./thread-history.ts"
 import { startAfterThreadCursor, threadCursor } from "./thread-search.ts"
 import { advanceThreadStatus } from "./thread-status.ts"
 import type {
@@ -146,35 +144,6 @@ export abstract class SqliteThreadReads {
     )
       throw new Error("Indexed transcript item does not match its record.")
     return { metadata, record, turnId: location.turnId, itemCount, anchor }
-  }
-  async readDisplayLocation(
-    id: string,
-    location: HistoryLocation,
-    page: { before?: number; after?: number },
-  ) {
-    const metadata = this.journal.head(id)
-    if (metadata?.rolloutId !== location.rolloutId) return undefined
-    const window = this.indexes.history.readDisplayLocation(id, location, page)
-    return window && { ...window, metadata }
-  }
-  async readDisplayWindow(id: string, before?: number, transcript?: boolean) {
-    if (this.staged.has(id)) {
-      const snapshot = this.snapshot(id)
-      return (
-        snapshot &&
-        windowFromRecords(snapshot.metadata, snapshot.rollout, before, true)
-      )
-    }
-    const metadata = this.journal.head(id)
-    if (!metadata) return undefined
-    const summary = this.indexes.history.readSummary(id)
-    return (
-      summary && {
-        ...this.indexes.history.readDisplayWindow(id, before, transcript),
-        metadata,
-        endSeq: summary.seq,
-      }
-    )
   }
   async readDisplayActivity(
     id: string,

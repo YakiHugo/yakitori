@@ -395,19 +395,17 @@ test("keeps one new-session draft across projects and engines, opens mixed proje
     const external = sessions.find((row) => "engineId" in row)
     expect(external?.workingDirectory).toBe(workspace.roots[0])
     if (!external) throw new Error("Missing ACP row")
-    const row = page
-      .locator('[data-sidebar-drag="session"]')
-      .filter({
-        has: page.locator('.sidebar-session-engine[title="Smoke ACP"]'),
-      })
+    const row = page.locator('[data-sidebar-drag="session"]').filter({
+      has: page.locator('.sidebar-session-engine[title="Smoke ACP"]'),
+    })
     await expect(row).toHaveCount(1)
     await row.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
-    const rename = page.getByRole("dialog")
-    await rename
-      .getByRole("textbox", { name: "Name" })
-      .fill("Archived ACP example")
-    await rename.getByRole("button", { name: "Save", exact: true }).click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    const rename = page.getByRole("textbox", { name: "Rename conversation" })
+    await expect(rename).toBeFocused()
+    await rename.fill("Archived ACP example")
+    await rename.press("Enter")
     await expect(
       page.getByRole("heading", { name: "Archived ACP example" }),
     ).toBeVisible()

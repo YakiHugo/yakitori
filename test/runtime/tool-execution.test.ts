@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest"
+import type { SessionPermissionEvent } from "../../src/protocol/permissions.ts"
 import type { HookRunner } from "../../src/runtime/extensions/hooks.ts"
-import {
-  createPermissionGate,
-  type RuntimePermissionEvent,
-} from "../../src/runtime/permission-gate.ts"
+import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { executeToolCalls } from "../../src/runtime/tool-execution.ts"
 import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.ts"
 import {
@@ -41,7 +39,7 @@ function executionScope() {
 describe("tool execution dispatch and concurrency contracts", () => {
   it("expires permission without executing the tool or accepting late approval", async () => {
     const scope = executionScope()
-    const events: RuntimePermissionEvent[] = []
+    const events: SessionPermissionEvent[] = []
     let executions = 0
     const registry = createToolRegistry([
       {

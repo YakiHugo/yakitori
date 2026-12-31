@@ -368,9 +368,6 @@ export function directEngine(
     id,
     protocol,
     capabilities,
-    async connect() {
-      if (closed) throw new EngineSessionStateError("Engine is closed.")
-    },
     async probeCatalog(options) {
       return {
         ...(await driver.catalog(options?.cwd)),

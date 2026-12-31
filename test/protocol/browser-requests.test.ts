@@ -1,10 +1,6 @@
 import { expect, it } from "vitest"
 import {
   BrowserControlError,
-  parseBrowserChooserRequest,
-  parseBrowserDialogRequest,
-  parseBrowserDownloadRequest,
-  parseBrowserDragRequest,
   parseBrowserRequest,
 } from "../../src/protocol/desktop-browser.ts"
 
@@ -28,7 +24,6 @@ it("preserves a pinned document, including revision zero, and rejects invalid re
 it.each([
   {
     name: "drag action",
-    parse: parseBrowserDragRequest,
     input: {
       action: ["drag_drop"],
       target,
@@ -38,7 +33,6 @@ it.each([
   },
   {
     name: "download action",
-    parse: parseBrowserDownloadRequest,
     input: {
       action: ["download_cancel"],
       target,
@@ -47,17 +41,14 @@ it.each([
   },
   {
     name: "dialog action",
-    parse: parseBrowserDialogRequest,
     input: { action: ["dialog_disarm"], target },
   },
   {
     name: "chooser action",
-    parse: parseBrowserChooserRequest,
     input: { action: ["chooser_disarm"], target },
   },
   {
     name: "dialog response type",
-    parse: parseBrowserDialogRequest,
     input: {
       action: "dialog_arm",
       target,
@@ -65,8 +56,7 @@ it.each([
       response: { type: ["confirm"], accept: true },
     },
   },
-])("rejects an array used as a $name", ({ parse, input }) => {
-  expect(() => parse(input)).toThrow(BrowserControlError)
+])("rejects an array used as a $name", ({ input }) => {
   expect(() => parseBrowserRequest(input)).toThrow(BrowserControlError)
 })
 

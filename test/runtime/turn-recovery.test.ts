@@ -8,7 +8,7 @@ import {
   createExecutionViewState,
   projectExecutionView,
   reduceExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import { createRequestId } from "../../src/kernel/ids.ts"
 import {
   ModelStopReason,

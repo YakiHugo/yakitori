@@ -1,6 +1,6 @@
 import { CirclePause, CircleX, OctagonX, TriangleAlert } from "lucide-react"
 import { windowInputReason } from "../../../protocol/turn-recovery.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { cn } from "../../lib/utils.ts"
 
