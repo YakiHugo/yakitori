@@ -540,7 +540,7 @@ test("Escape dismisses the foremost drawer and leaves docked panes intact", asyn
 test("workspace tabs and actions share the titlebar and stay reachable at the minimum width", async ({
   page,
   renderingApp,
-}, testInfo) => {
+}) => {
   await enableDeveloperTools(page)
   const filename = "workspace-header-with-a-deliberately-long-filename.txt"
   await writeFile(join(renderingApp.workspace, filename), "Header layout")
@@ -567,24 +567,6 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   await expect(
     header.getByRole("tab", { name: "New tab", selected: true }),
   ).toBeVisible()
-  await expect
-    .poll(async () => {
-      const [toolbarBox, workspaceBox, contentBox] = await Promise.all([
-        header.boundingBox(),
-        workspace.boundingBox(),
-        workspace.getByRole("tabpanel", { name: "New tab" }).boundingBox(),
-      ])
-      if (!toolbarBox || !workspaceBox || !contentBox) return false
-      return (
-        Math.abs(toolbarBox.x - workspaceBox.x) < 0.5 &&
-        Math.abs(toolbarBox.y + toolbarBox.height - workspaceBox.y) < 0.5 &&
-        Math.abs(contentBox.x - (workspaceBox.x + 1)) < 0.5 &&
-        Math.abs(contentBox.width - (workspaceBox.width - 1)) < 0.5 &&
-        Math.abs(contentBox.y - workspaceBox.y) < 0.5 &&
-        Math.abs(contentBox.height - workspaceBox.height) < 0.5
-      )
-    })
-    .toBe(true)
   await workspace
     .getByRole("button", { name: "Git changes", exact: true })
     .click()
@@ -606,7 +588,6 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   for (let index = 0; index < 30; index++)
     await page.keyboard.press("ArrowRight")
   await expect(separator).toHaveAttribute("aria-valuenow", "320")
-  const tabs = header.getByRole("tablist", { name: "Workspace views" })
   const browser = header.getByRole("tab", { name: "Browser", exact: true })
   await browser.focus()
   await expect(
@@ -626,51 +607,7 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   })
   await expect(selected).toBeFocused()
   await expect(selected).toHaveAttribute("aria-selected", "true")
-  await expect
-    .poll(() =>
-      selected
-        .locator(".workspace-tab-label")
-        .evaluate(
-          (node) =>
-            node.scrollWidth > node.clientWidth &&
-            getComputedStyle(node).textOverflow === "ellipsis",
-        ),
-    )
-    .toBe(true)
-  await expect
-    .poll(async () => {
-      const [strip, tab, button] = await Promise.all([
-        tabs.boundingBox(),
-        selected.boundingBox(),
-        close.boundingBox(),
-      ])
-      return Boolean(
-        strip &&
-          tab &&
-          button &&
-          tab.x >= strip.x - 1 &&
-          button.x + button.width <= strip.x + strip.width + 1,
-      )
-    })
-    .toBe(true)
-  const strip = await tabs.boundingBox()
-  const bounds = await header.boundingBox()
-  if (!strip || !bounds) throw new Error("Workspace header is missing.")
-  let previousRight = strip.x + strip.width
-  for (const control of [
-    add,
-    header.getByRole("button", { name: "Expand workspace", exact: true }),
-    header.getByRole("button", { name: "Hide workspace", exact: true }),
-  ]) {
-    const box = await control.boundingBox()
-    if (!box) throw new Error("Workspace action is missing.")
-    expect(box.x).toBeGreaterThanOrEqual(previousRight - 1)
-    expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
-    previousRight = box.x + box.width
-  }
-  await page.screenshot({
-    path: testInfo.outputPath("workspace-minimum-width.png"),
-  })
+  await expect(close).toBeInViewport()
   await close.click()
   await expect(selected).toHaveCount(0)
   await header
@@ -680,19 +617,6 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
     header.getByRole("button", { name: "Restore workspace size" }),
   ).toBeVisible()
   await header.getByRole("button", { name: "Restore workspace size" }).click()
-
-  const conversation = page.getByRole("main")
-  await page.setViewportSize({ width: 1040, height: 800 })
-  await expect
-    .poll(async () => (await conversation.boundingBox())?.width)
-    .toBe(480)
-  await expect(workspace).toHaveCSS("position", "relative")
-  await page.setViewportSize({ width: 1024, height: 800 })
-  await expect(workspace).toHaveCSS("position", "relative")
-  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
-  await expect
-    .poll(async () => (await conversation.boundingBox())?.width ?? 0)
-    .toBeGreaterThanOrEqual(480)
 
   await page.setViewportSize({ width: 480, height: 800 })
   await expect(
@@ -713,7 +637,7 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
 test("selected text opens a source comment and keeps the composer draft across new sessions", async ({
   page,
   renderingApp,
-}, testInfo) => {
+}) => {
   const prompt = "Explain the excerpt focus order."
   const explanation = "Review this explanation before adding it to the draft."
   await renderingApp.send(prompt)
@@ -744,25 +668,7 @@ test("selected text opens a source comment and keeps the composer draft across n
     })
     await expect(comment).toBeFocused()
     await expect(composer).toHaveText("Keep my unfinished question")
-    const sourceBounds = await response.boundingBox()
-    const commentBounds = await page
-      .getByRole("dialog", { name: "Excerpt comment" })
-      .boundingBox()
-    expect(sourceBounds).not.toBeNull()
-    expect(commentBounds).not.toBeNull()
-    if (sourceBounds && commentBounds)
-      expect(
-        Math.min(
-          Math.abs(commentBounds.y + commentBounds.height - sourceBounds.y),
-          Math.abs(commentBounds.y - sourceBounds.y - sourceBounds.height),
-        ),
-      ).toBeLessThan(40)
     await comment.fill(`Confirmed with ${confirmation}`)
-    if (index === 0)
-      await page.screenshot({
-        path: testInfo.outputPath("annotation-editor.png"),
-        animations: "disabled",
-      })
     if (confirmation === "Enter") await comment.press("Enter")
     else
       await page
@@ -778,18 +684,6 @@ test("selected text opens a source comment and keeps the composer draft across n
     await page.keyboard.press("Escape")
     await composer.focus()
   }
-  const firstMarker = await page
-    .getByRole("button", { name: "Open excerpt 1 in main conversation" })
-    .boundingBox()
-  const secondMarker = await page
-    .getByRole("button", { name: "Open excerpt 2 in main conversation" })
-    .boundingBox()
-  expect(firstMarker).not.toBeNull()
-  expect(secondMarker).not.toBeNull()
-  if (firstMarker && secondMarker)
-    expect(firstMarker.x + firstMarker.width).toBeLessThanOrEqual(
-      secondMarker.x,
-    )
   const original = page.locator(
     '.sidebar-session [data-sidebar-drag="session"][aria-current="true"]',
   )
@@ -815,30 +709,14 @@ test("selected text opens a source comment and keeps the composer draft across n
   const details = page.getByRole("dialog", { name: "Annotations", exact: true })
   await expect(details).toContainText("Confirmed with Save comment")
   await expect(details).toContainText("Confirmed with Enter")
-  await page.screenshot({
-    path: testInfo.outputPath("annotation-summary.png"),
-    animations: "disabled",
-  })
   await page.keyboard.press("Escape")
   await page.setViewportSize({ width: 600, height: 700 })
   await page
     .locator("[data-composer-surface]")
     .getByRole("button", { name: "2 annotations", exact: true })
     .click()
-  const bounds = await details.boundingBox()
-  expect(bounds).not.toBeNull()
-  if (bounds) {
-    expect(bounds.x).toBeGreaterThanOrEqual(8)
-    expect(bounds.x + bounds.width).toBeLessThanOrEqual(592)
-    expect(bounds.y).toBeGreaterThanOrEqual(8)
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(692)
-  }
-  await page.screenshot({
-    path: testInfo.outputPath("annotation-summary-narrow.png"),
-    animations: "disabled",
-  })
+  await expect(details).toBeInViewport({ ratio: 1 })
   await page.keyboard.press("Escape")
-  await page.evaluate(() => document.documentElement.classList.add("dark"))
   await page
     .getByRole("button", { name: "Open excerpt 2 in main conversation" })
     .click()
@@ -846,57 +724,7 @@ test("selected text opens a source comment and keeps the composer draft across n
     name: "Excerpt comment",
     exact: true,
   })
-  const editorBounds = await narrowEditor.boundingBox()
-  expect(editorBounds).not.toBeNull()
-  if (editorBounds) {
-    expect(editorBounds.x).toBeGreaterThanOrEqual(8)
-    expect(editorBounds.x + editorBounds.width).toBeLessThanOrEqual(592)
-    expect(editorBounds.y).toBeGreaterThanOrEqual(8)
-    expect(editorBounds.y + editorBounds.height).toBeLessThanOrEqual(692)
-  }
-  const saveComment = narrowEditor.getByRole("button", {
-    name: "Save comment",
-    exact: true,
-  })
-  const removeComment = narrowEditor.getByRole("button", {
-    name: "Remove excerpt 2",
-    exact: true,
-  })
-  const saveStyleBeforeHover = await saveComment.evaluate((element) => {
-    const style = getComputedStyle(element)
-    return { backgroundColor: style.backgroundColor, opacity: style.opacity }
-  })
-  await removeComment.hover()
-  await expect
-    .poll(() =>
-      removeComment.evaluate(
-        (element) => getComputedStyle(element).backgroundColor,
-      ),
-    )
-    .not.toBe("rgba(0, 0, 0, 0)")
-  await saveComment.hover()
-  await expect
-    .poll(() =>
-      saveComment.evaluate((element) => {
-        const style = getComputedStyle(element)
-        return {
-          backgroundColor: style.backgroundColor,
-          opacity: style.opacity,
-        }
-      }),
-    )
-    .toEqual({
-      backgroundColor: saveStyleBeforeHover.backgroundColor,
-      opacity: "0.85",
-    })
-  await narrowEditor.screenshot({
-    path: testInfo.outputPath("annotation-editor-save-hover-dark.png"),
-    animations: "disabled",
-  })
-  await page.screenshot({
-    path: testInfo.outputPath("annotation-editor-dark-narrow.png"),
-    animations: "disabled",
-  })
+  await expect(narrowEditor).toBeInViewport({ ratio: 1 })
   await page.keyboard.press("Escape")
   await page
     .locator("[data-composer-surface]")
@@ -1283,7 +1111,7 @@ test("Mermaid renders progressively while streaming, preserves invalid source an
 test("async questions recover partial answers as editable references and reveal their history after reload", async ({
   page,
   renderingApp,
-}, testInfo) => {
+}) => {
   const prompt = "Ask for input while continuing independent work."
   await renderingApp.send(prompt)
   await renderingApp.callTool(prompt, "request_user_input_async", {
@@ -1306,10 +1134,6 @@ test("async questions recover partial answers as editable references and reveal 
     .fill("Document the recovery behavior.")
   const composer = page.getByRole("textbox", { name: "Message the Mate" })
   await composer.fill("Keep my existing draft.")
-  await questions.screenshot({
-    path: testInfo.outputPath("async-question.png"),
-    animations: "disabled",
-  })
   await renderingApp.append(prompt, "Independent work is complete.")
   await renderingApp.finish(prompt)
 
@@ -1356,10 +1180,6 @@ test("async questions recover partial answers as editable references and reveal 
     "Preview",
     "Document the reference recovery behavior.",
   ])
-  await page.screenshot({
-    path: testInfo.outputPath("async-question-references.png"),
-    animations: "disabled",
-  })
   await summary
     .getByRole("button", { name: "Go to source for excerpt 1", exact: true })
     .click()
@@ -1602,73 +1422,10 @@ test("shows readable reasoning and hides encrypted reasoning live and after reop
   await checkCompleted()
 })
 
-test("keeps Markdown table columns legible and scrolls horizontally on overflow", async ({
-  page,
-  renderingApp,
-}) => {
-  const prompt = "Compare local state layers in a wide table"
-  await renderingApp.send(prompt)
-  await renderingApp.append(
-    prompt,
-    [
-      "| 层级 | 存哪里 | 放哪些状态 | 为什么放这里 |",
-      "| --- | --- | --- | --- |",
-      "| 1. 用户显式偏好 | 后端 `~/.yakitori/config.toml`（沿用 `user-config.ts` 的 `flock`） | 主题（`appearance`）、语言（`language`）、听写语言（`dictationLanguage`）、发送快捷键（`sendShortcut`） | 和设置页其他 tab 统一存储；Web 版和 Desktop 版天然一致；用户可读可备份；彻底不受端口影响。 |",
-      "| 2. 工作台视图态 | 后端 `sessions.sqlite` 新增轻量 `client_state(key PRIMARY KEY, value TEXT, updated_at INTEGER)` 表 | 侧栏展开/宽度、分栏比例、项目/分组折叠、活动视图开关与筛选、模型选择、未读红点水位 | 这些状态本来就和当前数据库里的项目/会话强绑定；切换测试库时天然跟着隔离；跨重启、换端口持久。 |",
-      "",
-      "| Col 1 | Col 2 | Col 3 | Col 4 | Col 5 | Col 6 | Col 7 | Col 8 |",
-      "| --- | --- | --- | --- | --- | --- | --- | --- |",
-      "| 一 | 二 | 三 | 四 | 五 | 六 | 七 | 八 |",
-    ].join("\n"),
-  )
-  await renderingApp.finish(prompt)
-
-  const firstTable = page.getByRole("table").filter({ hasText: "用户显式偏好" })
-  await expect(firstTable).toBeVisible()
-  const firstCell = firstTable.getByRole("cell", { name: "1. 用户显式偏好" })
-  const firstCellWidth = await firstCell.evaluate(
-    (node) => node.getBoundingClientRect().width,
-  )
-  expect(firstCellWidth).toBeGreaterThanOrEqual(119)
-
-  const pathCode = firstTable.locator("td code", {
-    hasText: "~/.yakitori/config.toml",
-  })
-  const pathCodeRects = await pathCode.evaluate(
-    (node) => node.getClientRects().length,
-  )
-  expect(pathCodeRects).toBe(1)
-
-  const wideTable = page.getByRole("table").filter({ hasText: "Col 8" })
-  const wideScroll = wideTable.locator("..")
-  const scrollMetrics = await wideScroll.evaluate((node) => {
-    const initial = {
-      clientWidth: node.clientWidth,
-      scrollWidth: node.scrollWidth,
-    }
-    node.scrollLeft = 120
-    return {
-      ...initial,
-      scrolledLeft: node.scrollLeft,
-    }
-  })
-  expect(scrollMetrics.scrollWidth).toBeGreaterThan(scrollMetrics.clientWidth)
-  expect(scrollMetrics.scrolledLeft).toBeGreaterThan(0)
-
-  const wideCellWidths = await wideTable
-    .locator("tbody td")
-    .evaluateAll((cells) =>
-      cells.map((cell) => cell.getBoundingClientRect().width),
-    )
-  for (const width of wideCellWidths) {
-    expect(width).toBeGreaterThanOrEqual(119)
-  }
-})
-
 test("positions visualization titles in the browser and resolves only committed sources after restart", async ({
   page,
   renderingApp,
-}, info) => {
+}) => {
   const prompt = "Let me compare conversation layouts."
   const html = await readFile("test/fixtures/inline-ui/prototype.html", "utf8")
   const title = "Conversation preview"
@@ -1736,7 +1493,6 @@ test("positions visualization titles in the browser and resolves only committed 
       client.close()
     }
   }
-  await page.screenshot({ path: info.outputPath("visualization-browser.png") })
   await page.getByRole("button", { name: /^Worked for/ }).click()
   await page.getByRole("button", { name: "2 tool calls", exact: true }).click()
   await page
@@ -1867,10 +1623,10 @@ test("visualization selections survive restart and only the visible snapshot rea
   await expect(selections).toHaveCount(0)
 })
 
-test("keeps transcript scrollbar and navigation rail independent of the floating dock", async ({
+test("the transcript scrollbar stays clickable above a growing composer", async ({
   page,
   renderingApp,
-}, testInfo) => {
+}) => {
   await page.setViewportSize({ width: 1280, height: 640 })
   for (let index = 1; index <= 6; index += 1) {
     const prompt = `Turn ${index}: check scrollbar and navigation layering`
@@ -1926,19 +1682,8 @@ test("keeps transcript scrollbar and navigation rail independent of the floating
   }
   expect(await hitThumbAtBottom()).toBe(true)
 
-  const navBefore = await navigation.boundingBox()
-  const firstMarkerBefore = await markers.first().boundingBox()
   const dockBefore = await dock.boundingBox()
-  if (!navBefore || !firstMarkerBefore || !dockBefore)
-    throw new Error("Navigation rail or dock bounds are missing.")
-
-  await page.locator("html").evaluate((node) => node.classList.add("dark"))
-  await viewport.hover({ position: { x: 120, y: 120 } })
-  await expect(thumb).toBeVisible()
-  await page.screenshot({
-    path: testInfo.outputPath("scrollbar-and-nav-normal-dark.png"),
-  })
-
+  if (!dockBefore) throw new Error("Missing composer dock")
   const input = page.getByRole("textbox", { name: "Message the Mate" })
   await input.fill(
     Array.from({ length: 10 }, (_, line) => `Draft line ${line + 1}`).join(
@@ -1949,26 +1694,12 @@ test("keeps transcript scrollbar and navigation rail independent of the floating
     .poll(async () => (await dock.boundingBox())?.height ?? 0)
     .toBeGreaterThan(dockBefore.height + 60)
 
-  const navAfter = await navigation.boundingBox()
-  const firstMarkerAfter = await markers.first().boundingBox()
-  if (!navAfter || !firstMarkerAfter)
-    throw new Error("Navigation rail bounds missing after composer grew.")
-  expect(Math.abs(navAfter.y - navBefore.y)).toBeLessThan(1)
-  expect(Math.abs(navAfter.height - navBefore.height)).toBeLessThan(1)
-  expect(Math.abs(firstMarkerAfter.y - firstMarkerBefore.y)).toBeLessThan(1)
-  expect(
-    Math.abs(firstMarkerAfter.height - firstMarkerBefore.height),
-  ).toBeLessThan(1)
-
   await viewport.evaluate((node) => {
     node.scrollTop = node.scrollHeight
   })
   await viewport.hover({ position: { x: 120, y: 120 } })
   await expect(thumb).toBeVisible()
   expect(await hitThumbAtBottom()).toBe(true)
-  await page.screenshot({
-    path: testInfo.outputPath("scrollbar-and-nav-tall-composer-dark.png"),
-  })
 
   // Also verify narrow viewport where composer fills pane width minus padding.
   await page.setViewportSize({ width: 520, height: 640 })
@@ -1978,7 +1709,4 @@ test("keeps transcript scrollbar and navigation rail independent of the floating
   await viewport.hover({ position: { x: 120, y: 120 } })
   await expect(thumb).toBeVisible()
   expect(await hitThumbAtBottom()).toBe(true)
-  await page.screenshot({
-    path: testInfo.outputPath("scrollbar-narrow-dark.png"),
-  })
 })

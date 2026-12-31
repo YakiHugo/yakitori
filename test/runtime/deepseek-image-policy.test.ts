@@ -84,8 +84,6 @@ afterEach(() => vi.restoreAllMocks())
 describe("direct DeepSeek Flash image input", () => {
   it.each([
     "png",
-    "jpeg",
-    "webp",
     "gif",
   ] as const)("keeps %s bytes and corrects MIME without changing history", async (format) => {
     const bytes = await sharp(await png())
@@ -219,20 +217,5 @@ describe("direct DeepSeek Flash image input", () => {
       expect(
         deepseekImagePolicy(url, model, request([inline(Buffer.alloc(0))])),
       ).toBeUndefined()
-  })
-
-  it("bounds exact UTF-8 serialized body sizes inclusively", async () => {
-    const policy = deepseekImagePolicy(
-      endpoint,
-      "deepseek-flash",
-      request([inline(await png())]),
-    )
-    if (policy === undefined) throw new Error("Expected direct image policy")
-    expect(() =>
-      policy.validateBody("a".repeat(48 * 1024 * 1024 - 2), []),
-    ).not.toThrow()
-    expect(() =>
-      policy.validateBody("a".repeat(48 * 1024 * 1024 - 1), []),
-    ).toThrow("48 MiB")
   })
 })

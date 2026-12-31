@@ -31,7 +31,11 @@ export type ComputerUseStatus = Readonly<{
   message?: string
 }>
 
-export type McpToolSummary = Readonly<{ name: string; description?: string }>
+export type McpToolSummary = Readonly<{
+  name: string
+  description?: string
+  estimatedTokens?: number
+}>
 
 export type McpServerSummary = Readonly<{
   name: string
@@ -45,6 +49,7 @@ export type McpServerSummary = Readonly<{
   lastCheck?: Readonly<{ at: number; error?: string; protocolVersion?: string }>
   needsLogin?: boolean
   toolCount: number
+  estimatedTokens?: number
   catalog?: readonly McpToolSummary[]
   required: boolean
   authenticated: boolean

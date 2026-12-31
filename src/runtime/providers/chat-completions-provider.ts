@@ -1033,6 +1033,8 @@ export function toChatCompletionsMessages(
         content: message.content.every((block) => block.type === "text")
           ? message.content.map((block) => block.text).join("")
           : message.content.map((block) => {
+              if (block.type === "video")
+                throw new Error("Video frames were not projected.")
               if (block.type === "text")
                 return { type: "text" as const, text: block.text }
               if (block.type === "document")

@@ -476,7 +476,11 @@ export async function compactLiveHistory(
     while (result === undefined) {
       const messages = await prepareModelMedia(
         completeToolCallHistory(source, compactionStep.toolRouter.exposes),
-        stepMediaOptions(compactionStep, input.rolloutAssets, input.signal),
+        {
+          ...stepMediaOptions(compactionStep, input.rolloutAssets, input.signal),
+          // Background summarization must not initiate new video uploads.
+          nativeVideo: undefined,
+        },
       )
       try {
         result = await compact(

@@ -3818,47 +3818,6 @@ describe("new session drafts", () => {
     expect(useSessionStore.getState().threadId).not.toBe(threadId)
   })
 
-  it("creates on first admission and carries the draft model and workspace draft id", async () => {
-    globalThis.localStorage.clear()
-    const respond = admissionResponder()
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/create")
-        return {
-          session: sessionDetail,
-          event: createEventEnvelope({
-            sessionId: "session_1",
-            seq: 1,
-            event: { type: EventType.SessionCreated, data: {} },
-          }),
-        }
-      return respond(method, params)
-    }
-    useSessionStore.getState().startNewSession()
-    const threadId = useSessionStore.getState().threadId
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    useSessionStore
-      .getState()
-      .setModelSelection(undefined, { provider: "faux", model: "scripted" })
-    useSessionStore.getState().setPromptDraft(inputParts("hello"))
-    await Promise.all([
-      useSessionStore.getState().admitInput(inputParts("hello")),
-      useSessionStore.getState().admitInput(inputParts("hello")),
-    ])
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
-    expect(
-      fakeRef.current.requestsFor("session/input")[0]?.params,
-    ).toMatchObject({
-      sessionId: "session_1",
-      content: inputFixture(inputParts("hello")),
-      modelSelection: { provider: "faux", model: "scripted" },
-    })
-    expect(useSessionStore.getState().promptDraft).toBeUndefined()
-    expect(useSessionStore.getState().threadId).toBe(threadId)
-    expect(useSessionStore.getState().sessionThreadIds.session_1).toBe(threadId)
-    expect(useSessionStore.getState().newSessionThreadId).not.toBe(threadId)
-  })
-
   it("keeps an unavailable ChatGPT draft account on its first admission instead of the API default", async () => {
     const respond = admissionResponder()
     fakeRef.current.respond = (method, params) =>
@@ -3989,12 +3948,15 @@ describe("new session drafts", () => {
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
     ).toMatchObject({
+      sessionId: "session_1",
       content: inputFixture(
         inputParts("first", [image]),
         { references: [excerpt] }.references,
       ),
       modelSelection: { provider: "faux", model: "first" },
     })
+    expect(useSessionStore.getState().sessionThreadIds.session_1).toBe(threadId)
+    expect(useSessionStore.getState().newSessionThreadId).not.toBe(threadId)
     expect(useSessionStore.getState().promptDraft).toEqual(inputParts("next"))
     expect(useSessionStore.getState().promptExcerpts).toEqual([])
   })

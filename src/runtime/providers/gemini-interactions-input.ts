@@ -6,6 +6,7 @@ import {
   type ModelUserContentBlock,
   requireModelDocumentData,
   requireModelImageData,
+  requireModelVideoData,
 } from "../models/model.ts"
 import { groupModelResponses } from "../models/model-history.ts"
 import { portableModelContent, replayModelNativeItems } from "../models/model-native.ts"
@@ -164,6 +165,12 @@ export function toGeminiInteractionInput(
 }
 
 function interactionContent(block: ModelUserContentBlock): JsonObject {
+  if (block.type === "video")
+    return {
+      type: "video",
+      mime_type: block.mediaType,
+      data: requireModelVideoData(block),
+    }
   if (block.type === "text") return { type: "text", text: block.text }
   return {
     type: block.type,

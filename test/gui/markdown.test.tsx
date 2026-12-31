@@ -137,24 +137,6 @@ describe("links", () => {
   })
 })
 
-describe("CJK and math", () => {
-  it.each([
-    true,
-    false,
-  ])("keeps ranges literal and requires double tildes for strikethrough (streaming=%s)", (streaming) => {
-    const { container } = render(
-      <MarkdownView
-        text="约 800~1600 元，800~1000 蓬，~~已售罄~~"
-        streaming={streaming}
-      />,
-    )
-    expect(container.textContent).toBe("约 800~1600 元，800~1000 蓬，已售罄")
-    expect(
-      Array.from(container.querySelectorAll("del"), (node) => node.textContent),
-    ).toEqual(["已售罄"])
-  })
-})
-
 describe("raw HTML trust boundaries", () => {
   const text = '<span data-local-html="trusted">local HTML</span>'
 

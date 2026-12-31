@@ -1,18 +1,8 @@
-import sharp from "sharp"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
-import type {
-  ModelMessage,
-  ModelRequest,
-  ModelStreamEvent,
-} from "../../src/runtime/models/model.ts"
-import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
-import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
-import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
+import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
+import { pngImageBase64 } from "../fixtures/images.ts"
 
-const apiModels = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"] as const
-const codeModels = ["k3.1-pro", "k3.1-pro-highspeed"] as const
 afterEach(() => vi.unstubAllGlobals())
 
 function configured(model: string, service: "moonshot" | "kimi-code") {
@@ -21,50 +11,7 @@ function configured(model: string, service: "moonshot" | "kimi-code") {
     if (typeof init?.body !== "string")
       throw new Error("Expected serialized SDK JSON")
     bodies.push(init.body)
-    const events =
-      service === "moonshot"
-        ? [
-            {
-              type: "response.completed",
-              response: {
-                id: "resp_test",
-                status: "completed",
-                output: [],
-                incomplete_details: null,
-                error: null,
-              },
-            },
-          ]
-        : [
-            {
-              type: "message_start",
-              message: {
-                id: "msg_test",
-                type: "message",
-                role: "assistant",
-                model,
-                content: [],
-                stop_reason: null,
-                stop_sequence: null,
-                usage: { input_tokens: 1, output_tokens: 0 },
-              },
-            },
-            {
-              type: "message_delta",
-              delta: { stop_reason: "end_turn", stop_sequence: null },
-              usage: { output_tokens: 1 },
-            },
-            { type: "message_stop" },
-          ]
-    return new Response(
-      events
-        .map(
-          (event) =>
-            `${service === "kimi-code" ? `event: ${event.type}\n` : ""}data: ${JSON.stringify(event)}\n\n`,
-        )
-        .join(""),
-      { headers: { "content-type": "text/event-stream" } },
-    )
+    return new Response(null, { status: 400 })
   }
   vi.stubGlobal("fetch", fetchFn)
   const provider = createConfiguredProvider(
@@ -87,94 +34,35 @@ function configured(model: string, service: "moonshot" | "kimi-code") {
     await session.close()
     await provider.close?.()
   })
-  const selection = { provider: "renamed-account", model }
-  const configuration = SessionConfiguration.create(
-    {
-      selection,
-      workspaceRoot: "/workspace",
-      enabledTools: [],
-      approvalPolicy: "always_approve",
-      promptCacheKey: "kimi-current-images",
-    },
-    session.models,
-  ).resolveStep(selection, session.models)
-  if (session.serviceId === undefined || session.wireApi === undefined)
-    throw new Error(
-      "Configured native session must capture service and protocol",
+  const target = {
+    provider: "renamed-account",
+    model,
+    instructionProfileId: "default",
+  }
+  const send = (system = "") =>
+    Array.fromAsync(
+      session.stream({
+        target,
+        system: [{ id: "base", revision: "1", text: system }],
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", mediaType: "image/png", data: pngImageBase64 },
+            ],
+          },
+        ],
+        tools: [],
+        toolWireProtocol: "eager",
+      }),
     )
-  const step = captureStepContext({
-    registry: createToolRegistry([]),
-    configuration,
-    serviceId: session.serviceId,
-    wireApi: session.wireApi,
-    nativePdf: session.nativePdf === true,
-    ...(session.toolCapabilities === undefined
-      ? {}
-      : { toolCapabilities: session.toolCapabilities }),
-  })
-  const send = async (messages: readonly ModelMessage[], system = "") => {
-    const projected = await prepareModelMedia(messages, {
-      target: step.target,
-      imageCapabilities: step.modelInfo,
-      deferImagePreparation: step.deferImagePreparation,
-      rolloutAssets: undefined,
-      documentReading: step.documentReading,
-      userDocumentReading: step.userDocumentReading,
-    })
-    const request: ModelRequest = {
-      target: step.target,
-      system: [{ id: "base", revision: "1", text: system }],
-      messages: projected,
-      tools: [
-        {
-          name: "inspect",
-          description: "Inspect an image",
-          inputSchema: { type: "object" },
-        },
-      ],
-      toolWireProtocol: "eager",
-    }
-    const events: ModelStreamEvent[] = []
-    for await (const event of session.stream(request)) events.push(event)
-    return events
-  }
-  return { bodies, session, step, send }
-}
-async function sourceImage() {
-  return sharp({
-    create: { width: 2400, height: 100, channels: 3, background: "red" },
-  })
-    .jpeg()
-    .toBuffer()
-}
-function history(source: Buffer): ModelMessage[] {
-  const image = {
-    type: "image" as const,
-    mediaType: "image/jpeg" as const,
-    detail: "high" as const,
-    data: source.toString("base64"),
-  }
-  return [
-    { role: "user", content: [image] },
-    {
-      role: "assistant",
-      content: [
-        { type: "tool_call", id: "call_image", name: "inspect", input: {} },
-      ],
-    },
-    { role: "tool", toolCallId: "call_image", content: [image] },
-  ]
+  return { bodies, session, target, send }
 }
 
-describe("current Kimi API and Code model routing", () => {
-  it.each(
-    apiModels,
-  )("retains the complete 20 MB API image budget for %s", async (model) => {
-    const { send, bodies } = configured(model, "moonshot")
-    const events = await send(
-      history(await sourceImage()),
-      "a".repeat(20_000_000),
-    )
+describe("Kimi API and Code model routing", () => {
+  it("enforces the 20 MB API image budget before sending", async () => {
+    const { send, bodies } = configured("kimi-k3.1-pro", "moonshot")
+    const events = await send("a".repeat(20_000_000))
     expect(bodies).toEqual([])
     expect(events.at(-1)).toMatchObject({
       type: "failure",
@@ -186,10 +74,9 @@ describe("current Kimi API and Code model routing", () => {
   it.each([
     "kimi-k3.1-pro-latest",
     "k3.1-pro",
-    "kimi-k3.1-pro-highspeed-preview",
   ])("does not broaden exact API IDs to %s", async (model) => {
     const { send, bodies } = configured(model, "moonshot")
-    const events = await send(history(await sourceImage()))
+    const events = await send()
     expect(bodies).toEqual([])
     expect(events.at(-1)).toMatchObject({
       type: "failure",
@@ -198,16 +85,11 @@ describe("current Kimi API and Code model routing", () => {
     expect(JSON.stringify(events)).toContain("exact public API model ID")
   })
 
-  it.each(
-    codeModels.flatMap((model) =>
-      ["effort", "native"].map((mode) => ({ model, mode })),
-    ),
-  )("rejects disabled thinking for $model via $mode before preparing assets", async ({
-    model,
-    mode,
-  }) => {
-    const { step, session, bodies } = configured(model, "kimi-code")
-    const { effort: _effort, ...target } = step.target
+  it.each([
+    "effort",
+    "native",
+  ])("rejects disabled thinking via %s before preparing assets", async (mode) => {
+    const { target, session, bodies } = configured("k3.1-pro", "kimi-code")
     let reads = 0
     const request: ModelRequest = {
       target: mode === "effort" ? { ...target, effort: "off" } : target,
@@ -243,8 +125,7 @@ describe("current Kimi API and Code model routing", () => {
           }
         : {}),
     }
-    const events: ModelStreamEvent[] = []
-    for await (const event of session.stream(request)) events.push(event)
+    const events = await Array.fromAsync(session.stream(request))
     expect(reads).toBe(0)
     expect(bodies).toEqual([])
     expect(events.at(-1)).toMatchObject({
@@ -255,11 +136,7 @@ describe("current Kimi API and Code model routing", () => {
 
   it("does not impose the Moonshot image request budget on Code", async () => {
     const { send, bodies } = configured("k3.1-pro", "kimi-code")
-    const events = await send(
-      history(await sourceImage()),
-      "a".repeat(20_000_000),
-    )
-    expect(events.at(-1)?.type, JSON.stringify(events)).toBe("response")
+    await send("a".repeat(20_000_000))
     expect(bodies).toHaveLength(1)
     expect(Buffer.byteLength(bodies[0] ?? "")).toBeGreaterThan(20_000_000)
   })

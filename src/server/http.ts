@@ -5,6 +5,7 @@ import {
   type ServerResponse,
 } from "node:http"
 import { extname, join, resolve, sep } from "node:path"
+import type { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ModelRoutePreviewer } from "../protocol/model-routing.ts"
@@ -19,6 +20,7 @@ import { validateLocalRequest } from "./cors.ts"
 import type { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "./event-hub.ts"
 import type { McpService } from "./mcp-service.ts"
+import type { MemoryService } from "./memory-service.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
@@ -50,6 +52,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly chatgpt?: ChatGPTConnections
   readonly weixin?: WeixinService
   readonly mcp?: McpService
+  readonly memory?: MemoryService
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
   readonly goals?: SessionGoalService
@@ -172,6 +175,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { providerConfiguration: options.providerConfiguration }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
       ...(options.interactions === undefined
         ? {}
         : { interactions: options.interactions }),
@@ -344,10 +348,16 @@ async function handleRequest(
       return
     }
     try {
-      const file = await rolloutAssets.openRead({
-        rolloutId: route.rolloutId,
-        path: route.path,
-      })
+      const contentType = rolloutAssetContentType(route.path)
+      const video = contentType.startsWith("video/")
+      const transfer = assetTransfer(request, response)
+      const file = await rolloutAssets.openRead(
+        {
+          rolloutId: route.rolloutId,
+          path: route.path,
+        },
+        video ? transfer.selectRange : undefined,
+      )
       const downloadName = url.searchParams.get("download")
       const download =
         downloadName !== null &&
@@ -362,18 +372,16 @@ async function handleRequest(
         ) &&
         downloadName !== "." &&
         downloadName !== ".."
-      response.writeHead(200, {
+      await transfer.send(file.stream, file.totalBytes, {
         ...(download
           ? {
               "Content-Disposition": `attachment; filename="download.pdf"; filename*=UTF-8''${encodeURIComponent(downloadName).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
             }
           : {}),
         "Cache-Control": "private, no-store",
-        "Content-Length": file.totalBytes,
-        "Content-Type": rolloutAssetContentType(route.path),
+        "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
       })
-      await pipeline(file.stream, response)
     } catch {
       if (response.headersSent) {
         response.destroy()
@@ -403,6 +411,53 @@ async function handleRequest(
     response,
     errorResult(404, ApiErrorCode.NotFound, "Route not found."),
   )
+}
+
+// Select a single range against the opened handle's size, then describe exactly
+// that slice on the wire. Neither asset route issues strong If-Range validators.
+function assetTransfer(request: IncomingMessage, response: ServerResponse) {
+  let seekable = false
+  let slice: { start: number; end: number } | undefined
+  return {
+    selectRange(size: number) {
+      seekable = true
+      if (request.headers["if-range"] !== undefined) return
+      const range = request.headers.range?.match(/^bytes=(\d*)-(\d*)$/i)
+      if (!range || (!range[1] && !range[2])) return
+      const start = range[1]
+        ? Number(range[1])
+        : Math.max(0, size - Number(range[2]))
+      const end =
+        range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+      slice = { start, end }
+      if (start <= end) return slice
+    },
+    async send(
+      stream: Readable,
+      size: number,
+      headers: Record<string, string>,
+    ) {
+      if (slice && slice.start > slice.end) {
+        stream.destroy()
+        response.writeHead(416, {
+          ...headers,
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes */${size}`,
+        })
+        response.end()
+        return
+      }
+      response.writeHead(slice ? 206 : 200, {
+        ...headers,
+        ...(seekable ? { "Accept-Ranges": "bytes" } : {}),
+        ...(slice
+          ? { "Content-Range": `bytes ${slice.start}-${slice.end}/${size}` }
+          : {}),
+        "Content-Length": slice ? slice.end - slice.start + 1 : size,
+      })
+      await pipeline(stream, response)
+    },
+  }
 }
 
 function routeRequest(method: string, url: URL): Route {
@@ -716,6 +771,9 @@ type Route =
 
 function rolloutAssetContentType(path: string): string {
   const extension = extname(path).toLowerCase()
+  if (extension === ".mp4") return "video/mp4"
+  if (extension === ".mov") return "video/quicktime"
+  if (extension === ".webm") return "video/webm"
   if (extension === ".pdf") return "application/pdf"
   if (extension === ".gif") return "image/gif"
   if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg"

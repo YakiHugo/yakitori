@@ -94,6 +94,7 @@ import {
   type ImageDetail,
   isAssetSource,
   isImageAttachment,
+  isVideoAttachment,
 } from "../protocol/asset-types.ts"
 import { isContextExcerpts } from "../protocol/input-context.ts"
 import {
@@ -926,6 +927,7 @@ export function isModelMessage(value: unknown): value is ModelMessage {
             isJsonObject(block.providerMetadata))) ||
         (value.role === "user" &&
           (isModelImageBlock(block) ||
+            isModelVideoBlock(block) ||
             (isModelDocumentBlock(block) && block.data === undefined))),
     ) &&
     (value.context === undefined || isModelHistoryContext(value.context))
@@ -1185,6 +1187,12 @@ function isModelToolInputFormat(value: unknown): boolean {
     (value.syntax === "lark" || value.syntax === "regex") &&
     isString(value.definition)
   )
+}
+
+function isModelVideoBlock(value: unknown): boolean {
+  if (!isRecord(value) || value.type !== "video") return false
+  const { type: _, ...video } = value
+  return isVideoAttachment(video)
 }
 
 function isModelImageBlock(value: unknown): boolean {

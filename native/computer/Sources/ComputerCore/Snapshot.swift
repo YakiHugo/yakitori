@@ -201,7 +201,11 @@ func elementFrame(_ element: AXUIElement) -> CGRect? {
     var dimensions = CGSize.zero
     guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
           AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
-    return CGRect(origin: origin, size: dimensions)
+    let frame = CGRect(origin: origin, size: dimensions)
+    guard !frame.isNull, !frame.isInfinite,
+          frame.minX.isFinite, frame.minY.isFinite,
+          frame.width.isFinite, frame.height.isFinite else { return nil }
+    return frame
 }
 
 func windowElement(_ window: WindowIdentity, in windows: [AXUIElement]? = nil, deadline: Date = Date().addingTimeInterval(1)) throws -> AXUIElement? {
@@ -320,7 +324,13 @@ func accessibilityTree(
         if row["subrole"] as? String != kAXSecureTextFieldSubrole && !unreadable.contains("subrole") {
             if let value = try read("value", kAXValueAttribute) {
                 if let string = value as? String { storeText(string, as: "value") }
-                else if let number = value as? NSNumber { row["value"] = number }
+                else if let number = value as? NSNumber {
+                    if CFGetTypeID(number) == CFBooleanGetTypeID() || number.doubleValue.isFinite {
+                        row["value"] = number
+                    } else {
+                        unreadable.append("value")
+                    }
+                }
             }
         } else { unreadable.append("value") }
         if let url = try read("url", kAXURLAttribute) {

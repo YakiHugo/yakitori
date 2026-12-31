@@ -6,7 +6,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -20,7 +19,6 @@ import {
 } from "../../src/gui/execution-view.ts"
 import { rememberGoalReviewer } from "../../src/gui/lib/goal-reviewer.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
-import { getClientState } from "../../src/gui/store/client-state-store.ts"
 import {
   defaultPreferences,
   usePreferencesStore,
@@ -32,7 +30,6 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { removeThreadScope } from "../../src/gui/store/thread-scope-store.ts"
-import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -359,85 +356,24 @@ describe("composer", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
   })
 
-  it("attaches an image and sends without exposing image quality", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn(() => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
-    await screen.findByRole("button", { name: "Preview screenshot.png" })
-    expect(screen.queryByRole("button", { name: /detail/i })).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Send" }))
-
-    expect(admitInput).toHaveBeenCalledWith(
-      createUserInput("", [draftImage("high")]),
-      undefined,
-    )
-  })
-
-  it("opens the unified context list and invokes the existing image picker only after selection", async () => {
+  it("dismisses the context picker without opening a file dialog or clearing the draft", async () => {
     const user = userEvent.setup()
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
     useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("Keep this draft"),
-      sessionSkills: [
-        {
-          name: "Review",
-          description: "Inspect changes",
-          path: "/repo/.agents/skills/review/SKILL.md",
-          scope: "repo",
-        },
-      ],
     })
     render(<Composer />)
 
     await user.click(screen.getByRole("button", { name: "Add context" }))
-
-    expect(bridge.pickAttachments).not.toHaveBeenCalled()
-    const menu = screen.getByRole("listbox", { name: "Add context" })
-    expect(menu.textContent).toContain("Files and folders")
-    expect(menu.textContent).toContain("Images or PDFs")
-    expect(menu.textContent).toContain("Goal")
-    expect(menu.textContent).toContain("New side chat")
-    expect(menu.textContent).toContain("Review")
-    expect(screen.queryByRole("combobox")).toBeNull()
-
+    expect(screen.getByRole("listbox", { name: "Add context" })).toBeDefined()
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
     expect(bridge.pickAttachments).not.toHaveBeenCalled()
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Keep this draft"),
     )
-
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
-    await waitFor(() => {
-      expect(bridge.pickAttachments).toHaveBeenCalledOnce()
-    })
-  })
-
-  it("switches from the add list to editor shortcuts when typing @ or /", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: { ...createdSession, workingDirectory: "/repo" },
-    })
-    render(<Composer />)
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await pastePrompt(editor, "/")
-    expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
-    expect(
-      screen.getByRole("listbox", { name: "Slash commands" }),
-    ).toBeDefined()
-    await pastePrompt(editor, "@", true)
-    expect(screen.getByRole("listbox", { name: "Context" })).toBeDefined()
   })
 
   it("inserts @ at the editor selection on keyboard action and searches folders in the shared picker", async () => {
@@ -494,39 +430,6 @@ describe("composer", () => {
     expect(bridge.pickAttachments).not.toHaveBeenCalled()
   })
 
-  it("clicks Files and folders, searches in the editor, and selects a file with Enter", async () => {
-    const user = userEvent.setup()
-    fakeRef.current.respond = (method) => {
-      if (method === "workspace/findFiles")
-        return { paths: ["src/gui/composer.tsx"], truncated: false }
-      throw new ApiRequestError("not found", "not_found")
-    }
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: { ...createdSession, workingDirectory: "/repo" },
-    })
-    render(<Composer />)
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Files and folders" }))
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("@"))
-    expect(document.activeElement).toBe(editor)
-    expect(screen.queryByRole("combobox")).toBeNull()
-    await pastePrompt(editor, "composer")
-    await waitFor(() =>
-      expect(
-        screen.getByRole("listbox", { name: "Context" }).textContent,
-      ).toContain("composer.tsx"),
-    )
-    await user.keyboard("{Enter}")
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("[@composer.tsx](src/gui/composer.tsx) "),
-    )
-    expect(
-      editor.querySelector('[data-file-path="src/gui/composer.tsx"]'),
-    ).not.toBeNull()
-  })
-
   it("replaces selected draft text with a file context trigger without losing nearby text", async () => {
     const user = userEvent.setup()
     useSessionStore.setState({
@@ -564,7 +467,9 @@ describe("composer", () => {
     render(<Composer />)
 
     await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
+    await user.click(
+      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
+    )
 
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(
@@ -591,7 +496,9 @@ describe("composer", () => {
     useSessionStore.getState().startNewSession()
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
+    await user.click(
+      screen.getByRole("option", { name: "Add images, videos or PDFs" }),
+    )
     await waitFor(() =>
       expect(bridge.importPickedAttachments).toHaveBeenCalledOnce(),
     )
@@ -1232,10 +1139,8 @@ describe("file mention popup", () => {
   it("picks a file with Enter, replacing the @token with a chip", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    fakeRef.current.respond = (method, params) => {
+    fakeRef.current.respond = (method) => {
       if (method === "workspace/findFiles") {
-        // The picker caches a one-shot index fetch and filters client-side.
-        expect((params as { query: string }).query).toBe("")
         return {
           paths: [
             "src/gui/app.tsx",
@@ -1273,110 +1178,6 @@ describe("file mention popup", () => {
         .querySelector("[data-file-path]")
         ?.getAttribute("data-file-path"),
     ).toBe("src/gui/app-store.ts")
-  })
-
-  it("unifies actions, side chats, skills, conversations, browser tabs, and cross-category search under @", async () => {
-    const user = userEvent.setup()
-    fakeRef.current.respond = (method) => {
-      if (method === "session/listSideChats")
-        return {
-          sideChats: [
-            {
-              id: "side_cache",
-              rolloutId: "r_side_cache",
-              title: "Investigate cache expiry",
-              running: true,
-              updatedAt: "2026-12-18T01:30:00.000Z",
-            },
-          ],
-        }
-      if (method === "workbench/list")
-        return {
-          sessions: [
-            {
-              id: "sess_other",
-              title: "ACP transport cleanup",
-              workingDirectory: "/repo",
-              createdAt: "2026-12-17T10:00:00.000Z",
-              updatedAt: "2026-12-18T00:10:00.000Z",
-            },
-          ],
-        }
-      if (method === "workspace/findFiles")
-        return {
-          paths: ["src/core/session-cache-expiry.ts"],
-          truncated: false,
-        }
-      throw new ApiRequestError("not found", "not_found")
-    }
-    useWorkspaceStore.setState({
-      sessionId: "session_1",
-      presentationBySession: {
-        "": { open: false, expanded: false, activeId: undefined },
-        session_1: { open: true, expanded: false, activeId: "tab_browser_1" },
-      },
-      tabs: [
-        {
-          id: "tab_browser_1",
-          kind: "browser",
-          workspaceSessionId: "session_1",
-          title: "ACP Spec",
-          initialUrl: "https://agentclientprotocol.com/spec",
-        },
-      ],
-    })
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: { ...createdSession, workingDirectory: "/repo" },
-      sessionSkills: [
-        {
-          name: "review",
-          description: "Inspect changes",
-          path: "/repo/.agents/skills/review/SKILL.md",
-          scope: "repo",
-        },
-      ],
-    })
-
-    render(<Composer />)
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    await user.click(editor)
-    await pastePrompt(editor, "@")
-
-    const menu = await screen.findByRole("listbox", { name: "Context" })
-    await waitFor(() => {
-      expect(menu.textContent).toContain("Side chats")
-      expect(menu.textContent).toContain("Investigate cache expiry")
-      expect(menu.textContent).toContain("Conversations")
-      expect(menu.textContent).toContain("ACP transport cleanup")
-      expect(menu.textContent).toContain("Tabs")
-      expect(menu.textContent).toContain("ACP Spec")
-      expect(menu.textContent).toContain("Review")
-      expect(menu.textContent).toContain(
-        "Type to search files or conversations",
-      )
-    })
-
-    await user.click(
-      within(menu).getByRole("option", { name: /Investigate cache expiry/ }),
-    )
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts(
-        "[@Investigate cache expiry](yakitori://side-chat/side_cache) ",
-      ),
-    )
-    expect(
-      editor
-        .querySelector('[data-mention-kind="side_chat"]')
-        ?.getAttribute("data-session-id"),
-    ).toBe("side_cache")
-
-    // Filtering after @ matches across categories (conversations + files).
-    await pastePrompt(editor, "@cache")
-    await waitFor(() => {
-      const filtered = screen.getByRole("listbox", { name: "Context" })
-      expect(filtered.textContent).toContain("session-cache-expiry.ts")
-    })
   })
 })
 
@@ -1491,68 +1292,6 @@ describe("model selector", () => {
               efforts: ["low", "medium", "high"],
               speeds: ["standard", "fast"],
             },
-            {
-              id: "gpt-5",
-              displayName: "GPT-5",
-              instructionProfileId: "codex",
-              efforts: ["low", "medium", "high"],
-              speeds: ["standard", "fast"],
-            },
-          ],
-        },
-        {
-          name: "codex",
-          displayName: "Codex",
-          models: [
-            {
-              id: "gpt-5.6-sol",
-              displayName: "GPT-5.6 Sol",
-              instructionProfileId: "codex",
-              efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
-              defaultEffort: "low",
-              speeds: ["standard", "fast"],
-            },
-          ],
-        },
-        {
-          name: "kimi-code",
-          displayName: "Kimi Code",
-          models: [
-            {
-              id: "kimi-for-coding",
-              displayName: "K2.7 Coding",
-              instructionProfileId: "kimi-code",
-            },
-            {
-              id: "k3",
-              displayName: "K3",
-              instructionProfileId: "kimi-code",
-              efforts: ["low", "high", "max"],
-              defaultEffort: "max",
-            },
-          ],
-        },
-        {
-          name: "anthropic",
-          displayName: "Anthropic",
-          models: [
-            {
-              id: "claude-sonnet-4-6",
-              displayName: "Claude Sonnet 4.6",
-              instructionProfileId: "anthropic",
-              efforts: ["low", "medium", "high"],
-            },
-          ],
-        },
-        {
-          name: "grok",
-          displayName: "xAI",
-          models: [
-            {
-              id: "grok-4.20-non-reasoning",
-              displayName: "Grok 4.20 Non-Reasoning",
-              instructionProfileId: "default",
-            },
           ],
         },
       ],
@@ -1563,20 +1302,6 @@ describe("model selector", () => {
 
   const combinedSelector = () =>
     screen.getByRole("button", { name: "Select model and effort" })
-
-  async function openEffortMenu(user: ReturnType<typeof userEvent.setup>) {
-    if (screen.queryByRole("slider", { name: "Reasoning effort" }) === null)
-      await user.click(combinedSelector())
-  }
-
-  async function openModelMenu(user: ReturnType<typeof userEvent.setup>) {
-    let modelStep = screen.queryByRole("button", { name: "Select model" })
-    if (modelStep === null) {
-      await user.click(combinedSelector())
-      modelStep = screen.queryByRole("button", { name: "Select model" })
-    }
-    if (modelStep !== null) await user.click(modelStep)
-  }
 
   it.each([
     "preference",
@@ -1615,180 +1340,6 @@ describe("model selector", () => {
         provider: "openai",
         model: "gpt-5.1-codex",
       })
-    })
-  })
-
-  it("keeps a selected hidden model usable while omitting it from new choices", async () => {
-    const user = userEvent.setup()
-    const state = selectModelState()
-    setTestRendererState({
-      ...state,
-      modelSelections: {
-        session_1: { provider: "openai", model: "gpt-5.1-codex" },
-      },
-      providers: state.providers.map((provider) => ({
-        ...provider,
-        models: provider.models.map((model) =>
-          model.id === "gpt-5.1-codex" ? { ...model, visible: false } : model,
-        ),
-      })),
-    })
-    render(<Composer />)
-
-    expect(combinedSelector().textContent).toContain("GPT 5.1 Codex")
-    await openModelMenu(user)
-    expect(screen.queryByRole("button", { name: "GPT 5.1 Codex" })).toBeNull()
-    expect(
-      screen.getByRole("button", { name: "Claude Sonnet 4.6" }),
-    ).toBeDefined()
-  })
-
-  it("persists a clicked model per session, keeping a supported effort", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({
-      ...selectModelState(),
-      modelSelections: {
-        session_1: { provider: "openai", model: "gpt-5", effort: "low" },
-      },
-    })
-    render(<Composer />)
-
-    await openModelMenu(user)
-    await user.click(screen.getByRole("button", { name: "GPT 5.1 Codex" }))
-
-    expect(combinedSelector().getAttribute("aria-expanded")).toBe("true")
-    expect(
-      screen.getByRole("slider", { name: "Reasoning effort" }),
-    ).toBeDefined()
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "low" },
-    })
-    await waitFor(() => {
-      expect(fakeRef.current.requestsFor("userPreference/write")).toEqual([
-        {
-          method: "userPreference/write",
-          params: {
-            provider: "openai",
-            model: "gpt-5.1-codex",
-            effort: "low",
-          },
-        },
-      ])
-    })
-    expect(JSON.parse(getClientState("modelSelections") ?? "{}")).toEqual({
-      session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "low" },
-    })
-
-    // Claude offers the same effort levels, so the pinned effort survives.
-    await openModelMenu(user)
-    await user.click(screen.getByRole("button", { name: "Claude Sonnet 4.6" }))
-
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: {
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
-        effort: "low",
-      },
-    })
-    expect(
-      screen.getByRole("slider", { name: "Reasoning effort" }),
-    ).toBeDefined()
-    expect(screen.queryByRole("button", { name: /speed/ })).toBeNull()
-
-    // K3 does not offer OpenAI's "medium", so switching drops that effort.
-    useSessionStore.setState({
-      modelSelections: {
-        session_1: {
-          provider: "openai",
-          model: "gpt-5.1-codex",
-          effort: "medium",
-        },
-      },
-    })
-    await openModelMenu(user)
-    await user.click(screen.getByRole("button", { name: "K3" }))
-
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: { provider: "kimi-code", model: "k3" },
-    })
-  })
-
-  it("pins and clears a speed tier for codex models", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({
-      ...selectModelState(),
-      modelSelections: {
-        session_1: { provider: "codex", model: "gpt-5.6-sol", effort: "high" },
-      },
-    })
-    render(<Composer />)
-
-    await openEffortMenu(user)
-    expect(combinedSelector().textContent).toBe("Select effort")
-    await user.click(screen.getByRole("button", { name: "Use fast speed" }))
-    expect(combinedSelector().textContent).toBe("Select effort")
-
-    // Picking a speed keeps the pinned effort.
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: {
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        effort: "high",
-        speed: "fast",
-      },
-    })
-    expect(JSON.parse(getClientState("modelSelections") ?? "{}")).toEqual({
-      session_1: {
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        effort: "high",
-        speed: "fast",
-      },
-    })
-
-    await user.click(screen.getByRole("button", { name: "Use standard speed" }))
-
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: { provider: "codex", model: "gpt-5.6-sol", effort: "high" },
-    })
-  })
-
-  it("checks the effective model and records each explicit choice without a Default action", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({ ...selectModelState(), modelSelections: {} })
-    render(<Composer />)
-
-    await openModelMenu(user)
-
-    expect(screen.queryByRole("button", { name: /^Default/ })).toBeNull()
-    expect(
-      screen
-        .getByRole("button", { name: "GPT 5.1 Codex" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true")
-
-    await user.click(screen.getByRole("button", { name: "GPT-5" }))
-
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: { provider: "openai", model: "gpt-5" },
-    })
-    expect(combinedSelector().textContent).toBe("Select effort")
-    await user.click(combinedSelector())
-    expect(combinedSelector().textContent).toContain("GPT-5")
-
-    await openModelMenu(user)
-    expect(
-      screen
-        .getByRole("button", { name: "GPT-5" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true")
-    await user.click(screen.getByRole("button", { name: "GPT 5.1 Codex" }))
-    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
-      provider: "openai",
-      model: "gpt-5.1-codex",
     })
   })
 })

@@ -243,7 +243,7 @@ describe("SqliteThreadStore", () => {
     )
     await assets.discardDraftAttachments(drafts)
     const images = attachments.map((attachment) => {
-      if (attachment.mediaType === "application/pdf")
+      if (attachment.mediaType === "application/pdf" || "storyboard" in attachment)
         throw new Error("Expected an image")
       return { type: "image" as const, ...attachment }
     })

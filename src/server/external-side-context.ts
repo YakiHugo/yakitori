@@ -91,19 +91,20 @@ function parentAttachments({
 }: ReturnType<typeof externalSideSnapshot>) {
   return history.events.flatMap(({ event }) =>
     event.type === "input.submitted"
-      ? (event.content?.attachments.flatMap(
-          ({ file, mediaType, name }, index) =>
-            "url" in file || file.rolloutId !== history.session.id
-              ? []
-              : [
-                  {
-                    id: attachmentId(event.requestId, index),
-                    file,
-                    mediaType,
-                    name,
-                  },
-                ],
-        ) ?? [])
+      ? (event.content?.attachments.flatMap((attachment, index) => {
+          const { file, mediaType, name } =
+            "storyboard" in attachment ? attachment.storyboard : attachment
+          return "url" in file || file.rolloutId !== history.session.id
+            ? []
+            : [
+                {
+                  id: attachmentId(event.requestId, index),
+                  file,
+                  mediaType,
+                  name,
+                },
+              ]
+        }) ?? [])
       : [],
   )
 }
@@ -150,9 +151,13 @@ function externalSideItems(
                 ? [`Resource: ${part.source.label}\n${part.text ?? ""}`]
                 : [],
           ) ?? []),
-          ...entry.content.attachments.map(({ name, mediaType }, index) => {
+          ...entry.content.attachments.map((attachment, index) => {
             const id = attachmentId(entry.inputId, index)
-            return `Attachment${attachments.has(id) ? ` [${id}]` : ""}: ${name} (${mediaType})`
+            const label =
+              "storyboard" in attachment
+                ? `${attachment.name} (${attachment.durationMs / 1000}s, timestamped JPEG frames only, no audio)`
+                : `${attachment.name} (${attachment.mediaType})`
+            return `Attachment${attachments.has(id) ? ` [${id}]` : ""}: ${label}`
           }),
           ...(entry.contextAttachments?.map(
             ({ source, text, comment }) =>

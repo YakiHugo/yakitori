@@ -1,7 +1,8 @@
 import {
   isImageAttachment,
   isPdfAttachment,
-  type UserAttachment,
+  isVideoFile,
+  type AttachmentFile,
 } from "./asset-types.ts"
 import { isStorageKey } from "./storage-key.ts"
 import { type DesktopActivity, isDesktopActivity } from "./desktop-activity.ts"
@@ -26,7 +27,7 @@ export type ServerControlCommand =
       }>)
   | Readonly<{
       type: "discard_draft_attachments"
-      attachments: readonly UserAttachment[]
+      attachments: readonly AttachmentFile[]
     }>
 
 export type ServerControlRequest = ServerControlCommand &
@@ -39,7 +40,7 @@ export type ServerControlResponse =
       requestId: string
       ok: true
       activity?: DesktopActivity
-      attachments?: readonly UserAttachment[]
+      attachments?: readonly AttachmentFile[]
     }>
   | Readonly<{
       requestId: string
@@ -129,6 +130,8 @@ export function isServerControlRequest(
   )
 }
 
-function isAttachment(value: unknown): value is UserAttachment {
-  return isImageAttachment(value) || isPdfAttachment(value)
+function isAttachment(value: unknown): value is AttachmentFile {
+  return (
+    isImageAttachment(value) || isPdfAttachment(value) || isVideoFile(value)
+  )
 }

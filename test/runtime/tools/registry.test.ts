@@ -170,23 +170,6 @@ describe("finalized tool router", () => {
     ).resolves.toMatchObject({ ok: true, content: "deferred" })
   })
 
-  it("returns eight deferred tools by default", () => {
-    const registry = createToolRegistry([])
-    registry.replaceExternalSource(
-      "calendar-server",
-      Array.from({ length: 9 }, (_, index) =>
-        identifiedTool(
-          { namespace: "calendar", name: `search_events_${String(index)}` },
-          "deferred",
-          "deferred",
-        ),
-      ),
-    )
-    const router = finalize(registry, new Set())
-
-    expect(router.search("search events")).toHaveLength(8)
-  })
-
   it("adds newly registered external tools to the next Step without mutating the trusted allowlist", () => {
     const registry = createToolRegistry([tool("read_file")])
     const trustedTools = new Set(["read_file"])

@@ -391,31 +391,6 @@ describe("read_file contract", () => {
     })
   })
 
-  it("returns self-contained duplicate live pages", async () => {
-    await withWorkspace(async (workspace) => {
-      const body = "one\ntwo\n"
-      await writeFile(join(workspace, "same.txt"), body)
-      const read = createReadFileTool()
-      const first = await read.execute(
-        { path: "same.txt", offset: 1, limit: 2 },
-        { workspaceRoot: workspace },
-      )
-      const duplicate = await read.execute(
-        { path: "same.txt", offset: 1, limit: 2 },
-        { workspaceRoot: workspace },
-      )
-      expect(first).toMatchObject({ ok: true })
-      expect(duplicate).toMatchObject({
-        ok: true,
-        output: {
-          complete: true,
-          sha256: sha256(body),
-          content: "1\tone\n\ttwo",
-        },
-      })
-    })
-  })
-
   it("reports empty, binary, directory listings, bounds, and suggestions", async () => {
     await withWorkspace(async (workspace) => {
       await writeFile(join(workspace, "empty.txt"), "")

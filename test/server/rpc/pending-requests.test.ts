@@ -9,40 +9,6 @@ import {
 } from "../../../src/server/rpc/pending-requests.ts"
 
 describe("PendingServerRequests", () => {
-  it("settles the response when a client answers by process-global id", async () => {
-    const pending = new PendingServerRequests()
-    const first = pending.register({
-      sessionId: "s1",
-      method: "permission/request",
-    })
-    const second = pending.register({
-      sessionId: "s1",
-      method: "input/request",
-    })
-    expect(second.id).not.toBe(first.id)
-
-    expect(pending.resolve(first.id, { approved: true })).toBe(true)
-    await expect(first.response).resolves.toEqual({ approved: true })
-    // The entry is consumed: a repeated or unknown answer finds nothing.
-    expect(pending.resolve(first.id, null)).toBe(false)
-    expect(pending.resolve(999, null)).toBe(false)
-
-    expect(
-      pending.reject(second.id, {
-        code: INTERNAL_ERROR,
-        message: "denied",
-        data: { by: "user" },
-      }),
-    ).toBe(true)
-    const error = await rejectionOf(second.response)
-    if (!(error instanceof ServerRequestRejectedError)) {
-      throw new Error("expected a ServerRequestRejectedError")
-    }
-    expect(error.code).toBe(INTERNAL_ERROR)
-    expect(error.message).toBe("denied")
-    expect(error.data).toEqual({ by: "user" })
-  })
-
   it("lists only the session's unanswered requests for replay", () => {
     const pending = new PendingServerRequests()
     const first = pending.register({

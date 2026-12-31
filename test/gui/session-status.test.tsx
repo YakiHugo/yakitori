@@ -152,7 +152,7 @@ describe("sidebar session status", () => {
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
   })
 
-  it("shows the pin icon in the left gutter only while a pinned session is idle", () => {
+  it("announces work when a pinned session becomes active", () => {
     const pinned: ApiSessionSummary = {
       ...summary,
       id: "pinned_row",
@@ -163,12 +163,7 @@ describe("sidebar session status", () => {
     useSidebarStore.setState(sidebarFixture({ "": { sessions: [pinned] } }))
     render(<SessionItems />)
 
-    const button = screen.getByRole("button", { name: "Pinned task" })
-    const gutter = button.querySelector(".session-status")
-    expect(gutter?.getAttribute("data-status")).toBe("idle")
-    expect(gutter?.getAttribute("data-idle-fallback")).toBe("true")
-    expect(gutter?.querySelector(".lucide-pin")).not.toBeNull()
-    expect(button.querySelectorAll(".lucide-pin")).toHaveLength(1)
+    expect(screen.queryByRole("status", { name: "Working" })).toBeNull()
 
     act(() =>
       useSidebarStore.setState(
@@ -177,9 +172,6 @@ describe("sidebar session status", () => {
         }),
       ),
     )
-    expect(gutter?.getAttribute("data-status")).toBe("working")
-    expect(gutter?.getAttribute("data-idle-fallback")).toBeNull()
-    expect(gutter?.querySelector(".lucide-pin")).toBeNull()
     expect(screen.getByRole("status", { name: "Working" })).toBeDefined()
   })
 

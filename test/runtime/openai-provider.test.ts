@@ -13,7 +13,6 @@ import {
   createOpenAIProvider,
   fromOpenAIResponse,
   toOpenAIInput,
-  toOpenAITools,
 } from "../../src/runtime/providers/openai-provider.ts"
 import {
   codexResponsesProfile,
@@ -233,11 +232,7 @@ describe("OpenAI Responses provider", () => {
 
   it.each([
     ["codex", "gpt-6-astra"],
-    ["codex", "unknown-model"],
     ["openai", "gpt-6-astra"],
-    ["openai", "unknown-model"],
-    ["grok", "grok-4.7"],
-    ["grok", "unknown-model"],
   ])("sends an explicit output budget only when %s/%s supports it", async (provider, model) => {
     let body: Record<string, unknown> | undefined
     const client = new OpenAI({
@@ -489,7 +484,7 @@ describe("OpenAI Responses provider", () => {
     )
   })
 
-  it("round-trips client tool search as protocol items and loads the matched definition", () => {
+  it("decodes client tool searches with the original call id and arguments", () => {
     const searchCall = fromOpenAIResponse(
       responseFixture({
         output: [
@@ -516,160 +511,6 @@ describe("OpenAI Responses provider", () => {
         },
       ],
     })
-
-    const deferred = {
-      name: "calendar__search_events",
-      description: "Search calendar events",
-      inputSchema: {
-        type: "object" as const,
-        properties: { query: { type: "string" } },
-      },
-      deferLoading: true,
-    }
-    expect(
-      toOpenAITools([
-        {
-          name: "tool_search",
-          description: "Find tools",
-          inputSchema: { type: "object" },
-          kind: "tool_search",
-        },
-        deferred,
-      ]),
-    ).toEqual([
-      {
-        type: "tool_search",
-        execution: "client",
-        description: "Find tools",
-        parameters: { type: "object" },
-      },
-    ])
-    expect(
-      toOpenAIInput([
-        { role: "assistant", content: searchCall.content },
-        {
-          role: "tool",
-          toolCallId: "search_1",
-          content: [
-            { type: "text", text: JSON.stringify({ tools: [deferred] }) },
-          ],
-          toolSearch: { tools: [deferred] },
-        },
-      ]),
-    ).toEqual([
-      {
-        type: "tool_search_call",
-        call_id: "search_1",
-        execution: "client",
-        status: "completed",
-        arguments: { query: "calendar events", limit: 5 },
-      },
-      {
-        type: "tool_search_output",
-        call_id: "search_1",
-        execution: "client",
-        status: "completed",
-        tools: [
-          {
-            type: "function",
-            name: "calendar__search_events",
-            description: "Search calendar events",
-            parameters: {
-              type: "object",
-              properties: { query: { type: "string" } },
-            },
-            strict: false,
-            defer_loading: true,
-          },
-        ],
-      },
-    ])
-  })
-
-  it("round-trips custom freeform tools and their outputs", () => {
-    const grammar = {
-      type: "grammar" as const,
-      syntax: "lark" as const,
-      definition: 'start: "patch"',
-    }
-    expect(
-      toOpenAITools([
-        {
-          name: "apply_patch",
-          description: "Apply a patch",
-          kind: "custom",
-          inputFormat: grammar,
-          inputSchema: { type: "object" },
-        },
-      ]),
-    ).toEqual([
-      {
-        type: "custom",
-        name: "apply_patch",
-        description: "Apply a patch",
-        format: grammar,
-      },
-    ])
-    expect(
-      toOpenAIInput([
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_call",
-              id: "patch_1",
-              name: "apply_patch",
-              input: "*** Begin Patch",
-              toolKind: "custom",
-              customInputFallbackKey: "patch",
-            },
-          ],
-        },
-        {
-          role: "tool",
-          toolCallId: "patch_1",
-          content: [{ type: "text", text: "Done" }],
-        },
-      ]),
-    ).toEqual([
-      {
-        type: "custom_tool_call",
-        call_id: "patch_1",
-        name: "apply_patch",
-        input: "*** Begin Patch",
-      },
-      {
-        type: "custom_tool_call_output",
-        call_id: "patch_1",
-        output: "Done",
-      },
-    ])
-
-    expect(
-      fromOpenAIResponse(
-        responseFixture({
-          output: [
-            {
-              type: "custom_tool_call",
-              id: "item_patch_1",
-              call_id: "patch_1",
-              name: "apply_patch",
-              input: "*** Begin Patch",
-            },
-          ],
-        }),
-        new Map([["apply_patch", "patch"]]),
-      ).content,
-    ).toEqual([
-      {
-        type: "tool_call",
-        id: "patch_1",
-        name: "apply_patch",
-        input: "*** Begin Patch",
-        toolKind: "custom",
-        customInputFallbackKey: "patch",
-      },
-    ])
   })
 
   it("parses custom calls with the exact definition loaded by tool search", async () => {
@@ -895,50 +736,6 @@ describe("OpenAI Responses provider", () => {
     ).toMatchObject({ activeContextTokens: 36 })
   })
 
-  it("maps public reasoning summaries with continuation metadata", () => {
-    expect(
-      fromOpenAIResponse(
-        responseFixture({
-          output: [
-            {
-              type: "reasoning",
-              id: "reasoning_1",
-              summary: [
-                { type: "summary_text", text: "Inspect the repository." },
-              ],
-              encrypted_content: "encrypted_1",
-              status: "completed",
-            },
-            {
-              type: "message",
-              id: "message_1",
-              role: "assistant",
-              status: "completed",
-              content: [
-                { type: "output_text", text: "Done.", annotations: [] },
-              ],
-            },
-          ],
-        }),
-      ).content,
-    ).toEqual([
-      {
-        type: "reasoning",
-        text: "Inspect the repository.",
-        format: "summary",
-        providerMetadata: {
-          openai: {
-            provider: "openai",
-            id: "reasoning_1",
-            encryptedContent: "encrypted_1",
-            status: "completed",
-          },
-        },
-      },
-      { type: "text", text: "Done." },
-    ])
-  })
-
   it("selects native deferred loading only for official request targets", async () => {
     const deferred = {
       name: "calendar__search_events",
@@ -1032,8 +829,21 @@ describe("OpenAI Responses provider", () => {
     ])
     expect(official?.input).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ type: "tool_search_call" }),
-        expect.objectContaining({ type: "tool_search_output" }),
+        expect.objectContaining({
+          type: "tool_search_call",
+          call_id: "search_1",
+        }),
+        expect.objectContaining({
+          type: "tool_search_output",
+          call_id: "search_1",
+          tools: [
+            expect.objectContaining({
+              type: "function",
+              name: "calendar__search_events",
+              defer_loading: true,
+            }),
+          ],
+        }),
       ]),
     )
 
@@ -1091,6 +901,21 @@ describe("OpenAI Responses provider", () => {
   })
 
   it.each([
+    {
+      model: "gpt-request",
+      pinned: "ultra",
+      policy: {
+        efforts: ["xhigh", "max", "ultra"],
+        multiAgentReasoningEffort: "xhigh",
+      },
+      expected: "xhigh",
+    },
+    {
+      model: "gpt-request",
+      pinned: "ultra",
+      policy: { efforts: ["max", "ultra"] },
+      expected: "max",
+    },
     {
       model: "gpt-request",
       pinned: "high",

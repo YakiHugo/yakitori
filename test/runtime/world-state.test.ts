@@ -293,14 +293,17 @@ function projectInstructions(text: string): ProjectInstructions {
 it("updates permission guidance and removes disabled tool guidance", () => {
   const initial = diffWorldState(
     undefined,
-    worldState(undefined, "2026-08-21", ["exec_command", "create_visualization"]),
+    worldState(undefined, "2026-08-21", [
+      "exec_command",
+      "create_visualization",
+      "grep",
+    ]),
   )
-  expect(
-    initial?.fragments.find((fragment) => fragment.id === "tools")?.text,
-  ).toContain("exec_command")
-  expect(
-    initial?.fragments.find((fragment) => fragment.id === "tools")?.text,
-  ).toContain("create_visualization")
+  const guidance = initial?.fragments.find(({ id }) => id === "tools")?.text
+  expect(guidance).toContain("exec_command")
+  expect(guidance).toContain("create_visualization")
+  expect(guidance).toMatch(/\bgrep\b/)
+  expect(guidance).not.toMatch(/\bglob\b|\bread_file\b/)
   const changed = diffWorldState(
     initial?.snapshot,
     worldState(undefined, "2026-08-21", [], undefined, "auto_file_tools"),

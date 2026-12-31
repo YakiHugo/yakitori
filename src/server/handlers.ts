@@ -465,6 +465,11 @@ export function createThreadServerHandlers(
                       assetSourceKey(attachment.file) &&
                     original.name === attachment.name &&
                     original.mediaType === attachment.mediaType &&
+                    (!("storyboard" in attachment) ||
+                      ("storyboard" in original &&
+                        original.durationMs === attachment.durationMs &&
+                        assetSourceKey(original.storyboard.file) ===
+                          assetSourceKey(attachment.storyboard.file))) &&
                     original.sizeBytes === attachment.sizeBytes,
                 )
               )

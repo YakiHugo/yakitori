@@ -34,6 +34,7 @@ import {
   AssetMediaError,
   MediaBudgetError,
   prepareProviderMedia,
+  type ProviderFile,
 } from "../models/asset-media.ts"
 import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import { prepareKimiCodeImage } from "./kimi-code-image-policy.ts"
@@ -50,6 +51,7 @@ import {
   type ModelUsage,
   requireModelDocumentData,
   requireModelImageData,
+  requireModelVideoData,
   type StreamFn,
 } from "../models/model.ts"
 import { anthropicCitations } from "../models/model-citations.ts"
@@ -280,7 +282,12 @@ async function* streamAnthropic(
     }
     const mediaOptions = {
       ...(nativeImagePolicy || kimiCodeImages ? { prepareImage } : {}),
-      ...(kimiCodeImages ? { inlineImageUrls: true } : {}),
+      ...(kimiCodeImages
+        ? {
+            inlineImageUrls: true,
+            inlineVideoLimit: ANTHROPIC_REQUEST_MAX_BYTES,
+          }
+        : {}),
       ...(upload === undefined
         ? {}
         : {
@@ -347,6 +354,18 @@ async function* streamAnthropic(
         format: { type: "json_schema", schema: request.outputFormat.schema },
       }
     body = applyModelRequestControls(request, "anthropic_messages", body)
+    if (
+      kimiCodeImages &&
+      request.messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.content.some((block) => block.type === "video"),
+      ) &&
+      Buffer.byteLength(JSON.stringify(body)) > ANTHROPIC_REQUEST_MAX_BYTES
+    )
+      throw new MediaBudgetError(
+        "Video exceeds Yakitori's 32 MB whole-request budget. Send fewer attachments or a shorter clip.",
+      )
     // Every native image request retains the whole-body budget. Only the
     // image-only slice may retry with its known tier, before any upload. Do not
     // rerun a document upload or guess screenshot resizing for advanced tools.
@@ -880,10 +899,7 @@ export function toAnthropicMessages(
   availableTools?: ReadonlyMap<string, ModelRequest["tools"][number]>,
   provider = "anthropic",
   continuationScope?: string,
-  uploadedFiles: ReadonlyMap<
-    import("../models/model.ts").ModelDocumentBlock,
-    string
-  > = new Map(),
+  uploadedFiles: ReadonlyMap<ProviderFile, string> = new Map(),
   model?: string,
   replayUnsignedThinking = false,
 ): BetaMessageParam[] {
@@ -902,6 +918,17 @@ export function toAnthropicMessages(
         converted,
         "user",
         message.content.map((block) => {
+          // Kimi Code extends the Messages protocol with a base64 video source.
+          // Native Claude and generic endpoints never prepare video blocks.
+          if (block.type === "video")
+            return {
+              type: "video",
+              source: {
+                type: "base64",
+                media_type: block.mediaType,
+                data: requireModelVideoData(block),
+              },
+            } as unknown as BetaContentBlockParam
           if (block.type === "text")
             return { type: "text" as const, text: block.text }
           if (block.type === "image")
@@ -1128,10 +1155,7 @@ function toAnthropicRequestMessages(
   nativeDeferredLoading: boolean,
   provider: string,
   continuationScope?: string,
-  uploadedFiles: ReadonlyMap<
-    import("../models/model.ts").ModelDocumentBlock,
-    string
-  > = new Map(),
+  uploadedFiles: ReadonlyMap<ProviderFile, string> = new Map(),
   model?: string,
   replayUnsignedThinking = false,
 ): BetaMessageParam[] {

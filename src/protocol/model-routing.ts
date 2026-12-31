@@ -23,12 +23,17 @@ export type ModelRoutePreviewRequest = Readonly<{
   requirements?: ModelRouteRequirements
 }>
 
+export type NativeVideoInput =
+  | Readonly<{ mode: "inline"; maxRequestBytes: number }>
+  | Readonly<{ mode: "hosted" }>
+
 // These options describe executable alternatives for the other selected
 // parameters and input requirements, rather than independent capability unions.
 export type ModelRoutePreview = Readonly<{
   readonly toolPolicy?: "chat_only"
   available: boolean
   target?: ModelSelection
+  nativeVideo?: NativeVideoInput
   defaultEffort?: string
   efforts: readonly string[]
   speeds: readonly string[]

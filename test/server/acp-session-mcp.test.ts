@@ -16,6 +16,8 @@ import { stringify } from "smol-toml"
 import { expect, it, vi } from "vitest"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
+import { ComputerControl } from "../../src/server/computer-control.ts"
+import { createAcpComputer } from "../../src/server/engines/acp/computer.ts"
 import { createElicitationBroker } from "../../src/server/user-interactions.ts"
 import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
@@ -66,14 +68,17 @@ const {appendFileSync} = require("node:fs")
 require("node:readline").createInterface({input:process.stdin}).on("line", line => {
   const {id, method, params} = JSON.parse(line)
   if (id === undefined) return
-  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0", id, result}))
-  if (method === "initialize") return reply({protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:"fixture",version:"1"}})
-  if (method === "tools/list") return reply(${JSON.stringify(catalog)})
+  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0", id, result:{resultType:"complete", ...result}}))
+  const cache = {ttlMs:0, cacheScope:"private"}
+  if (method === "server/discover") return reply({...cache, supportedVersions:["2026-07-28"], capabilities:{tools:{}}})
+  if (method === "tools/list") return reply({...cache, tools:${JSON.stringify(catalog.tools)}})
   if (method !== "tools/call") return
   if (params.name === "internal" && params.arguments.action !== "turn_ended")
     return reply({content:[], structuredContent:{accessibility:true,screenRecording:true}})
   appendFileSync(${JSON.stringify(trace)}, params.name + "/" + params.arguments.action + "\\n")
-  if (params.name !== "input") reply({content:[{type:"text",text:"observed"}]})
+  // Omit the required content after input so the same helper can still confirm turn_ended.
+  if (params.name === "input") return reply({})
+  reply({content:[{type:"text",text:"observed"}]})
 })
 `,
     { mode: 0o700 },
@@ -82,7 +87,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     join(folder, "config.toml"),
     stringify({
       mcp_servers: {
-        computer: { command, args: ["--mcp"], tool_timeout_ms: 500 },
+        computer: { command, args: ["--mcp"] },
       },
     }),
   )
@@ -225,7 +230,7 @@ it.each([
   }
 })
 
-it("keeps ACP computer use behind host approval and retires input on takeover even after a lost reply", async () => {
+it("keeps ACP computer use behind host approval and retires input on takeover even after an incomplete reply", async () => {
   const { folder, command, servers, trace, agy } = await computerFixture()
   const engine = {
     label: "Fixture",
@@ -961,6 +966,137 @@ it("serves session MCP over loopback HTTP with Bearer auth when http transport i
     await client.close().catch(() => {})
     await session.close()
     await new Promise<void>((done) => upstream.close(() => done()))
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("recovers ACP computer use after a read-only helper crash and reports cleanup_pending after a write helper crash", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-computer-crash-"))
+  const helper = join(folder, "helper.cjs")
+  const trace = join(folder, "trace.txt")
+  await writeFile(trace, "")
+  const catalog = ["observe", "input", "app", "internal"].map((name) => ({
+    name,
+    annotations: { readOnlyHint: name === "observe" },
+    inputSchema: {
+      type: "object" as const,
+      properties: { action: { type: "string" } },
+    },
+  }))
+  await writeFile(
+    helper,
+    `#!${process.execPath}
+const {appendFileSync} = require("node:fs")
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const {id, method, params} = JSON.parse(line)
+  if (id === undefined) return
+  const reply = result => console.log(JSON.stringify({jsonrpc:"2.0", id, result}))
+  if (method === "initialize") return reply({protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:"crash-fixture",version:"1"}})
+  if (method === "tools/list") return reply({tools:${JSON.stringify(catalog)}})
+  if (method !== "tools/call") return console.log(JSON.stringify({jsonrpc:"2.0", id, error:{code:-32601, message:"Method not found"}}))
+  appendFileSync(${JSON.stringify(trace)}, params.name + "/" + params.arguments.action + "\\n")
+  if (params.arguments.action === "crash") process.exit(1)
+  reply({content:[{type:"text",text:params.name + ":" + params.arguments.action}]})
+})
+`,
+    { mode: 0o700 },
+  )
+  const control = new ComputerControl()
+  const lifetime = new AbortController()
+  const computer = createAcpComputer(
+    {
+      control,
+      config: { command: helper, args: [], toolTimeoutMs: 1_000 },
+      catalog,
+      images: true,
+      enabled: async () => true,
+    },
+    lifetime.signal,
+  )
+  const server = computer.server()
+  const client = new Client({ name: "acp-crash-test", version: "1" })
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await Promise.all([
+    server.connect(serverTransport as Parameters<typeof server.connect>[0]),
+    client.connect(clientTransport),
+  ])
+  const startTurn = (turnId: string) =>
+    computer.beginTurn({
+      sessionId: "acp_crash",
+      turnId,
+      interrupt: async () => {},
+      approve: async () => true,
+    })
+  const call = (name: string, action: string) =>
+    client.callTool({ name, arguments: { action } })
+  try {
+    // 1. Read-only crash recovers within the same turn and finishes cleanly.
+    startTurn("turn_readonly_retry")
+    expect((await call("observe", "ok")).content).toEqual([
+      { type: "text", text: "observe:ok" },
+    ])
+    await expect(call("observe", "crash")).rejects.toThrow("Connection closed")
+    expect((await call("observe", "after_crash")).content).toEqual([
+      { type: "text", text: "observe:after_crash" },
+    ])
+    await computer.finishTurn()
+    expect(computer.available).toBe(true)
+
+    // 2. Read-only crash right before turn end does not brick the session.
+    startTurn("turn_readonly_end")
+    await expect(call("observe", "crash")).rejects.toThrow("Connection closed")
+    await computer.finishTurn()
+    expect(computer.available).toBe(true)
+
+    // 3. Write-turn crash keeps cleanup unconfirmed and reports computer_cleanup_pending
+    // instead of the misleading computer_inactive on subsequent calls and turns.
+    startTurn("turn_write_crash")
+    expect((await call("input", "click")).content).toEqual([
+      { type: "text", text: "input:click" },
+    ])
+    await expect(call("observe", "crash")).rejects.toThrow("Connection closed")
+    expect((await call("observe", "same_turn_retry")).structuredContent).toMatchObject({
+      code: "computer_cleanup_pending",
+    })
+    await expect(computer.finishTurn()).rejects.toThrow(
+      "Computer cleanup was not confirmed.",
+    )
+    expect(computer.available).toBe(false)
+
+    startTurn("turn_after_failed_cleanup")
+    expect((await call("observe", "next_turn")).structuredContent).toMatchObject({
+      code: "computer_cleanup_pending",
+    })
+    await computer.finishTurn()
+
+    // Closing the session releases the stuck ComputerControl lease.
+    await computer.close()
+    expect(
+      control.acquire({
+        sessionId: "other",
+        turnId: "other_turn",
+        interrupt: async () => {},
+        released: Promise.resolve(),
+      }),
+    ).toBeUndefined()
+    expect(await readFile(trace, "utf8")).toBe(
+      [
+        "observe/ok",
+        "observe/crash",
+        "observe/after_crash",
+        "internal/turn_ended",
+        "observe/crash",
+        "input/click",
+        "observe/crash",
+        "",
+      ].join("\n"),
+    )
+  } finally {
+    lifetime.abort()
+    await client.close().catch(() => {})
+    await server.close().catch(() => {})
+    await computer.close().catch(() => {})
     await rm(folder, { recursive: true, force: true })
   }
 })

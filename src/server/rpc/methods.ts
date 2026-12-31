@@ -6,8 +6,10 @@ import { browserTakeoverMethod } from "./browser-methods.ts"
 import { chatGPTMethods } from "./chatgpt-methods.ts"
 import { computerMethods } from "./computer-methods.ts"
 import { engineMethods } from "./engine-methods.ts"
+import { extensionsMethods } from "./extensions-methods.ts"
 import { interactionMethods } from "./interaction-methods.ts"
 import { mcpMethods } from "./mcp-methods.ts"
+import { memoryMethods } from "./memory-methods.ts"
 import { providerMethods } from "./provider-methods.ts"
 import { weixinMethods } from "./weixin-methods.ts"
 import { workspaceRpcMethods } from "./workspace-methods.ts"
@@ -34,6 +36,8 @@ export const rpcMethods: readonly RpcMethodDefinition[] = [
   ...engineMethods,
   ...interactionMethods,
   ...mcpMethods,
+  ...memoryMethods,
+  ...extensionsMethods,
   ...providerMethods,
   ...chatGPTMethods,
   ...weixinMethods,

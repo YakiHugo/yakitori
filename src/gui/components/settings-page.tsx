@@ -2,6 +2,8 @@ import {
   Activity,
   ArrowLeft,
   Bell,
+  Blocks,
+  Brain,
   ChartColumn,
   CircleUserRound,
   Cpu,
@@ -9,7 +11,6 @@ import {
   MessageCircle,
   Monitor,
   MonitorCog,
-  Plug,
   Server,
 } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
@@ -20,7 +21,8 @@ import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { ConfigFileButton } from "./config-file-button.tsx"
 import { ComputerSettings } from "./computer-settings.tsx"
 import { EngineSettings } from "./engine-settings.tsx"
-import { McpSettings } from "./mcp-settings.tsx"
+import { ExtensionsSettings } from "./extensions-settings.tsx"
+import { MemorySettings } from "./memory-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
 import { RpcTrafficSection } from "./rpc-traffic-section.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
@@ -55,9 +57,10 @@ const sectionGroups: readonly SectionGroup[] = [
     label: "Execution",
     items: [
       { id: "runtime", label: "Runtime", icon: Cpu },
+      { id: "memory", label: "Memory", icon: Brain },
       { id: "engines", label: "Engines", icon: Layers },
       { id: "computer", label: "Computer Use", icon: MonitorCog },
-      { id: "mcp", label: "MCP servers", icon: Plug },
+      { id: "extensions", label: "Extensions", icon: Blocks },
       { id: "weixin", label: "WeChat", icon: MessageCircle },
     ],
   },
@@ -80,12 +83,13 @@ const sections = sectionGroups.flatMap((group) => group.items)
 const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
   runtime: "Runtime settings",
+  memory: "Memory settings",
   engines: "Engine settings",
   computer: "Computer Use settings",
   notifications: "Notification settings",
   providers: "Provider settings",
   subscriptions: "Subscription settings",
-  mcp: "MCP server settings",
+  extensions: "Extension settings",
   weixin: "WeChat channel settings",
   usage: "Usage dashboard",
   traffic: "RPC traffic dashboard",
@@ -170,7 +174,8 @@ export function SettingsPage() {
             <div className="settings-content-inner" data-section={section}>
               {section !== "usage" &&
                 section !== "traffic" &&
-                section !== "mcp" &&
+                section !== "extensions" &&
+                section !== "memory" &&
                 current &&
                 (section === "general" || section === "runtime" ? (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -186,6 +191,8 @@ export function SettingsPage() {
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (
                 <RuntimeSettings key={configRevision} />
+              ) : section === "memory" ? (
+                <MemorySettings />
               ) : section === "engines" ? (
                 <EngineSettings />
               ) : section === "computer" ? (
@@ -194,8 +201,8 @@ export function SettingsPage() {
                 <NotificationSettingsSection />
               ) : section === "subscriptions" ? (
                 <SubscriptionsSection />
-              ) : section === "mcp" ? (
-                <McpSettings />
+              ) : section === "extensions" ? (
+                <ExtensionsSettings />
               ) : section === "weixin" ? (
                 <WeixinSettings />
               ) : section === "traffic" ? (

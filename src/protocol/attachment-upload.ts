@@ -1,4 +1,4 @@
-import type { UserAttachment } from "./asset-types.ts"
+import type { AttachmentFile } from "./asset-types.ts"
 
 // Local transport/storage safety boundary, independent of provider quotas.
 export const ATTACHMENT_FILE_SAFETY_BYTES = 50_000_000
@@ -16,11 +16,11 @@ export function attachmentUploadPath(uploadId: string): string {
 }
 
 export function uploadIdFromAttachment(
-  attachment: UserAttachment,
+  attachment: AttachmentFile,
 ): string | undefined {
   if (
     "url" in attachment.file ||
-    !/^attachments\/staging\/upload\/1\.(png|jpg|gif|webp|pdf)$/.test(
+    !/^attachments\/staging\/upload\/1\.(png|jpg|gif|webp|pdf|mp4|mov|webm)$/.test(
       attachment.file.path,
     )
   )

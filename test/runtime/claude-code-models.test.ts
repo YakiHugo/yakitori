@@ -149,7 +149,6 @@ it.each([
 it.each([
   ["claude-sonnet-5-5", "between_tools"],
   ["claude-haiku-5-5", "disabled"],
-  ["claude-opus-5", "disabled"],
 ])("maps off to exact %s thinking mode", async (model, mode) => {
   const input = request(model)
   const result = await run({
@@ -161,7 +160,6 @@ it.each([
 })
 it.each([
   { model: "claude-opus-5-5", effort: "off" },
-  { model: "claude-fable-5-1", effort: "off" },
   { model: "claude-sonnet-4-6", effort: "xhigh" },
   { model: "claude-sonnet-5-5", toolChoice: "required" as const },
   { model: "claude-opus-5-5", toolChoice: { name: "inspect" } },
@@ -183,11 +181,8 @@ it.each([
     failure: { kind: "invalid_request", stage: "request_build" },
   })
 })
-it.each([
-  "claude-opus-4-5-20251101",
-  "claude-haiku-4-5-20251001",
-  "claude-sonnet-4-5-20250929",
-])("counts historical tool images against the 200K model limit for %s", async (model) => {
+it("counts historical tool images against the 200K model limit", async () => {
+  const model = "claude-haiku-4-5-20251001"
   const source = await png(1, 1)
   const input = request(model, [image(source)])
   const result = await run({

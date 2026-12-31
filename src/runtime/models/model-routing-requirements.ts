@@ -14,7 +14,7 @@ export function modelRoutingRequirements(
   }>,
 ): ModelRouteRequirements & Readonly<{ preferredAccount?: string }> {
   const image =
-    input.attachments?.some((file) => file.mediaType.startsWith("image/")) ||
+    input.attachments?.some((file) => file.mediaType !== "application/pdf") ||
     input.history.some(modelMessageHasImage)
 
   return {

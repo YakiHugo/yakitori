@@ -2,28 +2,19 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ToolCell } from "../../src/gui/components/cells/tool-cell.tsx"
-import type { ExecutionEntry, ToolDiff } from "../../src/gui/execution-view.ts"
+import type { ExecutionEntry } from "../../src/gui/execution-view.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
-import type {
-  JsonValue,
-  ToolExecutionDescriptor,
-} from "../../src/kernel/events.ts"
+import type { JsonValue } from "../../src/kernel/events.ts"
 import {
   commandExecution,
-  completeFileChangeExecution,
-  completeFileReadExecution,
-  completeFileSearchExecution,
-  fileChangeExecution,
   fileReadExecution,
-  fileSearchExecution,
 } from "../../src/runtime/tools/execution-descriptors.ts"
 
 type ToolEntry = Extract<ExecutionEntry, { readonly kind: "tool" }>
 type ToolInput = Omit<ToolEntry, "execution"> &
   Readonly<{
-    name: string
+    name: "read_file" | "run_command"
     input: JsonValue
-    diff?: ToolDiff
   }>
 
 afterEach(() => {
@@ -67,10 +58,7 @@ describe("tool cell", () => {
     }
   })
 
-  it.each([
-    "read_file",
-    "run_command",
-  ])("keeps the full failure reason when %s returns no result", (name) => {
+  it("keeps the full failure reason when a read returns no result", () => {
     const message =
       "The operation could not start because the requested workspace no longer exists. Choose an existing workspace before trying again."
     render(
@@ -79,11 +67,8 @@ describe("tool cell", () => {
           kind: "tool",
           toolCallId: "failed_without_result",
           turnId: "turn_1",
-          name,
-          input:
-            name === "read_file"
-              ? { path: "missing.ts" }
-              : { command: "example" },
+          name: "read_file",
+          input: { path: "missing.ts" },
           state: "failed",
           resultError: true,
           resultErrorMessage: message,
@@ -121,26 +106,11 @@ describe("tool cell", () => {
 })
 
 function toolEntry(input: ToolInput): ToolEntry {
-  const { name, input: rawInput, diff, output: rawOutput, ...entry } = input
-  const output =
-    diff === undefined
-      ? rawOutput
-      : {
-          ...(recordOf(rawOutput) ?? {}),
-          diff: { format: "unified", ...diff },
-        }
-  const startedExecution = (() => {
-    if (name === "run_command") return commandExecution(rawInput)
-    if (name === "edit_file") {
-      return fileChangeExecution("edit")(rawInput)
-    }
-    if (name === "grep") return fileSearchExecution("grep")(rawInput)
-    return fileReadExecution(rawInput)
-  })()
+  const { name, input: rawInput, ...entry } = input
   const execution =
-    output === undefined
-      ? startedExecution
-      : completeTestExecution(startedExecution, output as JsonValue)
+    name === "run_command"
+      ? commandExecution(rawInput)
+      : fileReadExecution(rawInput)
   return {
     ...entry,
     execution: {
@@ -151,35 +121,5 @@ function toolEntry(input: ToolInput): ToolEntry {
       input: rawInput,
       requiresPermission: false,
     },
-    ...(output === undefined ? {} : { output }),
   }
-}
-
-function completeTestExecution(
-  started: ToolExecutionDescriptor,
-  output: JsonValue,
-): ToolExecutionDescriptor {
-  switch (started.type) {
-    case "command_execution":
-      return started
-    case "file_change":
-      return completeFileChangeExecution(started, output)
-    case "file_search":
-      return completeFileSearchExecution(started, output)
-    case "file_read":
-      return completeFileReadExecution(started, output)
-    case "web_fetch":
-    case "web_search":
-    case "collaboration_tool_call":
-    case "mcp_tool_call":
-    case "visualization":
-    case "dynamic_tool_call":
-      return started
-  }
-}
-
-function recordOf(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
 }

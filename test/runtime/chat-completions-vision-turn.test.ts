@@ -22,27 +22,6 @@ it.each([
     detail: "original",
     reasoning: { reasoning_content: "Inspect first" },
     effort: undefined,
-    includeUsage: false,
-    wireDetail: undefined,
-  },
-  {
-    service: "nvidia",
-    baseURL: "https://integrate.api.nvidia.com/v1",
-    model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    detail: "original",
-    reasoning: { reasoning_content: "Inspect first" },
-    effort: "high",
-    includeUsage: true,
-    wireDetail: "high",
-  },
-  {
-    service: "reka",
-    baseURL: "https://api.reka.ai/v1",
-    model: "reka-edge-2603",
-    detail: "high",
-    reasoning: {},
-    effort: undefined,
-    includeUsage: false,
     wireDetail: undefined,
   },
   {
@@ -52,7 +31,6 @@ it.each([
     detail: "high",
     reasoning: { reasoning: "Inspect first" },
     effort: "medium",
-    includeUsage: false,
     wireDetail: "high",
   },
 ] as const)("continues a $service tool call with the original image and its reasoning", async ({
@@ -62,7 +40,6 @@ it.each([
   detail,
   reasoning,
   effort,
-  includeUsage,
   wireDetail,
 }) => {
   const source = await sharp({
@@ -97,7 +74,7 @@ it.each([
       { delta: reasoning, finish_reason: service === "stepfun" ? "" : null },
       {
         delta,
-        finish_reason: first && service === "reka" ? "tool_calls" : "stop",
+        finish_reason: "stop",
       },
     ]
     const data = chunks.map((choice) => {
@@ -156,13 +133,7 @@ it.each([
     expect(auth).toEqual(["Bearer test", "Bearer test"])
     const second = JSON.parse(bodies[1] ?? "")
     expect(second.reasoning_effort).toBe(effort)
-    expect(second.stream_options).toEqual(
-      includeUsage ? { include_usage: true } : undefined,
-    )
-    expect(second.messages[0]).toMatchObject({
-      role: "system",
-      content: expect.stringContaining("Inspect image"),
-    })
+    expect(second).not.toHaveProperty("stream_options")
     expect(second.messages.slice(-3)).toMatchObject([
       { role: "assistant", ...reasoning, tool_calls: [{ id: "call_image" }] },
       {

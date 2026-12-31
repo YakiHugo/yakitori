@@ -185,20 +185,7 @@ async function createFixture(vision = false) {
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace")
   await mkdir(workspace)
-  for (const key of [
-    "YAKITORI_PROVIDER",
-    "YAKITORI_MODEL",
-    "YAKITORI_FAUX_SCENARIO",
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "XAI_API_KEY",
-    "KIMI_API_KEY",
-    "MOONSHOT_API_KEY",
-    "YAKITORI_ACP_ENGINES",
-  ])
-    vi.stubEnv(key, undefined)
-  vi.stubEnv("CODEX_HOME", join(root, "missing-codex-home"))
-  vi.stubEnv("GROK_CREDENTIALS", join(root, "missing-grok-auth"))
+  vi.stubEnv("YAKITORI_ACP_ENGINES", undefined)
   const endpoint = createServer((request, response) => {
     if (request.method !== "GET")
       throw new Error("Preview must not sample a model.")

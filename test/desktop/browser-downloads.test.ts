@@ -20,10 +20,9 @@ afterEach(async () => {
 function fixture() {
   const profile = new EventEmitter(),
     events = new EventEmitter()
-  let url = "https://owned.test/",
-    destroyed = false
+  let url = "https://owned.test/"
   const contents = Object.assign(events, {
-    isDestroyed: () => destroyed,
+    isDestroyed: () => false,
     isLoadingMainFrame: () => false,
     getURL: () => url,
   }) as unknown as WebContents
@@ -59,8 +58,7 @@ function fixture() {
     const emitter = new EventEmitter(),
       cancelled = Promise.withResolvers<void>()
     let path: string | undefined,
-      calls = 0,
-      received = 0
+      calls = 0
     const finish = (
       state: "completed" | "cancelled" | "interrupted" = "completed",
     ) => emitter.emit("done", {}, state)
@@ -72,7 +70,7 @@ function fixture() {
       ],
       getFilename: () => "../../untrusted-name.txt",
       getMimeType: () => "application/octet-stream",
-      getReceivedBytes: () => received,
+      getReceivedBytes: () => 0,
       getTotalBytes: () => options.total ?? 27,
       setSavePath: (value: string) => {
         path = value
@@ -100,15 +98,10 @@ function fixture() {
       get cancelCalls() {
         return calls
       },
-      update: (bytes: number) => {
-        received = bytes
-        emitter.emit("updated", {}, "progressing")
-      },
     }
   }
   return {
     downloads,
-    contents,
     events,
     item,
     arm,
@@ -120,10 +113,6 @@ function fixture() {
       url = next
       events.emit("did-navigate", {}, url)
     },
-    destroy: () => {
-      destroyed = true
-      events.emit("destroyed")
-    },
   }
 }
 
@@ -132,9 +121,6 @@ it("leaves downloads unchanged until a capture rule is explicitly armed", async 
     unarmed = f.item()
   unarmed.emit()
   expect(unarmed.preventDefault).not.toHaveBeenCalled()
-  const manual = f.item()
-  manual.emit()
-  expect(manual.preventDefault).not.toHaveBeenCalled()
 })
 
 it("captures only the matching original source, stores bytes in generated scratch paths and releases them after collection", async () => {

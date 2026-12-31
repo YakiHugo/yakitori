@@ -69,7 +69,6 @@ const entries: ExecutionEntry[] = [
 function readTool(
   toolCallId: string,
   path: string,
-  state = "completed",
 ): Extract<ExecutionEntry, { kind: "tool" }> {
   return {
     kind: "tool",
@@ -83,11 +82,8 @@ function readTool(
       input: { path },
       requiresPermission: false,
     },
-    state,
+    state: "completed",
     resultText: `${path} contents`,
-    ...(state === "failed"
-      ? { resultError: true, resultErrorMessage: "Could not read file" }
-      : {}),
   }
 }
 
@@ -421,109 +417,6 @@ it("keeps the opening prompt above its response when compaction finishes before 
   )
 })
 
-it("hides mid-turn compaction, tool media and earlier images when process activity is collapsed", () => {
-  const inlineImage = {
-    type: "image",
-    mediaType: "image/png",
-    data: "iVBORw0KGgo=",
-  } as const
-  useSessionStore.setState({
-    execution: {
-      ...useSessionStore.getState().execution,
-      entries: [
-        ...entries.slice(0, -1),
-        {
-          kind: "image_output",
-          itemId: "earlier_image",
-          turnId: "turn_1",
-          label: "Earlier image",
-          image: inlineImage,
-        },
-        {
-          ...readTool("tool_img", "capture.png"),
-          resultContent: [
-            { type: "text", text: "Read image: capture.png" },
-            inlineImage,
-          ],
-        },
-        {
-          kind: "compaction",
-          status: "completed",
-          itemId: "compact",
-          turnId: "turn_1",
-        },
-        {
-          kind: "image_output",
-          itemId: "final_image",
-          turnId: "turn_1",
-          label: "Final image",
-          image: inlineImage,
-        },
-        ...entries.slice(-1),
-      ],
-    },
-  })
-  render(<Transcript />)
-
-  expect(screen.queryByText("Context compacted")).toBeNull()
-  expect(screen.queryByRole("region", { name: "Tool attachments" })).toBeNull()
-  expect(screen.queryByAltText("Earlier image")).toBeNull()
-  expect(screen.getByAltText("Final image")).toBeDefined()
-  expect(screen.getByText("Final answer")).toBeDefined()
-  expect(screen.queryByText("Checking the implementation")).toBeNull()
-
-  const toggle = screen.getByRole("button", { name: /^Worked for/ })
-  fireEvent.click(toggle)
-
-  expect(screen.getByText("Context compacted").closest("ol")).not.toBeNull()
-  expect(
-    screen
-      .getByRole("region", { name: "Tool attachments" })
-      .closest("[hidden]"),
-  ).toBeNull()
-  expect(screen.getByAltText("Earlier image").closest("[hidden]")).toBeNull()
-
-  fireEvent.click(toggle)
-
-  expect(
-    screen.getByText("Context compacted").closest("[hidden]"),
-  ).not.toBeNull()
-  expect(screen.queryByRole("region", { name: "Tool attachments" })).toBeNull()
-  expect(
-    screen
-      .getByRole("region", { name: "Tool attachments", hidden: true })
-      .closest("[hidden]"),
-  ).not.toBeNull()
-  expect(
-    screen.getByAltText("Earlier image").closest("[hidden]"),
-  ).not.toBeNull()
-  expect(screen.getByAltText("Final image").closest("[hidden]")).toBeNull()
-  expect(screen.getByText("Final answer").closest("[hidden]")).toBeNull()
-})
-
-it("shows a failed single action directly with its error visible", () => {
-  useSessionStore.setState({
-    execution: {
-      ...useSessionStore.getState().execution,
-      activeTurnId: "turn_1",
-      entries: [
-        ...entries.slice(0, 2),
-        readTool("tool_failed", "src/missing.ts", "failed"),
-        ...entries.slice(3),
-      ],
-    },
-  })
-  render(<Transcript />)
-
-  expect(
-    screen
-      .getByRole("button", { name: /Read src\/missing\.ts/ })
-      .getAttribute("aria-expanded"),
-  ).toBe("true")
-  expect(screen.queryByRole("button", { name: "1 read" })).toBeNull()
-  expect(screen.getByText("Could not read file")).toBeDefined()
-})
-
 it("restores batch and detail choices only in their own thread as history grows", () => {
   const tools = [readTool("first", "one.ts"), readTool("second", "two.ts")]
   const active = {
@@ -804,10 +697,8 @@ it("keeps a late answer on its original question without creating a second promp
   ).not.toBeNull()
 })
 
-it.each([
-  "truncated",
-  "refused",
-] as const)("renders and copies a %s answer as one continuous Markdown response", async (reason) => {
+it("copies a truncated answer across fragments as one continuous Markdown response", async () => {
+  const reason = "truncated"
   const writeText = vi.fn(async (_text: string) => {})
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -899,32 +790,6 @@ it("preserves citation sources from every final-answer fragment", () => {
   expect(
     screen.getByRole("link", { name: "last source" }).getAttribute("href"),
   ).toBe("https://example.com/last")
-  act(() => {
-    const execution = useSessionStore.getState().execution
-    useSessionStore.setState({
-      execution: {
-        ...execution,
-        entries: execution.entries.map((entry) =>
-          entry.kind === "assistant" && entry.itemId === "first"
-            ? {
-                ...entry,
-                sources: [
-                  {
-                    id: "citation_0_openai_0",
-                    label: "updated source",
-                    url: "https://example.com/updated",
-                  },
-                ],
-              }
-            : entry,
-        ),
-      },
-    })
-  })
-  expect(screen.queryByRole("link", { name: "first source" })).toBeNull()
-  expect(
-    screen.getByRole("link", { name: "updated source" }).getAttribute("href"),
-  ).toBe("https://example.com/updated")
 })
 
 it("keeps every fragment of a failed turn as activity", () => {

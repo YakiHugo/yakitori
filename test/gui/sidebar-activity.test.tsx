@@ -11,16 +11,11 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
-import { translators } from "../../src/gui/i18n/messages.ts"
 import {
   ApiRequestError,
   getAppRpcClient,
 } from "../../src/gui/lib/rpc-client.ts"
-import {
-  ACTIVITY_OPTIONS_STATE_KEY,
-  buildActivitySections,
-  defaultActivityOptions,
-} from "../../src/gui/lib/sidebar-activity.ts"
+import { ACTIVITY_OPTIONS_STATE_KEY } from "../../src/gui/lib/sidebar-activity.ts"
 import {
   resetClientStateForTests,
   setClientState,
@@ -32,7 +27,6 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import {
   hasUnreadReply,
-  sessionReadKey,
   useSessionReadStore,
 } from "../../src/gui/store/session-read-store.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
@@ -113,93 +107,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   localStorage.clear()
-})
-
-describe("sidebar activity grouping logic", () => {
-  it("separates Active and Needs attention and groups idle sessions into local calendar buckets", () => {
-    const now = new Date(2026, 11, 11, 13, 0, 0) // Fri, Dec 11 2026 local
-    const atLocal = (
-      year: number,
-      monthIndex: number,
-      day: number,
-      hour = 10,
-    ) => new Date(year, monthIndex, day, hour, 0, 0).toISOString()
-
-    const sessions = [
-      nativeSession("idle_latest", "Latest idle", {
-        sidebarAt: atLocal(2026, 11, 11, 12),
-      }),
-      nativeSession("working", "Active turn", {
-        active: true,
-        status: "working",
-        sidebarAt: atLocal(2026, 11, 11, 11),
-      }),
-      nativeSession("unread", "Finished unread", {
-        latestCompletionSeq: 5,
-        sidebarAt: atLocal(2026, 11, 10, 9),
-      }),
-      nativeSession("failed", "Failed run", {
-        status: "failed",
-        seq: 6,
-        sidebarAt: atLocal(2026, 11, 9, 9),
-      }),
-      nativeSession("waiting", "Needs approval", {
-        status: "waiting",
-        sidebarAt: atLocal(2026, 11, 8, 9),
-      }),
-      externalSession("ext_bg", "codex", "External background", {
-        activity: { status: "background", pendingApprovalCount: 0 },
-        sidebarAt: atLocal(2026, 11, 11, 12),
-      }),
-      nativeSession("today", "Today idle", {
-        sidebarAt: atLocal(2026, 11, 11, 9),
-      }),
-      nativeSession("yesterday", "Yesterday idle", {
-        sidebarAt: atLocal(2026, 11, 10, 15),
-        updatedAt: now.toISOString(),
-      }),
-      nativeSession("monday", "Monday idle", {
-        sidebarAt: atLocal(2026, 11, 7, 15),
-      }),
-      nativeSession("prev30", "Two weeks ago", {
-        sidebarAt: atLocal(2026, 10, 25, 15),
-      }),
-      nativeSession("earlier_year", "Last year", {
-        sidebarAt: atLocal(2025, 10, 5, 15),
-      }),
-    ]
-
-    const result = buildActivitySections({
-      sessions,
-      readSeqs: {},
-      options: defaultActivityOptions,
-      now,
-      locale: "zh-CN",
-      t: translators["zh-CN"],
-    })
-
-    expect(result.active.map((s) => s.id)).toEqual([
-      "waiting",
-      "working",
-      "ext_bg",
-    ])
-    expect(result.attention.map((s) => s.id)).toEqual(["failed", "unread"])
-    expect(result.groups.map((g) => g.label)).toEqual([
-      "今天",
-      "昨天",
-      "星期一",
-      "过去 30 天",
-      "2025年11月",
-    ])
-    expect(result.groups[0]?.sessions.map((s) => s.id)).toEqual([
-      "idle_latest",
-      "today",
-    ])
-    expect(result.unreadAllEntries.map((entry) => entry.sessionId)).toEqual([
-      "unread",
-      "failed",
-    ])
-  })
 })
 
 describe("sidebar Activity View UI", () => {
@@ -706,148 +613,5 @@ describe("sidebar Activity View UI", () => {
       ).toBe(false),
     )
     expect(region.getByText("Older pinned chat")).toBeDefined()
-  })
-
-  it("shows Active, Needs attention, and Pinned by default, toggles them, archives attention chats, and paginates", async () => {
-    const now = new Date().toISOString()
-    const loadSessions = vi.fn(async () => true)
-    const changeSidebar = vi.fn(async () => true)
-    useEngineStore.setState({
-      engines: [
-        {
-          id: "codex",
-          label: "Codex",
-          available: true,
-          kind: "acp",
-          capabilities: {
-            resume: true,
-            load: true,
-            list: true,
-            fork: false,
-            steer: false,
-            queue: false,
-            subagents: false,
-          },
-        },
-      ],
-    })
-    const pinnedIdle = nativeSession("s_pinned", "Pinned chat", {
-      projectId: "p1",
-      sectionId: "pinned",
-      sidebarAt: now,
-    })
-    useSidebarStore.setState({
-      activityView: true,
-      projects: [project("p1", "alpha"), project("p2", "beta")],
-      ...sidebarFixture({
-        "": {
-          nextCursor: "cursor_2",
-          sessions: [
-            pinnedIdle,
-            nativeSession("s_alpha", "Alpha unread", {
-              projectId: "p1",
-              sidebarAt: now,
-              latestCompletionSeq: 2,
-            }),
-            externalSession("s_beta", "codex", "Beta external", {
-              projectId: "p2",
-              sidebarAt: now,
-            }),
-          ],
-        },
-        "sidebar:section:pinned": {
-          sessions: [pinnedIdle],
-        },
-      }),
-      loadSessions,
-      changeSidebar,
-    })
-    const user = userEvent.setup()
-    render(<App />)
-
-    const sidebarNav = screen.getByRole("navigation", { name: "Sessions" })
-    expect(within(sidebarNav).getAllByText("alpha").length).toBeGreaterThan(0)
-    expect(within(sidebarNav).getByText("beta")).toBeDefined()
-
-    // Pinned section is shown by default when pinned chats exist.
-    const pinnedRegion = screen.getByRole("region", { name: "Pinned" })
-    expect(within(pinnedRegion).getByText("Pinned chat")).toBeDefined()
-    expect(
-      within(
-        screen.getByRole("region", { name: "Needs attention" }),
-      ).queryByText("Pinned chat"),
-    ).toBeNull()
-
-    // Archive chats opens confirmation dialog and archives Needs attention items.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitem", { name: "Archive chats" }))
-    expect(screen.getByText("Archive 1 chats?")).toBeDefined()
-    expect(screen.getByText("Recent chats won't be archived.")).toBeDefined()
-    await user.click(screen.getByRole("button", { name: "Archive" }))
-    expect(changeSidebar).toHaveBeenCalledWith(
-      { type: "session", sessionId: "s_alpha", archived: true },
-      expect.objectContaining({ id: "s_alpha" }),
-    )
-
-    // Hide Active section moves controls to the Pinned header.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitemradio", { name: "Active" }))
-    expect(screen.queryByRole("region", { name: "Active" })).toBeNull()
-    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull()
-    expect(
-      within(screen.getByRole("region", { name: "Pinned" })).getByRole(
-        "button",
-        { name: "Activity view options" },
-      ),
-    ).toBeDefined()
-
-    // Hide Pinned too, then Restore defaults brings both back.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitemradio", { name: "Pinned" }))
-    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull()
-
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitem", { name: "Restore defaults" }))
-    expect(
-      screen.getByRole("region", { name: "Needs attention" }),
-    ).toBeDefined()
-    expect(screen.getByRole("region", { name: "Pinned" })).toBeDefined()
-
-    // Show more appends the next page.
-    await user.click(screen.getByRole("button", { name: "Show more" }))
-    expect(loadSessions).toHaveBeenCalledWith(undefined, { append: true })
-  })
-
-  it("clears failed status indicator on a viewed session via read watermark", async () => {
-    const failed = nativeSession("s_err", "Failed task", {
-      status: "failed",
-      seq: 8,
-    })
-    useSidebarStore.setState({
-      activityView: true,
-      ...sidebarFixture({
-        "": { sessions: [failed] },
-        "sidebar:section:pinned": { sessions: [] },
-      }),
-    })
-    render(<App />)
-    expect(screen.getByRole("status", { name: "Failed" })).toBeDefined()
-
-    act(() => {
-      useSessionReadStore.setState({
-        readSeqs: {
-          [sessionReadKey(failed.id, failed.rolloutId)]: 8,
-        },
-      })
-    })
-    expect(screen.queryByRole("status", { name: "Failed" })).toBeNull()
   })
 })

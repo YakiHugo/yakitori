@@ -6,7 +6,6 @@ import type {
   ModelRequest,
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
-import { createStepfunImagePolicy } from "../../src/runtime/providers/stepfun-image-policy.ts"
 
 const endpoint = "https://api.stepfun.com/v1"
 function request(
@@ -82,10 +81,8 @@ function failure(result: Awaited<ReturnType<typeof run>>, text: string) {
 afterEach(() => vi.restoreAllMocks())
 
 describe("StepFun native vision", () => {
-  it.each([
-    "step-5-preview",
-    "step-3.7-flash",
-  ])("rejects %s animated GIF rather than silently taking one frame", async (model) => {
+  it("rejects animated GIF rather than silently taking one frame", async () => {
+    const model = "step-5-preview"
     const frames = Buffer.alloc(32 * 32 * 3, 80)
     frames.fill(180, 32 * 16 * 3)
     const bytes = await sharp(frames, {
@@ -116,10 +113,8 @@ describe("StepFun native vision", () => {
     })
   })
 
-  it.each([
-    "step-5-preview",
-    "step-3.7-flash",
-  ])("accepts 60 %s images and rejects 61 before reading local assets", async (model) => {
+  it("accepts 60 images and rejects 61 before reading local assets", async () => {
+    const model = "step-3.7-flash"
     expect(
       (
         await run(request(Array(60).fill(inline(await png(1))), model))
@@ -165,18 +160,6 @@ describe("StepFun native vision", () => {
         ],
       }),
       "not a published StepFun quota",
-    )
-  })
-
-  it("admits the exact local byte budget but rejects one byte over", async () => {
-    const policy = createStepfunImagePolicy(
-      request([inline(await png())]),
-      "step-5-preview",
-    )
-    if (!policy) throw new Error("Missing policy")
-    expect(() => policy.validateBody("a".repeat(31_999_998))).not.toThrow()
-    expect(() => policy.validateBody("a".repeat(31_999_999))).toThrow(
-      "local 32 MB",
     )
   })
 

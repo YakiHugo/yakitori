@@ -19,8 +19,8 @@ export function useComposerRoute(enabled = true) {
   const defaultModel = useProvidersStore((state) => state.defaultModel)
   const requiresImages = useSessionStore(
     (state) =>
-      state.promptDraft?.attachments.some((attachment) =>
-        attachment.mediaType.startsWith("image/"),
+      state.promptDraft?.attachments.some(
+        (attachment) => attachment.mediaType !== "application/pdf",
       ) ?? false,
   )
   const effectiveModel = resolveEffectiveModel({

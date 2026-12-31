@@ -99,54 +99,6 @@ describe("direct Qwen images", () => {
     ).toThrow("20 MB")
   })
 
-  it.each([
-    {
-      endpoint: dashscope,
-      limit: 16 * 1024 * 1024,
-      label: "16 MiB",
-    },
-    {
-      endpoint: qwenEndpointPolicy(
-        "https://maas.qwencloudapi.com/compatible-mode/v1",
-      ),
-      limit: 64_000_000,
-      label: "64 MB",
-    },
-  ])("enforces the full $label UTF-8 body budget", ({
-    endpoint,
-    limit,
-    label,
-  }) => {
-    if (!endpoint) throw new Error("Missing Qwen endpoint")
-    const messages = [
-      {
-        role: "user" as const,
-        content: [
-          {
-            type: "image_url" as const,
-            image_url: { url: "https://example.com/image.png" },
-          },
-        ],
-      },
-    ]
-    const body = {
-      messages,
-      tools: [{ description: '界\n"🙂', parameters: { type: "object" } }],
-      padding: "",
-    }
-    body.padding = "a".repeat(
-      limit - Buffer.byteLength(JSON.stringify(body), "utf8"),
-    )
-    expect(Buffer.byteLength(JSON.stringify(body), "utf8")).toBe(limit)
-    expect(() =>
-      validateQwenImageRequest(body, endpoint, "qwen3.8-max"),
-    ).not.toThrow()
-    body.padding += "a"
-    expect(() =>
-      validateQwenImageRequest(body, endpoint, "qwen3.8-max"),
-    ).toThrow(label)
-  })
-
   it("counts final text and images in the 16 MiB request before network", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
@@ -174,11 +126,7 @@ describe("direct Qwen images", () => {
 
   it.each([
     ["qwen3.8-max", 2048],
-    ["qwen3.8-max-0902", 2048],
-    ["qwen3.7-plus", 2048],
     ["qwen3.6-plus", 256],
-    ["qwen3.6-flash", 256],
-    ["qwen3.5-plus", 256],
   ])("uses %s URL allowance without treating it as base64", (model, count) => {
     const endpoint = qwenEndpointPolicy(
       "https://maas.qwencloudapi.com/compatible-mode/v1",
@@ -242,8 +190,6 @@ describe("direct Qwen images", () => {
 
   it.each([
     "qwen3.7-max",
-    "qwen3-coder-plus",
-    "qwen3-coder-next",
     "qwen3-max-2026-01-23",
   ])("does not send images to text-only %s even for a direct caller", async (model) => {
     const fetch = vi

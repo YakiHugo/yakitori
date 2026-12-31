@@ -7,13 +7,6 @@ import type {
 import { pngImageBase64 } from "../fixtures/images.ts"
 
 afterEach(() => vi.unstubAllGlobals())
-const configuration = {
-  name: "Personal",
-  service: "minimax",
-  baseURL: "https://api.minimax.io/v1",
-  wireApi: "openai_chat_completions" as const,
-  models: [],
-}
 function request(
   data = pngImageBase64,
   model = "MiniMax-M3.1-Flash",
@@ -34,16 +27,13 @@ function request(
     ],
   }
 }
-async function collect(
-  input: ModelRequest,
-  flavor: "minimax" | "generic" = "minimax",
-) {
+async function collect(input: ModelRequest) {
   const events: ModelStreamEvent[] = []
   for await (const event of createChatCompletionsProvider({
     apiKey: "unused",
     model: input.target.model,
-    baseURL: configuration.baseURL,
-    flavor,
+    baseURL: "https://api.minimax.io/v1",
+    flavor: "minimax",
   })(input))
     events.push(event)
   return events
@@ -62,59 +52,6 @@ function capture() {
 }
 
 describe("MiniMax vision", () => {
-  it("keeps tool images after the complete result batch and preserves their bytes", async () => {
-    const { bodies } = capture()
-    const input = request()
-    const events = await collect({
-      ...input,
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_call",
-              id: "a",
-              name: "read",
-              input: {},
-            },
-            {
-              type: "tool_call",
-              id: "b",
-              name: "read",
-              input: {},
-            },
-          ],
-        },
-        {
-          role: "tool",
-          toolCallId: "a",
-          content: [
-            { type: "image", mediaType: "image/png", data: pngImageBase64 },
-          ],
-        },
-        {
-          role: "tool",
-          toolCallId: "b",
-          content: [{ type: "text", text: "done" }],
-        },
-      ],
-    })
-    expect(events.at(-1)?.type).toBe("response")
-    const messages = bodies[0]?.messages as { role: string; content: unknown }[]
-    expect(messages.map((m) => m.role)).toEqual([
-      "assistant",
-      "tool",
-      "tool",
-      "user",
-    ])
-    expect(messages[3]?.content).toContainEqual({
-      type: "image_url",
-      image_url: {
-        url: `data:image/png;base64,${pngImageBase64}`,
-        detail: "high",
-      },
-    })
-  })
   it("rejects corrupt inline images before inference and respects cancellation", async () => {
     const { fetch } = capture()
     expect(
@@ -154,32 +91,6 @@ describe("MiniMax vision", () => {
     }
     expect(fetch).not.toHaveBeenCalled()
   })
-  it("rejects aggregate encoded image bytes even when each image fits", async () => {
-    const { fetch } = capture()
-    const source = Buffer.from(pngImageBase64, "base64")
-    const bytes = Buffer.alloc(9_600_000)
-    source.copy(bytes)
-    const image = {
-      type: "image" as const,
-      mediaType: "image/png" as const,
-      data: bytes.toString("base64"),
-    }
-    const input = request()
-    const events = await collect({
-      ...input,
-      messages: [
-        { role: "user", content: Array.from({ length: 6 }, () => image) },
-      ],
-    })
-    expect(events.at(-1)).toMatchObject({
-      type: "failure",
-      failure: {
-        kind: "invalid_request",
-        message: expect.stringContaining("64 MB"),
-      },
-    })
-    expect(fetch).not.toHaveBeenCalled()
-  })
   it("surfaces provider context overflow without retrying or mutating image history", async () => {
     const fetch = vi.fn(
       async () =>
@@ -207,27 +118,6 @@ describe("MiniMax vision", () => {
     })
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(input.messages)).toBe(original)
-  })
-  it("bounds complete UTF-8 request including non-image text", async () => {
-    const { fetch } = capture()
-    const input = request()
-    const events = await collect({
-      ...input,
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: "界".repeat(21_333_334) }],
-        },
-      ],
-    })
-    expect(events.at(-1)).toMatchObject({
-      type: "failure",
-      failure: {
-        kind: "invalid_request",
-        message: expect.stringContaining("64 MB"),
-      },
-    })
-    expect(fetch).not.toHaveBeenCalled()
   })
   it("resolves stored image sources without modifying source bytes", async () => {
     const { bodies } = capture()

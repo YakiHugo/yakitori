@@ -2,23 +2,18 @@ import { signalProcessGroup } from "../process-signal.ts"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
+import { HookEvent } from "../../protocol/extensions.ts"
 
-export const HookEvent = {
-  PreToolUse: "PreToolUse",
-  PermissionRequest: "PermissionRequest",
-  PostToolUse: "PostToolUse",
-  PreCompact: "PreCompact",
-  PostCompact: "PostCompact",
-  SessionStart: "SessionStart",
-  SessionEnd: "SessionEnd",
-  UserPromptSubmit: "UserPromptSubmit",
-  SubagentStart: "SubagentStart",
-  SubagentStop: "SubagentStop",
-  Stop: "Stop",
-  Interrupt: "Interrupt",
-} as const
+export { HookEvent }
 
-export type HookEvent = (typeof HookEvent)[keyof typeof HookEvent]
+export function hookDeclarationKey(
+  sourcePath: string,
+  event: HookEvent,
+  groupIndex: number,
+  handlerIndex: number,
+): string {
+  return `${sourcePath}:${event}:${String(groupIndex)}:${String(handlerIndex)}`
+}
 
 export type HookHandler = Readonly<{
   type: "command"
