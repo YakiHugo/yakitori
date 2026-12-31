@@ -33,12 +33,7 @@ export type FileLineTarget = Readonly<{
 }>
 
 export type WorkspaceTab = (
-  | { id: string; kind: "launcher" | "files" | "computer" }
-  | {
-      id: string
-      kind: "changes"
-      target?: { path?: string; staged: boolean; requestId: string }
-    }
+  | { id: string; kind: "launcher" | "files" | "computer" | "changes" }
   | { id: string; kind: "browser"; initialUrl?: string; title?: string }
   | { id: string; kind: "goal"; mode: "details" | "edit"; revision: number }
   | {
@@ -116,7 +111,6 @@ type WorkspaceStore = {
   closeTab(id: string): void
   openFile(path: string, cwd: string, lineRange?: FileLineRange): void
   openConfigFile(cwd?: string, projectId?: string): void
-  openChanges(path?: string, staged?: boolean): void
   openGoal(mode: "details" | "edit"): void
   openSkill(path: string, name: string, projectId?: string): void
   setFileDirty(id: string, dirty: boolean): void
@@ -438,22 +432,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         : [...tabs, goal],
     })
     get().activate(goal.id)
-  },
-  openChanges(path, staged = false) {
-    const id = get().addTab("changes")
-    set({
-      tabs: get().tabs.map((tab) => {
-        if (tab.id !== id || tab.kind !== "changes") return tab
-        return {
-          ...tab,
-          target: {
-            ...(path === undefined ? {} : { path }),
-            staged,
-            requestId: crypto.randomUUID(),
-          },
-        }
-      }),
-    })
   },
   openConfigFile(cwd, projectId) {
     const { tabs, activate } = get()

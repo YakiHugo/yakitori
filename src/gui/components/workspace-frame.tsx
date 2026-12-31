@@ -1203,7 +1203,6 @@ export function WorkspaceFrame({
                         cwd={cwd}
                         apiBase={apiBase}
                         active={isActiveTab(tab)}
-                        target={tab.kind === "changes" ? tab.target : undefined}
                       />
                     )}
                   </Suspense>
