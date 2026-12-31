@@ -12,6 +12,7 @@ import type { DesktopUpdateState } from "../protocol/desktop-update.ts"
 import { AppUpdater } from "./app-updater.ts"
 import { parseDesktopBuildInfo } from "./build-info.ts"
 import { requireTrustedSender } from "./resource-opener.ts"
+import { removeAbandonedUpdates } from "./update-filesystem.ts"
 import { checkLocalDesktopUpdate } from "./update-local.ts"
 import {
   startUpdateInstaller,
@@ -72,9 +73,21 @@ export async function registerAppUpdates(
       "Yakitori",
       "main-build",
     )
+    const updatesDirectory = path.join(userDataPath, "updates")
+    void removeAbandonedUpdates(updatesDirectory, applicationPath).catch(
+      (error: unknown) => {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          return
+        console.error("Could not scan for abandoned updates:", error)
+      },
+    )
     updater = new AppUpdater({
       current,
-      updatesDirectory: path.join(userDataPath, "updates"),
+      updatesDirectory,
       source: (signal) =>
         checkLocalDesktopUpdate({
           current,
