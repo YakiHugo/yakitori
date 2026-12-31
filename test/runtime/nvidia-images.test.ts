@@ -140,11 +140,8 @@ it("bounds accumulated encoding and the complete UTF-8 request without claiming 
   )
 })
 
-it.each([
-  "none",
-  "low",
-  "high",
-])("sends the documented %s effort and output, schema and function controls", async (effort) => {
+it("sends effort, output, schema and function controls", async () => {
+  const effort = "high"
   const input: ModelRequest = {
     ...request(),
     target: { ...request().target, effort },

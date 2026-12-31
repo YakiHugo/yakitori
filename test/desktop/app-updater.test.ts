@@ -108,6 +108,12 @@ it("returns to idle when the source matches the installed build", async () => {
   const { updater, states } = await fixture(async () => undefined)
   await updater.check()
   expect(states.map((state) => state.phase)).toEqual(["checking", "idle"])
+  const finalState = updater.getState()
+  expect(finalState.phase).toBe("idle")
+  if (finalState.phase === "idle") {
+    expect(finalState.checkedAt).toBeDefined()
+    expect(Number.isFinite(Date.parse(finalState.checkedAt ?? ""))).toBe(true)
+  }
   await expect(updater.build()).rejects.toThrow("Check for an update")
 })
 

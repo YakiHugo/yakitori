@@ -114,11 +114,23 @@ export function UsageSources({
           {sources.map((source) => (
             <li key={source.id}>
               <span>
-                <strong>{source.label}</strong>
-                <small title={source.dataPaths.join("\n")}>
-                  {t(statuses[source.status])} ·{" "}
-                  {usageFormat(locale).count("sessions", source.sessions)}
-                </small>
+                <span className="usage-source-row">
+                  <span
+                    className="usage-source-dot"
+                    data-status={source.status}
+                    title={t(statuses[source.status])}
+                    aria-hidden="true"
+                  />
+                  <strong title={source.dataPaths.join("\n")}>
+                    {source.label}
+                  </strong>
+                  <span
+                    className="usage-source-count"
+                    title={`${t(statuses[source.status])} · ${usageFormat(locale).count("sessions", source.sessions)}`}
+                  >
+                    {source.sessions > 0 ? source.sessions : "—"}
+                  </span>
+                </span>
                 {source.warning && (
                   <small className="usage-warning">{source.warning}</small>
                 )}

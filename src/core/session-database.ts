@@ -1,6 +1,10 @@
 import { join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { acquireRuntimeLock, type RuntimeLock } from "../kernel/runtime-lock.ts"
+import {
+  acquireRuntimeLock,
+  type RuntimeLock,
+  type RuntimeLockMode,
+} from "../kernel/runtime-lock.ts"
 import { openSqliteDatabase } from "../kernel/sqlite.ts"
 import { initializeSessionJournal } from "./sqlite-session-journal.ts"
 
@@ -18,9 +22,22 @@ export class SessionDatabase {
     this.#lock = lock
   }
 
-  static async open(path: string) {
+  get instanceId(): string {
+    return this.#lock.token
+  }
+
+  setLockMode(mode: RuntimeLockMode): Promise<void> {
+    return this.#lock.setMode(mode)
+  }
+
+  static async open(
+    path: string,
+    options: Readonly<{ readonly lockMode?: RuntimeLockMode }> = {},
+  ) {
     const root = resolve(path)
-    const lock = await acquireRuntimeLock(root)
+    const lock = await acquireRuntimeLock(root, {
+      ...(options.lockMode === undefined ? {} : { mode: options.lockMode }),
+    })
     try {
       const connection = openSqliteDatabase(join(root, "sessions.sqlite"), {
         profile: "durable",

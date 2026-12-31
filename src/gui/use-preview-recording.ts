@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { ComputerPreviewFrame } from "../protocol/computer-preview.ts"
 import { PreviewRecording } from "./preview-recording.ts"
+import { usePreferencesStore } from "./store/preferences-store.ts"
 
 export function usePreviewRecording(
   frame: ComputerPreviewFrame | undefined,
@@ -39,7 +40,10 @@ export function usePreviewRecording(
     setError(undefined)
     setNotice(undefined)
     try {
-      const recorder = new PreviewRecording(frame)
+      const recorder = new PreviewRecording(
+        frame,
+        usePreferencesStore.getState().computerRecordingPointer,
+      )
       current.current = { recorder, identity }
       setRecording(true)
       void recorder.finished.then(

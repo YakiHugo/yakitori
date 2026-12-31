@@ -1,8 +1,9 @@
 const { app, BrowserWindow } = require("electron")
 const { writeFileSync, renameSync } = require("node:fs")
-const [output, page, secondOutput] = process.argv.slice(2)
+const [output, page, secondOutput, mode] = process.argv.slice(2)
 const windows = []
 app.whenReady().then(async () => {
+  if (mode === "inactive") app.setActivationPolicy("accessory")
   for (const destination of [output, secondOutput].filter(Boolean)) {
     const window = new BrowserWindow({
       title: "Yakitori Electron Fixture",
@@ -36,7 +37,8 @@ app.whenReady().then(async () => {
           ? "Yakitori Electron Fixture 1"
           : "Yakitori Electron Fixture 2",
       )
-    window.show()
+    if (mode === "inactive") window.showInactive()
+    else window.show()
   }
 })
 app.on("window-all-closed", () => app.quit())

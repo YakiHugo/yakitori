@@ -1,4 +1,5 @@
 import { hash } from "node:crypto"
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client"
 import { isDeepStrictEqual } from "node:util"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
 import type {
@@ -160,7 +161,12 @@ export async function mcpResult(
   const base: ToolExecutionResult =
     result?.isError === true
       ? { ok: false, code: "mcp_tool_error", message: content, content, output }
-      : { ok: true, content, output, ...(stableObservation ? { stableObservation } : {}) }
+      : {
+          ok: true,
+          content,
+          output,
+          ...(stableObservation ? { stableObservation } : {}),
+        }
   // Text offload remains the common policy, while media never enters text truncation.
   return {
     ...base,
@@ -171,14 +177,7 @@ export async function mcpResult(
 
 // Protocol.request rejects invalid wire results with the SDK's schema error.
 export function mcpResponseFailure(cause: unknown): ToolFailure {
-  if (
-    typeof cause !== "object" ||
-    cause === null ||
-    !("name" in cause) ||
-    cause.name !== "$ZodError" ||
-    !("issues" in cause) ||
-    !Array.isArray(cause.issues)
-  )
+  if (!(cause instanceof SdkError && cause.code === SdkErrorCode.InvalidResult))
     throw cause
   const message =
     "The MCP server returned a response that does not match the protocol schema."

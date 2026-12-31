@@ -5,6 +5,7 @@ import type { InputContent } from "../protocol/user-input.ts"
 export type AdmissionDraft = Readonly<{
   apiBase: string
   sessionId: string
+  sideTabId?: string
   content: InputContent
   modelSelection?: ModelSelection
   supersedesRequestId?: string
@@ -31,6 +32,7 @@ export type InputRecoveryMemory = {
     requestId: string,
   ): PendingAdmission | undefined
   listAdmissionsForApiBase(apiBase: string): PendingAdmission[]
+  pendingAttachments(apiBase: string): InputContent["attachments"]
   listAdmissionsForSession(
     apiBase: string,
     sessionId: string,
@@ -54,12 +56,17 @@ export function createInputRecoveryMemory(
   const admissions = new Map<string, PendingAdmission>()
   const steers = new Map<string, Map<string, readonly StoredSteer[]>>()
 
-  const listAdmissionsForApiBase = (apiBase: string): PendingAdmission[] => {
+  const pending = (apiBase: string) => {
     const normalizedApiBase = normalizeApiBase(apiBase)
     return [...admissions.values()]
       .filter((admission) => admission.apiBase === normalizedApiBase)
-      .map((admission) => structuredClone(admission))
   }
+  // Side tabs own their retries. Their uploads still need the same protection
+  // as main-chat uploads while the admission is unresolved.
+  const listAdmissionsForApiBase = (apiBase: string): PendingAdmission[] =>
+    pending(apiBase)
+      .filter((admission) => admission.sideTabId === undefined)
+      .map((admission) => structuredClone(admission))
   const listAdmissionsForSession = (
     apiBase: string,
     sessionId: string,
@@ -122,6 +129,9 @@ export function createInputRecoveryMemory(
       )
     },
     listAdmissionsForApiBase,
+    pendingAttachments(apiBase) {
+      return pending(apiBase).flatMap((admission) => admission.content.attachments)
+    },
     listAdmissionsForSession,
     readSteers,
     reserveSteer(apiBase: string, sessionId: string, steer: StoredSteer): void {

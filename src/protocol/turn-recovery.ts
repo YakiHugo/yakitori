@@ -1,5 +1,7 @@
 import type { TurnOutcome } from "./events.ts"
 
+export const windowInputReason = "The user started operating the target window."
+
 export function canResumeTurn(outcome: TurnOutcome | undefined): boolean {
   if (outcome?.status === "interrupted") return true
   if (outcome?.status !== "failed") return false

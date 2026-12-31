@@ -12,7 +12,7 @@ export type InteractionRpcParams = {
   "session/elicitation/answer": {
     sessionId: string
     requestId: string
-    result: import("@modelcontextprotocol/sdk/types.js").ElicitResult
+    result: import("@modelcontextprotocol/client").ElicitResult
   }
 }
 

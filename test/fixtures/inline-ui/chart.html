@@ -1,0 +1,76 @@
+<style>
+  :root { color-scheme:light; --ink:#1b2533; --muted:#616978; --line:#e3e7ed; --paper:#fff; --tint:#f2f4f7; --a:#3866d2; --b:#0b9876 }
+  :root.dark { color-scheme:dark; --ink:#f1f3f4; --muted:#abb4c0; --line:#3a3a3d; --paper:#242426; --tint:#333337; --a:#89aeff; --b:#5bd3b1 }
+  body { font:13px/1.5 -apple-system,sans-serif; color:var(--ink) }
+  article { border:1px solid var(--line); border-radius:14px; padding:16px 18px 12px; background:var(--paper) }
+  header, nav, footer, section { display:flex; align-items:center; gap:10px }
+  header, footer { justify-content:space-between }
+  strong { font-size:15px }
+  nav { padding:3px; border-radius:9px; background:var(--tint); gap:2px }
+  button { font:inherit; color:var(--muted); background:none; border:none; padding:3px 10px; border-radius:6px; cursor:pointer }
+  button[aria-pressed=true] { background:var(--paper);color:var(--ink);box-shadow:0 1px 3px #0002 }
+  section, footer { color:var(--muted); font-size:12px }
+  section { margin:8px 0 }
+  section b { color:var(--ink); font-size:16px; margin-left:4px }
+  i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px }
+  svg { width:100%; display:block; height:162px; overflow:visible }
+  footer { border-top:1px solid var(--line); padding-top:8px }
+  footer button { color:var(--a); padding-inline:0; font-weight:500 }
+  table { width:100%; font-variant-numeric:tabular-nums; text-align:right; border-spacing:0; margin-top:10px }
+  th,td { border-top:1px solid var(--line); padding:5px }
+  tr > :first-child { text-align:left }
+  @media(max-width:350px) { article{padding:10px} button{padding:3px 7px} }
+</style>
+<article>
+  <header>
+    <strong>任务完成趋势</strong>
+    <nav><button type="button" id="line" aria-pressed="true">折线</button><button type="button" id="bars" aria-pressed="false">柱状</button></nav>
+  </header>
+  <section><span><i style="background:var(--a)"></i>方案 A <b>102</b></span>
+    <span><i style="background:var(--b)"></i>方案 B <b>89</b></span>
+  </section>
+  <svg role="img" aria-label="近七天完成数"></svg>
+  <footer>近 7 日 · 模拟数据<button type="button" id="expand" aria-expanded="false" aria-controls="daily">展开详情 ↓</button></footer>
+  <table hidden id="daily">
+    <thead><tr><th>日期</th><th>方案 A</th><th>方案 B</th><th>差值</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</article>
+<script>
+  const values = [[9,14,11,19,16,13,20],[6,9,15,12,20,11,16]]
+  const days = [..."一二三四五六日"].map(day=>`周${day}`)
+  const chart = document.querySelector("svg")
+  const toggle = document.querySelector("#expand")
+  const dailyTable = document.querySelector("#daily")
+  const series = document.querySelectorAll("nav button")
+  let bars = false
+  function draw() {
+    const w=chart.clientWidth
+    const step=(w-24)/7
+    const x=i=>24+(i+.5)*step
+    const y=value=>130-value*6
+    const grid=[0,10,20].map(n=>`<path d="M24 ${y(n)} H${w}" stroke="var(--line)"/><text x="0" y="${y(n)+4}">${n}</text>`)
+    const ticks=days.map((day,i)=>`<text text-anchor="middle" x="${x(i)}" y="150">${day}</text>`)
+    const paths=values.map((data,s)=>{
+      const color=s?"var(--b)":"var(--a)"
+      const width=Math.min(18,step*.27)
+      if(bars) return data.map((n,i)=>`<rect fill="${color}" x="${x(i)+(s?1:-1-width)}" y="${y(n)}" width="${width}" height="${n*6}" rx="3"/>`).join("")
+      const points=data.map((n,i)=>`${x(i)},${y(n)}`).join(" ")
+      return `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>` +
+        data.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="3.5" fill="var(--paper)" stroke="${color}" stroke-width="2"/>`).join("")
+    })
+    chart.innerHTML=`<g fill="var(--muted)" font-size="11">${[...grid,...ticks,...paths].join("")}</g>`
+  }
+  new ResizeObserver(draw).observe(chart)
+  for(const button of series) button.addEventListener("click",()=>{
+    bars = button.id==="bars"
+    for(const other of series) other.setAttribute("aria-pressed",String(other===button))
+    draw()
+  })
+  document.querySelector("tbody").innerHTML=days.map((day,i)=>`<tr><td>${day}</td><td>${values[0][i]}</td><td>${values[1][i]}</td><td>${values[0][i]-values[1][i]}</td></tr>`).join("")
+  toggle.addEventListener("click",()=>{
+    dailyTable.hidden=!dailyTable.hidden
+    toggle.setAttribute("aria-expanded",String(!dailyTable.hidden))
+    toggle.textContent=dailyTable.hidden?"展开详情 ↓":"收起详情 ↑"
+  })
+</script>

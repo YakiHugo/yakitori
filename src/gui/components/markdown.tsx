@@ -1,4 +1,3 @@
-import { defaultSchema, type Schema } from "hast-util-sanitize"
 import { Globe } from "lucide-react"
 import type { MouseEvent, ReactNode } from "react"
 import {
@@ -17,7 +16,10 @@ import type { Components, ExtraProps } from "react-markdown"
 import Markdown, { defaultUrlTransform } from "react-markdown"
 import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
-import rehypeSanitize from "rehype-sanitize"
+import rehypeSanitize, {
+  defaultSchema,
+  type Options as SanitizeOptions,
+} from "rehype-sanitize"
 import type { HighlighterCore } from "shiki/core"
 import type { SimpleIcon } from "simple-icons"
 import {
@@ -54,6 +56,10 @@ import { cn } from "../lib/utils.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
+import {
+  InlineVisualization,
+  type VisualizationPlacement,
+} from "./inline-visualization.tsx"
 import { MarkdownCitation } from "./markdown-citation.tsx"
 import {
   MarkdownImage,
@@ -68,7 +74,7 @@ import { TranscriptVisibilityContext } from "./transcript-disclosure.tsx"
 // Model streams commonly deliver several deltas within one animation window;
 // this brief quiet period coalesces them while keeping completed blocks prompt.
 const highlightSettleMs = 120
-const trustedHtmlSchema: Schema = {
+const trustedHtmlSchema: SanitizeOptions = {
   ...defaultSchema,
   attributes: {
     ...defaultSchema.attributes,
@@ -442,13 +448,6 @@ function MarkdownLink({
     }
     file.path = `/${segments.filter(Boolean).join("/")}`
   }
-  const lineRange =
-    file.line === undefined
-      ? undefined
-      : {
-          startLine: file.line,
-          ...(file.endLine === undefined ? {} : { endLine: file.endLine }),
-        }
   return (
     <a
       className="markdown-resource-link"
@@ -457,37 +456,13 @@ function MarkdownLink({
       onClick={(event: MouseEvent) => {
         event.preventDefault()
         setOpenError(undefined)
-        if (!event.metaKey && !event.ctrlKey) {
-          if (file.path.startsWith("/")) {
-            const separator = file.path.lastIndexOf("/")
-            useWorkspaceStore
-              .getState()
-              .openFile(
-                file.path.slice(separator + 1),
-                file.path.slice(0, separator) || "/",
-                lineRange,
-              )
-            return
-          }
-          if (workspaceRoot) {
-            useWorkspaceStore
-              .getState()
-              .openFile(file.path, workspaceRoot, lineRange)
-            return
-          }
-        }
-        void openFileTarget(
-          {
-            kind: "file",
-            path: file.path,
-            ...(file.line === undefined ? {} : { line: file.line }),
+        void openFileTarget(file, workspaceRoot, event).catch(
+          (reason: unknown) => {
+            setOpenError(
+              reason instanceof Error ? reason.message : "Could not open file.",
+            )
           },
-          workspaceRoot,
-        ).catch((reason: unknown) => {
-          setOpenError(
-            reason instanceof Error ? reason.message : "Could not open file.",
-          )
-        })
+        )
       }}
     >
       <span className="markdown-link-icon" aria-hidden="true">
@@ -511,8 +486,29 @@ function createMarkdownComponents(
   citations: readonly InlineCitation[],
   citationListId: string | undefined,
   compactImages: boolean,
+  placements: VisualizationPlacement | undefined,
 ): Components {
   return {
+    ...(placements?.positions.size
+      ? {
+          p: ({ node, ...props }) => {
+            const offset = node?.position?.start.offset
+            const source =
+              offset === undefined
+                ? undefined
+                : placements.positions.get(offset)
+            return source ? (
+              <InlineVisualization
+                key={source.id}
+                placements={placements}
+                source={source}
+              />
+            ) : (
+              <p {...props} />
+            )
+          },
+        }
+      : {}),
     a: (props) => (
       <MarkdownImageInLink value={true}>
         <MarkdownLink
@@ -633,6 +629,7 @@ export const MarkdownView = memo(function MarkdownView({
   compactImages = false,
   sources,
   citationListId,
+  placements,
 }: Readonly<{
   text: string
   className?: string
@@ -646,6 +643,7 @@ export const MarkdownView = memo(function MarkdownView({
   compactImages?: boolean
   sources?: readonly CitationSource[] | undefined
   citationListId?: string
+  placements?: VisualizationPlacement | undefined
 }>) {
   const defaultApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? defaultApiBase
@@ -695,6 +693,7 @@ export const MarkdownView = memo(function MarkdownView({
         citations,
         citationListId,
         compactImages,
+        placements,
       ),
     [
       workspaceRoot,
@@ -704,6 +703,7 @@ export const MarkdownView = memo(function MarkdownView({
       citations,
       citationListId,
       compactImages,
+      placements,
     ],
   )
   const sections = useMarkdownSections(text, streaming && !allowRawHtml)
@@ -723,6 +723,13 @@ export const MarkdownView = memo(function MarkdownView({
   }, [allowRawHtml])
   return (
     <div className={cn("markdown", className)}>
+      {placements?.missing.map((source) => (
+        <InlineVisualization
+          key={source.id}
+          placements={placements}
+          source={source}
+        />
+      ))}
       {sections.map(({ offset, text, fence }) => (
         <Fragment key={offset}>
           {offset > 0 ? "\n" : null}

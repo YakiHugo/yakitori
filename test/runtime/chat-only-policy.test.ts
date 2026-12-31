@@ -1,4 +1,7 @@
-import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import {
+  openTestMediaStore,
+  openTestSqliteThreadStore,
+} from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -270,7 +273,7 @@ it.each([
 
 it("completes two portable Chat turns while retaining native history and images", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-chat-native-"))
-  const store = await openTestSqliteThreadStore(join(root, "store"))
+  const { store, rolloutAssets } = await openTestMediaStore(join(root, "store"))
   const tool = runtimeTool("mutate")
   const fallback = createStaticModelsManager("faux")
   const visualModel = {
@@ -299,6 +302,7 @@ it("completes two portable Chat turns while retaining native history and images"
     store,
     createTurnProcessor: () =>
       createTurnLoop({
+        rolloutAssets,
         toolRegistry: createToolRegistry([tool]),
         modelClient: {
           hasProvider: () => true,
@@ -319,11 +323,17 @@ it("completes two portable Chat turns while retaining native history and images"
       mateId: "mate",
       mateRevisionId: "revision",
     })
+    const [image] = await rolloutAssets.importAttachmentBytes(
+      thread.id,
+      "one",
+      [{ name: "input.png", data: Buffer.from(pngImageBase64, "base64") }],
+    )
+    if (!image) throw new Error("Missing input attachment.")
     await thread.startIfIdle({
       submissionId: "one",
       content: inputFixture([
         { type: "text", text: "Describe" },
-        { type: "image", mediaType: "image/png", data: pngImageBase64 },
+        { type: "image", ...image },
       ]),
     })
     await expect

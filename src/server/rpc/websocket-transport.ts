@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocket, WebSocketServer } from "ws"
 import { websocketRpcPath } from "../../protocol/rpc-wire.ts"
-import { isAllowedCorsOrigin } from "../cors.ts"
+import { validateLocalRequest } from "../cors.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
@@ -29,6 +29,7 @@ export type WebsocketRpcTransportOptions = Readonly<{
   processor: MessageProcessor
   reportOperationalFailure?: OperationalFailureReporter
   maxOutboundQueueFrames?: number
+  allowedOrigins?: readonly string[]
 }>
 
 export type WebsocketRpcTransport = Readonly<{
@@ -61,6 +62,10 @@ export function attachWebsocketRpcTransport(
 ): WebsocketRpcTransport {
   const reporter =
     options.reportOperationalFailure ?? consoleOperationalFailureReporter
+  const allowedOrigins =
+    options.allowedOrigins && options.allowedOrigins.length > 0
+      ? new Set(options.allowedOrigins)
+      : undefined
   const maxOutboundQueueFrames =
     options.maxOutboundQueueFrames ?? defaultMaxOutboundQueueFrames
   const wss = new WebSocketServer({ noServer: true })
@@ -99,12 +104,11 @@ export function attachWebsocketRpcTransport(
       socket.destroy()
       return
     }
-    // Codex rejects any Origin header because its clients are never browsers.
-    // Yakitori's primary client IS the browser GUI, so a browser upgrade is
-    // held to the same loopback Origin rule as the HTTP layer; non-browser
-    // clients send no Origin and pass.
-    const origin = request.headers.origin
-    if (origin !== undefined && !isAllowedCorsOrigin(origin)) {
+    // Browser upgrades must match the listener's own Host/Origin (or an
+    // explicitly allowed dev GUI origin) and never allow cross-site requests.
+    // Local non-browser CLI/script clients send no Origin and pass.
+    const check = validateLocalRequest(request, allowedOrigins)
+    if (!check.ok) {
       socket.end(
         "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
       )

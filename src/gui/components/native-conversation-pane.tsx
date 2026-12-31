@@ -1,3 +1,4 @@
+import { Check, Plus, X } from "lucide-react"
 import {
   type ComponentProps,
   type ReactNode,
@@ -10,6 +11,7 @@ import {
 } from "react"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { ModelRoutePreview } from "../../protocol/model-routing.ts"
+import type { InputDraft } from "../../protocol/user-input.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import type { ExecutionEntry, ExecutionView } from "../execution-view.ts"
 import { ConversationScrollContext } from "../hooks/conversation-scroll-context.ts"
@@ -17,16 +19,18 @@ import { nativeRouteError } from "../hooks/use-composer-route.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useProvidersStore } from "../store/renderer-stores.ts"
+import {
+  useVisualizationSelection,
+  type VisualizationSelection,
+} from "../visualization-selection.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
-import {
-  ConversationFind,
-  type ConversationFindHistory,
-} from "./conversation-find.tsx"
+import type { ConversationFindHistory } from "./conversation-find.tsx"
+import { ConversationPane } from "./conversation-pane.tsx"
 import {
   type ConversationScope,
-  ConversationScopeContext,
+  useConversationScope,
 } from "./conversation-scope.tsx"
 import {
   type ContextSourceNavigation,
@@ -34,8 +38,6 @@ import {
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
 import { ModelSelector } from "./model-selector.tsx"
-import { SessionElicitation } from "./session-elicitation.tsx"
-import { TranscriptSurface } from "./transcript-surface.tsx"
 
 function containsMessageSource(
   entries: readonly ExecutionEntry[],
@@ -69,7 +71,6 @@ export function NativeConversationPane({
   active = true,
   side = false,
   scrollPosition,
-  beforeMessages,
   footerNotice,
   children,
   emptyState,
@@ -99,7 +100,6 @@ export function NativeConversationPane({
     NonNullable<Parameters<typeof usePinnedScroll>[2]>,
     "active"
   >
-  beforeMessages?: ReactNode
   footerNotice?: ReactNode
   children?: ReactNode
   emptyState?: ReactNode
@@ -108,7 +108,6 @@ export function NativeConversationPane({
 }>) {
   const { t } = useTranslation()
   const { sessionId, threadId } = scope
-  const containerRef = useRef<HTMLDivElement>(null)
   const scroll = usePinnedScroll(threadId, historyRevision, {
     ...scrollPosition,
     active: active && (!sessionId || view !== undefined),
@@ -395,8 +394,8 @@ export function NativeConversationPane({
     requestEarlierHistory,
   ])
   return (
-    <ConversationScopeContext.Provider
-      value={{
+    <ConversationPane
+      scope={{
         ...scope,
         ...(onResolve &&
           isResolving && {
@@ -412,97 +411,68 @@ export function NativeConversationPane({
             ),
           }),
       }}
-    >
-      <TranscriptSurface
-        containerRef={containerRef}
-        scroll={scroll}
-        view={view}
-        {...(side
-          ? { label: t("Side chat messages"), hasNavigation: false }
-          : {})}
-        active={active}
-        historyRevision={historyRevision}
-        loading={loading}
-        emptyState={emptyState}
-        emptyTranscript={emptyTranscript}
-        afterMessages={
-          active &&
-          sessionId &&
-          (children !== undefined || onResolve) && (
-            <SessionElicitation sessionId={sessionId} apiBase={scope.apiBase} />
+      side={side}
+      scroll={scroll}
+      view={view}
+      {...(side ? { label: t("Side chat messages") } : {})}
+      active={active}
+      historyRevision={historyRevision}
+      loading={loading}
+      emptyState={emptyState}
+      emptyTranscript={emptyTranscript}
+      interactive={children !== undefined || onResolve !== undefined}
+      footerNotice={footerNotice}
+      beforeMessages={
+        side &&
+        historyBefore !== undefined && (
+          <button
+            type="button"
+            className="side-chat-history-toggle"
+            disabled={historyLoading}
+            onClick={() => requestEarlierHistory(true)}
+          >
+            {t("Load earlier messages")}
+          </button>
+        )
+      }
+      find={{
+        scopeId: side ? threadId : `${scope.apiBase}:${threadId}`,
+        entries: view?.entries,
+        history: findHistory,
+      }}
+      scrollEvents={{
+        onScroll: updateScroll,
+        onWheel: (event) => {
+          if (event.deltaY < 0) requestEarlierHistory()
+        },
+        onTouchStart: (event) => {
+          previousTouchY.current = event.touches[0]?.clientY
+        },
+        onTouchMove: (event) => {
+          const y = event.touches[0]?.clientY
+          if (
+            y !== undefined &&
+            previousTouchY.current !== undefined &&
+            y > previousTouchY.current
           )
-        }
-        beforeMessages={
-          <>
-            {beforeMessages}
-            {side && historyBefore !== undefined && (
-              <button
-                type="button"
-                className="side-chat-history-toggle"
-                disabled={historyLoading}
-                onClick={() => requestEarlierHistory(true)}
-              >
-                {t("Load earlier messages")}
-              </button>
-            )}
-          </>
-        }
-        overlay={
-          sessionId && !loading ? (
-            <ConversationFind
-              key={sessionId}
-              sessionId={sessionId}
-              apiBase={scope.apiBase}
-              scopeId={side ? threadId : `${scope.apiBase}:${threadId}`}
-              side={side}
-              enabled={active}
-              containerRef={containerRef}
-              contentRef={scroll.contentRef}
-              onJump={scroll.jumpToFindMatch}
-              entries={view?.entries}
-              history={findHistory}
-            />
-          ) : null
-        }
-        scrollEvents={{
-          onScroll: updateScroll,
-          onWheel: (event) => {
-            if (event.deltaY < 0) requestEarlierHistory()
-          },
-          onTouchStart: (event) => {
-            previousTouchY.current = event.touches[0]?.clientY
-          },
-          onTouchMove: (event) => {
-            const y = event.touches[0]?.clientY
-            if (
-              y !== undefined &&
-              previousTouchY.current !== undefined &&
-              y > previousTouchY.current
-            )
-              requestEarlierHistory()
-            previousTouchY.current = y
-          },
-          onKeyDown: (event) => {
-            if (
-              event.defaultPrevented ||
-              (event.target instanceof HTMLElement &&
-                (event.target.isContentEditable ||
-                  event.target.closest("input, textarea, select")))
-            )
-              return
-            if (["ArrowUp", "PageUp", "Home"].includes(event.key))
-              requestEarlierHistory()
-          },
-        }}
-      >
-        {children === undefined && onResolve === undefined ? null : (
-          <>
-            <div className="conversation-dock-notices">{footerNotice}</div>
-            {children}
-          </>
-        )}
-      </TranscriptSurface>
-    </ConversationScopeContext.Provider>
+            requestEarlierHistory()
+          previousTouchY.current = y
+        },
+        onKeyDown: (event) => {
+          if (
+            event.defaultPrevented ||
+            (event.target instanceof HTMLElement &&
+              (event.target.isContentEditable ||
+                event.target.closest("input, textarea, select")))
+          )
+            return
+          if (["ArrowUp", "PageUp", "Home"].includes(event.key))
+            requestEarlierHistory()
+        },
+      }}
+    >
+      {children}
+    </ConversationPane>
   )
 }
 
@@ -525,12 +495,20 @@ export function NativeComposer({
   | "historyParts"
   | "modelControls"
   | "supportsImages"
+  | "videoRoute"
   | "importAttachments"
   | "readingAttachments"
   | "attachmentError"
   | "onAttachmentError"
+  | "selectionSummary"
+  | "onSubmit"
 > &
   Readonly<{
+    onSubmit(
+      parts: InputDraft,
+      mode?: "auto" | "queue",
+      selection?: VisualizationSelection,
+    ): void
     view: ExecutionView | undefined
     model: ModelSelection | undefined
     preview: ModelRoutePreview | undefined
@@ -541,6 +519,7 @@ export function NativeComposer({
   }>) {
   const { t } = useTranslation()
   const scroll = useContext(ConversationScrollContext)
+  const selection = useVisualizationSelection(useConversationScope())
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [localError, setLocalError] = useState<string>()
   const catalogModel = useProvidersStore((state) =>
@@ -562,9 +541,56 @@ export function NativeComposer({
     <ComposerSurface
       {...props}
       activeTurnId={view?.activeTurnId}
+      selectionSummary={
+        selection.items.length > 0 && (
+          <fieldset
+            aria-label={t("Visualization selections")}
+            className="mx-3 mt-2 grid max-h-[25vh] min-w-0 gap-1 overflow-y-auto text-xs"
+          >
+            {!selection.selected && (
+              <span className="px-1 text-muted-foreground">
+                {t("Choose a selection to include in your message")}
+              </span>
+            )}
+            {selection.items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start rounded-lg bg-muted"
+              >
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-start gap-1.5 rounded-lg p-2 text-left text-muted-foreground hover:text-foreground aria-pressed:text-foreground"
+                  aria-pressed={selection.selected === item}
+                  onClick={() => selection.toggle(item)}
+                >
+                  {selection.selected === item ? (
+                    <Check className="size-4 shrink-0" />
+                  ) : (
+                    <Plus className="size-4 shrink-0" />
+                  )}
+                  <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    <bdi className="font-medium">{item.title}</bdi> ·{" "}
+                    <bdi>{item.modelContent}</bdi>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg p-2 text-muted-foreground hover:text-foreground"
+                  aria-label={t("Remove selection from {0}", item.title)}
+                  onClick={() => selection.remove(item)}
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        )
+      }
       historyParts={
         view?.entries.flatMap((entry) =>
-          entry.kind === "user_input" ? [entry.content] : [],
+          entry.kind === "user_input" && !entry.questionId
+            ? [entry.content]
+            : [],
         ) ?? []
       }
       modelControls={
@@ -582,16 +608,15 @@ export function NativeComposer({
           />
         </>
       }
+      videoRoute={preview}
       supportsImages={
-        catalogModel === undefined ||
-        ((preview?.inputModalities ?? catalogModel.inputModalities)?.includes(
-          "image",
-        ) ??
-          false)
+        preview?.inputModalities.includes("image") ??
+        (catalogModel === undefined ||
+          !!catalogModel.inputModalities?.includes("image"))
       }
       onSubmit={(parts, mode) => {
         scroll?.jumpToBottom()
-        onSubmit(parts, mode)
+        onSubmit(parts, mode, selection.selected)
       }}
       onResume={
         onResume &&

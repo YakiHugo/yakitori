@@ -72,7 +72,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
   return {
     toolName: plainToolName("browser_act"),
     description:
-      "Use tabId from browser_inspect and ref from snapshot. If omitted, tabId is fixed to the active tab before approval. Upload requires tabId. new_tab selects unless background=true. Pin navigation with expectedUrl. For Canvas use viewport CSS coordinates from the latest viewport screenshot. Batch up to 32 input, wait and navigation steps on one tab, ending with optional text or snapshot. Check completedSteps on failure. returnSnapshot adds fresh refs. Check openedTabs and scroll for observed outcomes. effect=none means no sampled change. If uncertain, inspect before retrying.",
+      "Use tabId from browser_inspect and ref from snapshot. If omitted, tabId is fixed to the active tab before approval. Upload requires tabId, ref and paths. new_tab selects unless background=true. Pin navigation with expectedUrl. Batch up to 32 steps on one tab, ending with optional text or snapshot. Check completedSteps on failure. returnSnapshot adds fresh refs. Check openedTabs and scroll for observed outcomes. effect=none means no sampled change. If uncertain, inspect before retrying.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

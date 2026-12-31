@@ -1,10 +1,10 @@
 import type {
   GitDiffResponse,
-  GitPullRequestsResponse,
   GitStatusResponse,
   WorkspaceFindFilesResponse,
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
+  WorkspaceReadHtmlResponse,
   WorkspaceReadMediaResponse,
   WorkspaceReadOfficeResponse,
   WorkspaceReadResponse,
@@ -19,6 +19,7 @@ export type WorkspaceRpcParams = {
     limit?: number
   }
   "workspace/readMedia": { cwd: string; path: string }
+  "workspace/readHtml": { cwd: string; path: string }
   "workspace/readOffice": { cwd: string; path: string }
   "workspace/readForEdit": { cwd: string; path: string }
   "workspace/write": {
@@ -29,7 +30,6 @@ export type WorkspaceRpcParams = {
   }
   "workspace/findFiles": { cwd: string; query: string; limit?: number }
   "git/status": { cwd: string }
-  "git/pullRequests": { cwd: string; branch: string }
   "git/diff": { cwd: string; path: string; staged: boolean }
   "git/stage": { cwd: string; path: string }
   "git/unstage": { cwd: string; path: string }
@@ -39,12 +39,12 @@ export type WorkspaceRpcResponses = {
   "workspace/list": WorkspaceListResponse
   "workspace/read": WorkspaceReadResponse
   "workspace/readMedia": WorkspaceReadMediaResponse
+  "workspace/readHtml": WorkspaceReadHtmlResponse
   "workspace/readOffice": WorkspaceReadOfficeResponse
   "workspace/readForEdit": WorkspaceReadForEditResponse
   "workspace/write": WorkspaceWriteResponse
   "workspace/findFiles": WorkspaceFindFilesResponse
   "git/status": GitStatusResponse
-  "git/pullRequests": GitPullRequestsResponse
   "git/diff": GitDiffResponse
   "git/stage": Record<string, never>
   "git/unstage": Record<string, never>

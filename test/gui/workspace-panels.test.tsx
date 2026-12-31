@@ -2,17 +2,13 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { WorkspaceChanges } from "../../src/gui/components/workspace-changes.tsx"
 import { WorkspaceFileTree } from "../../src/gui/components/workspace-file-tree.tsx"
 import { WorkspaceFilePreview } from "../../src/gui/components/workspace-files.tsx"
 import { WorkspaceLauncher } from "../../src/gui/components/workspace-launcher.tsx"
 import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
-import type {
-  GitDiffResponse,
-  WorkspaceListResponse,
-} from "../../src/server/workspace.ts"
+import type { WorkspaceListResponse } from "../../src/server/workspace.ts"
 
 const { request } = vi.hoisted(() => ({
   request:
@@ -140,121 +136,6 @@ it("ignores a previous directory response after collapsing it", async () => {
   )
   expect(screen.queryByRole("button", { name: "stale.ts" })).toBeNull()
   expect(screen.getByRole("button", { name: "src" })).toBeDefined()
-})
-
-it("shows rendered HTML in an isolated frame and retains its source view", async () => {
-  request.mockResolvedValue({
-    path: "index.html",
-    content: "<h1>Local page</h1>",
-    offset: 1,
-    truncated: false,
-    binary: false,
-  })
-  const user = userEvent.setup()
-  render(
-    <WorkspaceFilePreview
-      cwd="/repo"
-      path="index.html"
-      apiBase="http://localhost"
-    />,
-  )
-  const frame = await screen.findByTitle("HTML file preview")
-  expect(frame.getAttribute("sandbox")).toBe("")
-  expect(frame.getAttribute("srcdoc")).toContain("<h1>Local page</h1>")
-  await user.click(screen.getByRole("button", { name: "Source" }))
-  expect(
-    screen.getByRole("table", { name: "Source code for index.html" }),
-  ).toBeDefined()
-})
-
-it("stages untracked files and renders renamed staged entries", async () => {
-  let staged = false
-  request.mockImplementation(async (method, params) => {
-    if (method === "git/stage") {
-      staged = true
-      return {}
-    }
-    if (method === "git/diff")
-      return {
-        path: params.path,
-        text: "+current content",
-        truncated: false,
-      }
-    return {
-      repository: true,
-      branch: "main",
-      entries: [
-        {
-          path: "new.ts",
-          indexStatus: staged ? "A" : "?",
-          worktreeStatus: staged ? " " : "?",
-        },
-        {
-          path: "renamed.ts",
-          originalPath: "before.ts",
-          indexStatus: "R",
-          worktreeStatus: " ",
-        },
-      ],
-    }
-  })
-  const user = userEvent.setup()
-  render(<WorkspaceChanges cwd="/repo" apiBase="http://localhost" />)
-  await user.click(await screen.findByRole("button", { name: "Stage new.ts" }))
-  await screen.findByRole("button", { name: "Unstage new.ts" })
-  expect(screen.queryByRole("button", { name: "new.ts, unstaged" })).toBeNull()
-  await user.click(screen.getByRole("combobox", { name: "Change scope" }))
-  await user.click(screen.getByRole("option", { name: "Staged" }))
-  expect(screen.getByRole("button", { name: "new.ts, staged" })).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "renamed.ts, staged" }))
-  expect(
-    within(
-      screen.getByRole("region", { name: "Staged changes in renamed.ts" }),
-    ).getByText("Staged · before.ts → renamed.ts"),
-  ).toBeDefined()
-  expect(request).toHaveBeenCalledWith("git/stage", {
-    cwd: "/repo",
-    path: "new.ts",
-  })
-})
-
-it("discards a diff from the previous scope and refreshes on focus", async () => {
-  const unstagedDiff = deferred<GitDiffResponse>()
-  request.mockImplementation(async (method, params) => {
-    if (method === "git/status")
-      return {
-        repository: true,
-        entries: [{ path: "both.ts", indexStatus: "M", worktreeStatus: "M" }],
-      }
-    if (!params.staged) return unstagedDiff.promise
-    return { path: "both.ts", text: "+staged content", truncated: false }
-  })
-  const user = userEvent.setup()
-  render(<WorkspaceChanges cwd="/repo" apiBase="http://localhost" />)
-  await screen.findByText("Loading diff…")
-  await user.click(screen.getByRole("combobox", { name: "Change scope" }))
-  await user.click(screen.getByRole("option", { name: "Staged" }))
-  await screen.findByText("+staged content")
-  await act(async () =>
-    unstagedDiff.resolve({
-      path: "both.ts",
-      text: "+stale unstaged",
-      truncated: false,
-    }),
-  )
-  expect(screen.queryByText("+stale unstaged")).toBeNull()
-  expect(
-    within(
-      screen.getByRole("region", { name: "Staged changes in both.ts" }),
-    ).getByText("+staged content"),
-  ).toBeDefined()
-  request.mockImplementation(async (method) =>
-    method === "git/status"
-      ? { repository: true, entries: [] }
-      : { path: "both.ts", text: "", truncated: false },
-  )
-  await act(async () => window.dispatchEvent(new Event("focus")))
-  expect(await screen.findByText("Working tree clean")).toBeDefined()
 })
 
 it("keeps partial file status visible while appending Markdown pages", async () => {

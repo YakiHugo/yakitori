@@ -2,23 +2,25 @@ import {
   Activity,
   ArrowLeft,
   Bell,
+  Blocks,
   ChartColumn,
   CircleUserRound,
   Cpu,
   Layers,
+  MessageCircle,
   Monitor,
-  Plug,
+  MonitorCog,
   Server,
 } from "lucide-react"
-import { useEffect, useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { ConfigFileButton } from "./config-file-button.tsx"
+import { ComputerSettings } from "./computer-settings.tsx"
 import { EngineSettings } from "./engine-settings.tsx"
-import { McpSettings } from "./mcp-settings.tsx"
+import { ExtensionsSettings } from "./extensions-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
 import { RpcTrafficSection } from "./rpc-traffic-section.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
@@ -28,6 +30,7 @@ import {
 } from "./settings-panel.tsx"
 import { SubscriptionsSection } from "./subscription-panel.tsx"
 import { UsageSection } from "./usage-section.tsx"
+import { WeixinSettings } from "./weixin-settings.tsx"
 
 type SectionItem = Readonly<{
   id: SettingsSection
@@ -53,7 +56,9 @@ const sectionGroups: readonly SectionGroup[] = [
     items: [
       { id: "runtime", label: "Runtime", icon: Cpu },
       { id: "engines", label: "Engines", icon: Layers },
-      { id: "mcp", label: "MCP servers", icon: Plug },
+      { id: "computer", label: "Computer Use", icon: MonitorCog },
+      { id: "extensions", label: "Extensions", icon: Blocks },
+      { id: "weixin", label: "WeChat", icon: MessageCircle },
     ],
   },
   {
@@ -76,15 +81,18 @@ const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
   runtime: "Runtime settings",
   engines: "Engine settings",
+  computer: "Computer Use settings",
   notifications: "Notification settings",
   providers: "Provider settings",
   subscriptions: "Subscription settings",
-  mcp: "MCP server settings",
+  extensions: "Extension settings",
+  weixin: "WeChat channel settings",
   usage: "Usage dashboard",
   traffic: "RPC traffic dashboard",
 }
 
 export function SettingsPage() {
+  const [configRevision, setConfigRevision] = useState(0)
   const { t } = useTranslation()
   const section =
     useUiOverlayStore((state) => state.settingsSection) ?? "general"
@@ -104,21 +112,6 @@ export function SettingsPage() {
     resize.observe(strip)
     return () => resize.disconnect()
   }, [section])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isUnmodifiedEscape(event)) return
-      if (
-        document.querySelector(
-          "dialog[open], [popover]:popover-open, [role=listbox]",
-        )
-      )
-        return
-      closeSettings()
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [closeSettings])
 
   return (
     <div className="settings-page">
@@ -177,12 +170,14 @@ export function SettingsPage() {
             <div className="settings-content-inner" data-section={section}>
               {section !== "usage" &&
                 section !== "traffic" &&
-                section !== "mcp" &&
+                section !== "extensions" &&
                 current &&
                 (section === "general" || section === "runtime" ? (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                     <h2 className="settings-title">{t(current.label)}</h2>
-                    <ConfigFileButton />
+                    <ConfigFileButton
+                      onSaved={() => setConfigRevision((n) => n + 1)}
+                    />
                   </div>
                 ) : (
                   <h2 className="settings-title">{t(current.label)}</h2>
@@ -190,15 +185,19 @@ export function SettingsPage() {
               {section === "general" ? (
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (
-                <RuntimeSettings />
+                <RuntimeSettings key={configRevision} />
               ) : section === "engines" ? (
                 <EngineSettings />
+              ) : section === "computer" ? (
+                <ComputerSettings />
               ) : section === "notifications" ? (
                 <NotificationSettingsSection />
               ) : section === "subscriptions" ? (
                 <SubscriptionsSection />
-              ) : section === "mcp" ? (
-                <McpSettings />
+              ) : section === "extensions" ? (
+                <ExtensionsSettings />
+              ) : section === "weixin" ? (
+                <WeixinSettings />
               ) : section === "traffic" ? (
                 <RpcTrafficSection />
               ) : (

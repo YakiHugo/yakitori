@@ -4,6 +4,8 @@ import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
 import { textInputDraft } from "../input-draft.ts"
 
+export const settingsWorkspaceId = "workspace:settings"
+
 export type WorkspaceView =
   | "changes"
   | "files"
@@ -46,6 +48,13 @@ export type WorkspaceTab = (
       cwd: string
       dirty?: boolean
       lineTarget?: FileLineTarget
+    }
+  | {
+      id: string
+      kind: "config"
+      cwd?: string | undefined
+      projectId?: string | undefined
+      dirty?: boolean
     }
   | {
       id: string
@@ -106,6 +115,7 @@ type WorkspaceStore = {
   consumeChatFocus(id: string, revision: number): void
   closeTab(id: string): void
   openFile(path: string, cwd: string, lineRange?: FileLineRange): void
+  openConfigFile(cwd?: string, projectId?: string): void
   openChanges(path?: string, staged?: boolean): void
   openGoal(mode: "details" | "edit"): void
   openSkill(path: string, name: string, projectId?: string): void
@@ -178,6 +188,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const draft = current.presentationBySession[""]
     if (
       sessionId !== undefined &&
+      sessionId !== settingsWorkspaceId &&
       draft !== undefined &&
       current.tabs.some((tab) => tab.workspaceSessionId === undefined)
     ) {
@@ -444,6 +455,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       }),
     })
   },
+  openConfigFile(cwd, projectId) {
+    const { tabs, activate } = get()
+    // Opening from the form always leaves the form alongside the editor.
+    if (selectWorkspacePresentation(get()).expanded) get().setExpanded(false)
+    const existing = tabs.find(
+      (tab) =>
+        tab.kind === "config" && tab.cwd === cwd && tab.projectId === projectId,
+    )
+    if (existing) {
+      activate(existing.id)
+      return
+    }
+    const id = `workspace_${crypto.randomUUID()}`
+    set({
+      tabs: [
+        ...tabs,
+        {
+          id,
+          kind: "config",
+          cwd,
+          projectId,
+          workspaceSessionId: settingsWorkspaceId,
+        },
+      ],
+    })
+    activate(id)
+  },
   openFile(path, cwd, lineRange) {
     const lineTarget: FileLineTarget | undefined =
       lineRange === undefined ||
@@ -530,7 +568,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
   setFileDirty(id, dirty) {
     const current = get().tabs.find((tab) => tab.id === id)
-    if (current?.kind !== "file" || Boolean(current.dirty) === dirty) return
+    if (
+      (current?.kind !== "file" && current?.kind !== "config") ||
+      Boolean(current.dirty) === dirty
+    )
+      return
     set({
       tabs: get().tabs.map((tab) =>
         tab.id === id ? { ...current, dirty } : tab,

@@ -1,9 +1,12 @@
 import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
 import type {
+  DirectEngineProtocol,
+  EngineCapabilities,
   EngineCatalog,
+  EngineEvent,
   EngineHistoryAccess,
   EnginePromptCapabilities,
-  EngineTurnUsageEvent,
+  EngineSendResult as SessionSendResult,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
@@ -27,6 +30,7 @@ export type EngineCatalogObservation = Omit<
 // An engine owns the complete agent loop and its context. Model providers are
 // internal to an engine; changing a provider does not change this binding.
 export type EngineBinding = Readonly<{
+  protocol?: DirectEngineProtocol
   engineId: string
   appSessionId: string
   engineSessionId: string
@@ -58,17 +62,7 @@ export type EngineHistoryPage = Readonly<{
   nextCursor?: string
 }>
 
-export type EngineCapabilities = Readonly<{
-  resume: boolean
-  load: boolean
-  list: boolean
-  fork: boolean
-  steer: boolean
-  steeringAdvertised?: true
-  queue: boolean
-  subagents: boolean
-  prompt?: EnginePromptCapabilities
-}>
+export type { EngineCapabilities, EngineEvent }
 
 export type EngineInput = Readonly<{
   // Host-owned context sent to the engine separately from the authored input.
@@ -82,60 +76,8 @@ export type EngineInput = Readonly<{
   parentInputId?: string
 }>
 
-export type EngineSendResult =
-  | Readonly<{
-      status: "accepted"
-      turnId: string
-      inputId?: string
-      replayed?: boolean
-      steered?: true
-    }>
-  | Readonly<{ status: "rejected"; reason: string }>
-
-export type EngineEvent =
-  | EngineTurnUsageEvent
-  | Readonly<{ type: "observation.ended" }>
-  | Readonly<{ type: "interaction.settled" }>
-  | Readonly<{ type: "turn.background"; turnId: string }>
-  | Readonly<{
-      type: "turn.status"
-      turnId: string
-      status:
-        | "accepted"
-        | "running"
-        | "completed"
-        | "failed"
-        | "cancelled"
-        | "disconnected"
-      message?: string
-      stopReason?: string
-    }>
-  | Readonly<{
-      type: "message.delta"
-      turnId: string
-      text: string
-      channel: "assistant" | "reasoning"
-    }>
-  | Readonly<{
-      type: "permission.resolved"
-      requestId: string
-      turnId?: string
-      optionId: string
-    }>
-  | Readonly<{
-      type: "permission.requested"
-      turnId: string
-      requestId: string
-      description: string
-      toolCall?: Record<string, unknown>
-      options: readonly Readonly<{ id: string; label: string; kind?: string }>[]
-    }>
-  | Readonly<{
-      type: "session.update"
-      replayed?: boolean
-      update: Record<string, unknown>
-      turnId?: string
-    }>
+// The host owns the queue. A direct send cannot return a queued receipt.
+export type EngineSendResult = Exclude<SessionSendResult, { status: "queued" }>
 
 export type EnginePermissionResponse = Readonly<{
   requestId: string
@@ -146,6 +88,7 @@ export type EnginePermissionResponse = Readonly<{
 
 export class EngineSessionStateError extends Error {}
 export class EngineNotReadyError extends EngineSessionStateError {}
+export class EngineTimeoutError extends EngineSessionStateError {}
 export class EngineConfigUnavailableError extends EngineSessionStateError {
   readonly configId: string
   readonly value: string
@@ -161,12 +104,14 @@ export class EngineConfigUnavailableError extends EngineSessionStateError {
 
 export interface EngineAdapter {
   readonly id: string
+  readonly protocol?: DirectEngineProtocol
   readonly capabilities: EngineCapabilities
   connect(): Promise<void>
   probeCatalog?(
     options?: Readonly<{ sweepModels?: boolean; cwd?: string }>,
   ): Promise<EngineCatalogProbeResult>
   configControls?(binding: EngineBinding): readonly AcpConfigControl[]
+  supportsClientBypass?(binding: EngineBinding): boolean
   listSessions?(
     input: Readonly<{ cwd?: string; cursor?: string; pageLimit?: number }>,
   ): Promise<EngineHistoryPage>
@@ -177,6 +122,15 @@ export interface EngineAdapter {
       appSessionId: string
       engineSessionId: string
       cwd: string
+    }>,
+  ): Promise<EngineBinding>
+  forkAtTurn?(
+    input: Readonly<{
+      parent: EngineBinding
+      throughTurnId: string
+      appSessionId: string
+      side: boolean
+      recordIntent: () => void
     }>,
   ): Promise<EngineBinding>
   bind(
@@ -199,6 +153,7 @@ export interface EngineAdapter {
     binding: EngineBinding,
   ): EnginePromptCapabilities | undefined
   hasParentHistoryTool?(binding: EngineBinding): boolean
+  computerOffered?(appSessionId: string): boolean
   canSteer?(binding: EngineBinding): boolean
   hasPendingInteractions?(binding: EngineBinding): boolean
   isConnected?(binding: EngineBinding): boolean

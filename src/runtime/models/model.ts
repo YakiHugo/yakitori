@@ -86,6 +86,7 @@ export type ModelWireApi =
 
 export type ToolWireProtocol =
   | "anthropic_deferred"
+  | "gemini_deferred"
   | "eager"
   | "meta_dispatch"
   | "openai_deferred"
@@ -95,6 +96,18 @@ export type ModelSystemSection = {
   readonly revision: string
   readonly text: string
 }
+
+export type ModelRequestTimingEvent =
+  | "attemptStart"
+  | "headers"
+  | "firstEvent"
+  | "terminal"
+  | Readonly<{ requestedServiceTier: string | null }>
+  | Readonly<{
+      requestBytes: number
+      sentBytes: number
+      compressionMs?: number
+    }>
 
 export type ModelRequest = Readonly<{
   // Captured execution restriction; absent preserves existing tool behavior.
@@ -159,6 +172,8 @@ export type ModelRequest = Readonly<{
   // Providers report synchronously before awaiting more data, so cancellation
   // cannot discard already received usage. This is not an accounting event.
   onUsageSnapshot?: (usage: ModelUsage) => void
+  // Runtime-only milestones. Never pass headers, credentials or body content.
+  onRequestTiming?: (event: ModelRequestTimingEvent) => void
   // Runtime diagnostics are UI notices, never model messages or durable input.
   onWarning?: (warning: Readonly<{ code: string; message: string }>) => void
   signal?: AbortSignal
@@ -299,6 +314,13 @@ export type StreamFn = (
 export function requireModelImageData(image: ModelImageBlock): string {
   if ("data" in image && image.data !== undefined) return image.data
   throw new Error("Model request contains an unresolved Session image.")
+}
+
+export function requireModelVideoData(
+  video: Extract<ModelUserContentBlock, { type: "video" }>,
+): string {
+  if (video.data !== undefined) return video.data
+  throw new Error("Model request contains an unresolved Session video.")
 }
 
 export function requireModelDocumentData(document: ModelDocumentBlock): string {

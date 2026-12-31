@@ -124,7 +124,9 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
   const draggable = !disabled && count > 1
   const manageEngines = () =>
     useUiOverlayStore.getState().openSettings("engines")
-  const others = engines.filter((engine) => !favorites.includes(engine))
+  const others = engines.filter(
+    (engine) => !engine.preferredEngineId && !favorites.includes(engine),
+  )
 
   function engineAt(distance: number) {
     return shown[(index + distance + shown.length) % shown.length]

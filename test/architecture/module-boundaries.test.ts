@@ -12,6 +12,7 @@ const layers: Record<string, readonly string[]> = {
   mates: ["protocol", "kernel"],
   runtime: ["protocol", "shared", "kernel", "core"],
   server: ["protocol", "shared", "kernel", "core", "mates", "runtime"],
+  cli: ["protocol", "shared", "kernel", "server"],
   gui: ["protocol", "shared"],
   desktop: ["protocol", "kernel"],
 }
@@ -89,7 +90,7 @@ function boundaryViolation(
   if (
     owner === "protocol" &&
     !target &&
-    !(name === "@modelcontextprotocol/sdk/types.js" && typeOnly)
+    !(name === "@modelcontextprotocol/client" && typeOnly)
   )
     return "Keep protocol definitions self-contained. The external MCP schema is a type-only import."
   if (

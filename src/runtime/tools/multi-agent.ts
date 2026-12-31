@@ -42,7 +42,7 @@ export function createSpawnAgentTool(
   return {
     toolName: plainToolName("spawn_agent"),
     description:
-      "Delegate a bounded task when you can make independent progress in parallel. Keep blocking work local. Give the child a clear assignment and scope. It shares the workspace and uses the tools available at its depth. Returns the agent id and task path immediately." +
+      "When the current delegation policy permits, delegate a bounded task while continuing independent work. Keep blocking work local. Give the child a clear assignment and scope. It shares the workspace and uses the tools available at its depth. Returns the agent id and task path immediately." +
       ` ${options.description}`,
     approvalRequirement: noToolApprovalRequired,
     // Keep spawn_agent exclusive so a later list_agents call in the same step
@@ -108,7 +108,7 @@ function createSendMessageTool(): RuntimeTool {
   return {
     toolName: plainToolName("send_message"),
     description:
-      "Send a message to an existing agent. The message is delivered at the next model sampling boundary and does not start a new turn.",
+      "Queue a message for an existing agent's next sampling boundary. This does not start a turn or confirm the agent has read it.",
     approvalRequirement: noToolApprovalRequired,
     effect: "opaque",
     describeExecution: collaborationExecution("send_message"),
@@ -129,7 +129,7 @@ function createSendMessageTool(): RuntimeTool {
             : { messageId: context.toolCallId }),
         })
         return success(
-          { delivered: true, ...receiver },
+          { queued: true, ...receiver },
           "Message queued for delivery.",
         )
       })

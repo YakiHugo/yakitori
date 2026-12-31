@@ -1,10 +1,11 @@
 import type { AgentSummary } from "../protocol/agents.ts"
+import type { TurnExecutionPolicy } from "../protocol/input-queue.ts"
 
 export type { AgentSummary } from "../protocol/agents.ts"
 
 import type { AgentStatus } from "../core/session-io.ts"
 import type { TurnCompletion } from "../kernel/events.ts"
-import type { ForkedModelContext } from "./models/model-context.ts"
+import type { InitialThreadContext } from "../core/thread-manager.ts"
 import { RolloutBudget, type RolloutBudgetConfig } from "./rollout-budget.ts"
 import {
   type AgentModelOverrides,
@@ -63,13 +64,14 @@ export type AgentControlAdapter = Readonly<{
     readonly path: string
     readonly agentType: AgentType
     readonly depth: number
-    readonly forkedContext?: ForkedModelContext
+    readonly forkedContext?: InitialThreadContext
   }): Promise<string>
   runChild(input: {
     readonly sessionId: string
     readonly message: string
     readonly target: AgentModelTarget
     readonly messageId?: string
+    readonly executionPolicy?: TurnExecutionPolicy
   }): Promise<AgentRunOutcome>
   // The Session decides atomically whether this Turn still accepts steering.
   // False leaves the message unaccepted so the controller can queue a new Turn.
@@ -92,7 +94,8 @@ export type AgentControlAdapter = Readonly<{
   captureForkContext(input: {
     readonly parentSessionId: string
     readonly forkTurns: ForkTurns
-  }): ForkedModelContext | undefined
+    readonly target: AgentModelTarget
+  }): InitialThreadContext | undefined
 }>
 
 export type BoundAgentControl = Readonly<{
@@ -138,6 +141,7 @@ export type AgentControl = Readonly<{
     sessionId: string,
     target: AgentModelTarget,
     modelOverrides?: () => Promise<AgentModelOverrides | undefined>,
+    executionPolicy?: TurnExecutionPolicy,
   ): BoundAgentControl
   registerAgent(input: AgentRegistration): void
   unregisterAgent(agentId: string): void
@@ -175,6 +179,7 @@ type AgentTask = {
   messageId?: string
   message: string
   target: AgentModelTarget
+  readonly executionPolicy?: TurnExecutionPolicy
   deliveryId?: string
   outcome?: AgentRunOutcome
 }
@@ -370,6 +375,7 @@ export function createAgentControl(input: {
     sessionId: string,
     target: AgentModelTarget,
     modelOverrides?: () => Promise<AgentModelOverrides | undefined>,
+    executionPolicy?: TurnExecutionPolicy,
   ): BoundAgentControl {
     const actor = requireAgent(sessionId)
     return {
@@ -403,6 +409,7 @@ export function createAgentControl(input: {
           const forkedContext = input.adapter.captureForkContext({
             parentSessionId: sessionId,
             forkTurns: request.forkTurns,
+            target: childTarget,
           })
           const childId = await input.adapter.createChild({
             parentSessionId: sessionId,
@@ -430,7 +437,7 @@ export function createAgentControl(input: {
               depth: actor.depth + 1,
             }
             registerAgent(child)
-            start(child, request.message, childTarget)
+            start(child, request.message, childTarget, executionPolicy)
             return { agentId: childId, taskName, path }
           } catch (error) {
             try {
@@ -462,7 +469,13 @@ export function createAgentControl(input: {
       sendMessage: (request) =>
         send(actor, target, request, MessageDeliveryMode.QueueOnly),
       followup: (request) =>
-        send(actor, target, request, MessageDeliveryMode.TriggerTurn),
+        send(
+          actor,
+          target,
+          request,
+          MessageDeliveryMode.TriggerTurn,
+          executionPolicy,
+        ),
       async wait(timeoutMs = 30_000, signal) {
         signal?.throwIfAborted()
         await ensureReady()
@@ -561,6 +574,7 @@ export function createAgentControl(input: {
     target: AgentModelTarget,
     request: AgentMessageRequest,
     mode: MessageDeliveryMode,
+    executionPolicy?: TurnExecutionPolicy,
   ): Promise<AgentMessageReceipt> {
     await ensureReady()
     requireLiveActor(actor)
@@ -620,7 +634,7 @@ export function createAgentControl(input: {
             await reserveExecutionSlot(recipient.path)
             requireLiveActor(actor)
             requireLiveActor(recipient)
-            start(recipient, text, target, messageId)
+            start(recipient, text, target, executionPolicy, messageId)
           }
         } finally {
           const remaining = (pendingFollowups.get(recipient.path) ?? 1) - 1
@@ -742,12 +756,15 @@ export function createAgentControl(input: {
     agent: AgentRecord,
     message: string,
     target: AgentModelTarget,
+    executionPolicy: TurnExecutionPolicy | undefined,
     messageId?: string,
   ): void {
     requireOpenPath(agent.path)
     const queued = tasks.get(agent.agentId) ?? []
+    // A child can outlive the turn that scheduled it, even across follow-ups.
     queued.push({
       ...(messageId === undefined ? {} : { messageId }),
+      ...(executionPolicy === undefined ? {} : { executionPolicy }),
       message,
       target,
     })
@@ -807,6 +824,9 @@ export function createAgentControl(input: {
             sessionId: agent.agentId,
             message: task.message,
             target: task.target,
+            ...(task.executionPolicy === undefined
+              ? {}
+              : { executionPolicy: task.executionPolicy }),
             ...(task.messageId === undefined
               ? {}
               : { messageId: task.messageId }),

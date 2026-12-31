@@ -11,6 +11,7 @@ import type { ContextExcerpt } from "./input-context.ts"
 import type { InputSource, ThreadMessageProvenance } from "./input-queue.ts"
 import type { ModelOutputSource, ReasoningFormat } from "./model-output.ts"
 import type { InputContent } from "./user-input.ts"
+import type { VisualizationReference } from "./visualization.ts"
 export const EventType = {
   SessionCreated: "session.created",
   InputAdmitted: "input.admitted",
@@ -187,6 +188,8 @@ export type TurnCompletion = Readonly<{
   reason?: "truncated" | "refused"
   /** Final answer pieces in continuation order; an empty array means no answer. */
   answerItemIds?: readonly string[]
+  /** Published by the session after a complete answer and successful tool receipts. */
+  visualizations?: readonly VisualizationReference[]
 }>
 
 export type TurnOutcome =
@@ -324,7 +327,7 @@ export type ToolExecutionDescriptor =
   | Readonly<{
       type: "file_change"
       request: Readonly<{
-        operation: "edit" | "write" | "apply_patch"
+        operation: "edit" | "write" | "apply_patch" | "delete" | "move"
         paths: ReadonlyArray<string>
       }>
       changes: ReadonlyArray<FileChange>
@@ -355,6 +358,11 @@ export type ToolExecutionDescriptor =
       type: "web_search"
       query: string
       result?: WebSearchResult
+    }>
+  | Readonly<{
+      type: "visualization"
+      title: string
+      visualizationId?: string
     }>
   | Readonly<{
       type: "collaboration_tool_call"
@@ -400,6 +408,14 @@ export type CompletedExecutionItem =
       Readonly<{
         resultItemId: string
         content: ItemContent
+        // Durations for one invocation. Overlapping calls and composed
+        // children are not additive. Delivery ends at journal handoff.
+        timing?: Readonly<{
+          approvalMs: number
+          queueMs: number
+          executionMs: number
+          deliveryMs: number
+        }>
         output?: JsonValue
         receiptFile?: RolloutAssetReference
         error?: KernelError

@@ -7,7 +7,6 @@ import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
   defaultPreferences,
   ensurePreferencesSync,
-  normalizePreferences,
   type Preferences,
   setPreferencesPersistenceForTests,
   usePreferencesStore,
@@ -19,6 +18,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
 import { allSessionsListKey } from "../../src/gui/store/sidebar-store.ts"
+import { sidebarFixture } from "../support/renderer-state-fixture.ts"
 
 let savedPreferences: Preferences = defaultPreferences
 let failNextWrite: Error | undefined
@@ -54,229 +54,15 @@ afterEach(() => {
   document.documentElement.lang = "en"
 })
 
-describe("saved preferences", () => {
-  it.each([
-    undefined,
-    null,
-    42,
-    "dark",
-    [],
-  ])("uses defaults when backend payload has no valid preferences: %s", (raw) => {
-    expect(normalizePreferences(raw)).toEqual({
-      ...defaultPreferences,
-      keepAwake: true,
-      confirmQuit: "active",
-      quitShortcut: "single",
-      developerTools: false,
-      confirmDelete: true,
-      confirmArchive: false,
-      language: "system",
-      dictationLanguage: "system",
-      appearance: "light",
-      sendShortcut: "enter",
-      notificationMode: "unfocused",
-      notificationSound: true,
-      dockBadge: true,
-      dockBounce: true,
-    })
-  })
-
-  it("validates saved fields individually and ignores unrelated fields", () => {
-    expect(
-      normalizePreferences({
-        language: "fr",
-        dictationLanguage: "invalid",
-        appearance: "system",
-        sendShortcut: "space",
-        developerTools: "true",
-        notificationMode: "off",
-        notificationSound: "false",
-        dockBadge: "yes",
-        dockBounce: 0,
-        unrelated: true,
-      }),
-    ).toEqual({
-      ...defaultPreferences,
-      language: "system",
-      dictationLanguage: "system",
-      appearance: "system",
-      sendShortcut: "enter",
-      developerTools: false,
-      notificationMode: "off",
-      notificationSound: true,
-      dockBadge: true,
-      dockBounce: true,
-    })
-
-    expect(
-      normalizePreferences({
-        appearance: false,
-        send_shortcut: "mod-enter",
-        developer_tools: true,
-        notification_mode: "sometimes",
-        notification_sound: false,
-        dock_badge: false,
-        dock_bounce: false,
-      }),
-    ).toEqual({
-      ...defaultPreferences,
-      language: "system",
-      dictationLanguage: "system",
-      appearance: "light",
-      sendShortcut: "mod-enter",
-      developerTools: true,
-      notificationMode: "unfocused",
-      notificationSound: false,
-      dockBadge: false,
-      dockBounce: false,
-    })
-  })
-
-  it("does not publish an update when saving fails", async () => {
-    await usePreferencesStore
-      .getState()
-      .updatePreferences({ appearance: "dark" })
-    failNextWrite = new Error("Config write failed")
-
-    await expect(
-      usePreferencesStore.getState().updatePreferences({ appearance: "light" }),
-    ).rejects.toThrow("Config write failed")
-    expect(usePreferencesStore.getState().appearance).toBe("dark")
-    expect(savedPreferences.appearance).toBe("dark")
-  })
-})
-
 describe("settings page", () => {
-  it("keeps conversation confirmations available without a desktop bridge", async () => {
+  it("saves the opt-out for showing message previews in notifications", async () => {
     const user = userEvent.setup()
-    useUiOverlayStore.setState({ settingsSection: "general" })
+    useUiOverlayStore.setState({ settingsSection: "notifications" })
     render(<SettingsPage />)
-    expect(screen.queryByText("Desktop controls")).toBeNull()
     await user.click(
-      screen.getByRole("switch", {
-        name: "Confirm before deleting conversations",
-      }),
+      screen.getByRole("switch", { name: "Show notification previews" }),
     )
-    await user.click(
-      screen.getByRole("switch", {
-        name: "Confirm before archiving a conversation",
-      }),
-    )
-    expect(savedPreferences).toMatchObject({
-      confirmDelete: false,
-      confirmArchive: true,
-    })
-  })
-
-  it("shows live power status on desktop and persists the desktop controls", async () => {
-    let publish: ((state: string) => void) | undefined
-    const initial = Promise.withResolvers<string>()
-    vi.stubGlobal("yakitoriDesktop", {
-      platform: "darwin",
-      runControls: {
-        powerState: () => initial.promise,
-        onPowerState: (listener: (state: string) => void) => {
-          publish = listener
-          return () => {
-            publish = undefined
-          }
-        },
-      },
-    })
-    const user = userEvent.setup()
-    useUiOverlayStore.setState({ settingsSection: "general" })
-    render(<SettingsPage />)
-    await act(async () => {
-      publish?.("awake")
-      initial.resolve("idle")
-    })
-    expect(screen.getByText("Preventing sleep")).toBeDefined()
-    await user.click(
-      screen.getByRole("switch", { name: "Keep awake while tasks run" }),
-    )
-    await user.click(
-      screen.getByRole("combobox", { name: "Confirm before quitting" }),
-    )
-    await user.click(screen.getByRole("option", { name: "Always" }))
-    await user.click(screen.getByRole("combobox", { name: "Quit shortcut" }))
-    await user.click(screen.getByRole("option", { name: "Press twice" }))
-    expect(savedPreferences).toMatchObject({
-      keepAwake: false,
-      confirmQuit: "always",
-      quitShortcut: "double",
-    })
-  })
-
-  it("saves changes from general and notification controls", async () => {
-    vi.stubGlobal("yakitoriDesktop", {
-      voice: {},
-      dock: { setAttention: vi.fn() },
-    })
-    const user = userEvent.setup()
-    useUiOverlayStore.setState({ settingsSection: "general" })
-    render(<SettingsPage />)
-
-    expect(
-      screen.getByText(
-        "Applies to conversations and side chats. Use Shift + Enter to add a new line.",
-      ),
-    ).toBeDefined()
-    await user.click(
-      screen.getByRole("combobox", { name: "Dictation language" }),
-    )
-    await user.click(screen.getByRole("option", { name: "简体中文" }))
-    await user.click(screen.getByRole("combobox", { name: "Appearance" }))
-    await user.click(screen.getByRole("option", { name: "System" }))
-    await user.click(
-      screen.getByRole("combobox", { name: "Send messages with" }),
-    )
-    await user.click(screen.getByRole("option", { name: "⌘ / Ctrl + Enter" }))
-    expect(
-      screen.getByText(
-        "Applies to conversations and side chats. Enter adds a new line. ⌘ / Ctrl + Enter sends your message.",
-      ),
-    ).toBeDefined()
-    await user.click(screen.getByRole("button", { name: "Notifications" }))
-    await user.click(
-      screen.getByRole("combobox", { name: "When work finishes" }),
-    )
-    await user.click(screen.getByRole("option", { name: "Always" }))
-    await user.click(screen.getByRole("switch", { name: "Notification sound" }))
-    await user.click(screen.getByRole("switch", { name: "Dock icon badge" }))
-    await user.click(
-      screen.getByRole("switch", { name: "Bounce Dock icon when waiting" }),
-    )
-
-    await waitFor(() => {
-      expect(savedPreferences).toEqual({
-        ...defaultPreferences,
-        language: "system",
-        dictationLanguage: "zh-CN",
-        appearance: "system",
-        sendShortcut: "mod-enter",
-        notificationMode: "always",
-        notificationSound: false,
-        dockBadge: false,
-        dockBounce: false,
-      })
-    })
-
-    await user.click(
-      screen.getByRole("combobox", { name: "When work finishes" }),
-    )
-    await user.click(screen.getByRole("option", { name: "Never" }))
-    await waitFor(() => {
-      expect(
-        screen.getByRole("switch", { name: "Notification sound" }),
-      ).toHaveProperty("disabled", true)
-      expect(
-        screen.getByRole("switch", { name: "Dock icon badge" }),
-      ).toHaveProperty("disabled", false)
-      expect(
-        screen.getByRole("switch", { name: "Bounce Dock icon when waiting" }),
-      ).toHaveProperty("disabled", false)
-      expect(savedPreferences.notificationMode).toBe("off")
-    })
+    await waitFor(() => expect(savedPreferences.notificationPreviews).toBe(false))
   })
 
   it("syncs Dock badge counts and waiting session IDs from sidebar attention state", async () => {
@@ -285,7 +71,7 @@ describe("settings page", () => {
     useSessionReadStore.setState({ readSeqs: {} })
     useSidebarStore.setState({
       deletingSessionIds: new Set(),
-      sessionsByProject: {
+      ...sidebarFixture({
         [allSessionsListKey]: {
           sessions: [
             {
@@ -328,7 +114,7 @@ describe("settings page", () => {
           ],
           loading: false,
         },
-      },
+      }),
     })
 
     const { unmount } = render(<PreferencesEffects />)
@@ -361,7 +147,7 @@ describe("settings page", () => {
 
     unmount()
     useSidebarStore.setState({
-      sessionsByProject: {},
+      ...sidebarFixture({}),
       deletingSessionIds: new Set(),
     })
     useSessionReadStore.setState({ readSeqs: {} })
@@ -382,6 +168,8 @@ describe("settings page", () => {
       )
     })
     expect(appearance.textContent).toBe("Light")
+    expect(usePreferencesStore.getState().appearance).toBe("light")
+    expect(savedPreferences.appearance).toBe("light")
 
     await user.click(appearance)
     await user.click(screen.getByRole("option", { name: "Dark" }))

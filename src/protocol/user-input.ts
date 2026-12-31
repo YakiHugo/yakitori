@@ -1,6 +1,7 @@
 import {
   isImageAttachment,
   isPdfAttachment,
+  isVideoAttachment,
   type UserAttachment,
 } from "./asset-types.ts"
 import { type ContextExcerpt, isContextExcerpts } from "./input-context.ts"
@@ -90,7 +91,9 @@ export function isInputContent(value: unknown): value is InputContent {
     !Array.isArray(input.attachments) ||
     !input.attachments.every(
       (attachment) =>
-        isImageAttachment(attachment) || isPdfAttachment(attachment),
+        isImageAttachment(attachment) ||
+        isPdfAttachment(attachment) ||
+        isVideoAttachment(attachment),
     ) ||
     !Array.isArray(input.elements) ||
     (input.references !== undefined && !isContextExcerpts(input.references))

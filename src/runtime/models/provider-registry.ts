@@ -13,7 +13,7 @@ import {
 import { ModelRequestControlsError } from "./model-request-controls.ts"
 import {
   ModelRequestPlanError,
-  prepareModelRequestPlan,
+  prepareProviderRequest,
 } from "./model-request-plan.ts"
 import { createModelSettingsManager } from "./model-settings-manager.ts"
 import { captureModelsManager, type ModelsManager } from "./models-manager.ts"
@@ -202,11 +202,11 @@ export function createProviderRegistry(
     const toolCapabilities =
       session.toolCapabilities ?? entry.provider.info.capabilities.tools
     const requestWithPolicy = (request: ModelRequest): ModelRequest =>
-      prepareModelRequestPlan(request, {
+      prepareProviderRequest(request, {
         model: turnModels.resolve(request.target),
         wireApi: session.wireApi ?? entry.provider.info.wireApi,
         ...(toolCapabilities === undefined ? {} : { toolCapabilities }),
-      }).request
+      })
     const prepareStream = (stream: StreamFn): StreamFn =>
       async function* (request) {
         await turnModels.refresh()

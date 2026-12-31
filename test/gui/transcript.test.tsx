@@ -69,7 +69,6 @@ const entries: ExecutionEntry[] = [
 function readTool(
   toolCallId: string,
   path: string,
-  state = "completed",
 ): Extract<ExecutionEntry, { kind: "tool" }> {
   return {
     kind: "tool",
@@ -83,11 +82,8 @@ function readTool(
       input: { path },
       requiresPermission: false,
     },
-    state,
+    state: "completed",
     resultText: `${path} contents`,
-    ...(state === "failed"
-      ? { resultError: true, resultErrorMessage: "Could not read file" }
-      : {}),
   }
 }
 
@@ -386,107 +382,39 @@ it.each([
   ).toBe(true)
 })
 
-it("hides mid-turn compaction, tool media and earlier images when process activity is collapsed", () => {
-  const inlineImage = {
-    type: "image",
-    mediaType: "image/png",
-    data: "iVBORw0KGgo=",
-  } as const
-  useSessionStore.setState({
-    execution: {
-      ...useSessionStore.getState().execution,
-      entries: [
-        ...entries.slice(0, -1),
-        {
-          kind: "image_output",
-          itemId: "earlier_image",
-          turnId: "turn_1",
-          label: "Earlier image",
-          image: inlineImage,
+it("keeps the opening prompt above its response when compaction finishes before input admission", () => {
+  const earlyActivity: ExecutionEntry = {
+    kind: "compaction",
+    itemId: "preflight",
+    turnId: "turn_1",
+    status: "completed",
+  }
+  const execution = {
+    ...useSessionStore.getState().execution,
+    activeTurnId: "turn_1",
+    turnTimings: { turn_1: { inputId: "input_1", startedAt: at } },
+    entries: [earlyActivity, ...entries.slice(0, 1)],
+  }
+  useSessionStore.setState({ execution })
+  const { container } = render(<Transcript />)
+  expect(container.textContent).toMatch(/First request.*Context compacted/s)
+
+  act(() =>
+    useSessionStore.setState({
+      execution: {
+        ...execution,
+        activeTurnId: undefined,
+        entries: [earlyActivity, ...entries],
+        turnTimings: {
+          turn_1: { ...execution.turnTimings.turn_1, completedAt: at },
         },
-        {
-          ...readTool("tool_img", "capture.png"),
-          resultContent: [
-            { type: "text", text: "Read image: capture.png" },
-            inlineImage,
-          ],
-        },
-        {
-          kind: "compaction",
-          status: "completed",
-          itemId: "compact",
-          turnId: "turn_1",
-        },
-        {
-          kind: "image_output",
-          itemId: "final_image",
-          turnId: "turn_1",
-          label: "Final image",
-          image: inlineImage,
-        },
-        ...entries.slice(-1),
-      ],
-    },
-  })
-  render(<Transcript />)
-
-  expect(screen.queryByText("Context compacted")).toBeNull()
-  expect(screen.queryByRole("region", { name: "Tool attachments" })).toBeNull()
-  expect(screen.queryByAltText("Earlier image")).toBeNull()
-  expect(screen.getByAltText("Final image")).toBeDefined()
-  expect(screen.getByText("Final answer")).toBeDefined()
-  expect(screen.queryByText("Checking the implementation")).toBeNull()
-
-  const toggle = screen.getByRole("button", { name: /^Worked for/ })
-  fireEvent.click(toggle)
-
-  expect(screen.getByText("Context compacted").closest("ol")).not.toBeNull()
-  expect(
-    screen
-      .getByRole("region", { name: "Tool attachments" })
-      .closest("[hidden]"),
-  ).toBeNull()
-  expect(screen.getByAltText("Earlier image").closest("[hidden]")).toBeNull()
-
-  fireEvent.click(toggle)
-
-  expect(
-    screen.getByText("Context compacted").closest("[hidden]"),
-  ).not.toBeNull()
-  expect(screen.queryByRole("region", { name: "Tool attachments" })).toBeNull()
-  expect(
-    screen
-      .getByRole("region", { name: "Tool attachments", hidden: true })
-      .closest("[hidden]"),
-  ).not.toBeNull()
-  expect(
-    screen.getByAltText("Earlier image").closest("[hidden]"),
-  ).not.toBeNull()
-  expect(screen.getByAltText("Final image").closest("[hidden]")).toBeNull()
-  expect(screen.getByText("Final answer").closest("[hidden]")).toBeNull()
-})
-
-it("shows a failed single action directly with its error visible", () => {
-  useSessionStore.setState({
-    execution: {
-      ...useSessionStore.getState().execution,
-      activeTurnId: "turn_1",
-      entries: [
-        ...entries.slice(0, 2),
-        readTool("tool_failed", "src/missing.ts", "failed"),
-        ...entries.slice(3),
-      ],
-    },
-  })
-  render(<Transcript />)
-
-  expect(
-    screen
-      .getByRole("button", { name: /Read src\/missing\.ts/ })
-      .getAttribute("aria-expanded"),
-  ).toBe("true")
-  expect(screen.queryByRole("button", { name: "1 read" })).toBeNull()
-  expect(screen.getByText("Could not read file")).toBeDefined()
+      },
+    }),
+  )
+  fireEvent.click(screen.getByRole("button", { name: /^Worked for/ }))
+  expect(container.textContent).toMatch(
+    /First request.*Context compacted.*Checking the implementation.*Final answer/s,
+  )
 })
 
 it("restores batch and detail choices only in their own thread as history grows", () => {
@@ -670,7 +598,7 @@ it("keeps pending approvals visible alongside intent updates", () => {
   ).toBeNull()
 })
 
-it("keeps closed question history visible and accepts a later correlated answer", () => {
+it("keeps a late answer on its original question without creating a second prompt", () => {
   const question: Extract<ExecutionEntry, { kind: "tool" }> = {
     kind: "tool",
     toolCallId: "question_1",
@@ -730,25 +658,47 @@ it("keeps closed question history visible and accepts a later correlated answer"
             kind: "user_input",
             inputId: "question_answer",
             questionId: "question_1",
-            text: "Local",
-            content: inputParts("Local"),
+            text: "Which environment?\nLocal",
+            content: inputParts("Which environment?\nLocal"),
+            at,
+          },
+          {
+            kind: "assistant",
+            itemId: "continued",
+            turnId: "turn_2",
+            status: "completed",
+            text: "Local checks passed.",
             at,
           },
         ],
+        turnTimings: {
+          ...state.execution.turnTimings,
+          turn_2: {
+            inputId: "question_answer",
+            startedAt: at,
+            completedAt: at,
+          },
+        },
       },
     })),
   )
-  expect(within(card).getByText("Questions answered")).toBeDefined()
+  expect(within(card).getByText("Which environment?")).toBeDefined()
+  expect(
+    within(card).getByText("Local").closest("[data-context-message-id]"),
+  ).toHaveProperty("dataset.contextMessageId", "question_answer")
+  expect(
+    screen.getAllByRole("button", { name: "Edit & resubmit" }),
+  ).toHaveLength(1)
+  expect(screen.getByText("Local checks passed.")).toBeDefined()
+  expect(screen.getAllByText("Worked for")).toHaveLength(1)
   expect(card.closest("[hidden]")).toBeNull()
   expect(
     screen.getByText("Checking the implementation").closest("[hidden]"),
   ).not.toBeNull()
 })
 
-it.each([
-  "truncated",
-  "refused",
-] as const)("renders and copies a %s answer as one continuous Markdown response", async (reason) => {
+it("copies a truncated answer across fragments as one continuous Markdown response", async () => {
+  const reason = "truncated"
   const writeText = vi.fn(async (_text: string) => {})
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -840,32 +790,6 @@ it("preserves citation sources from every final-answer fragment", () => {
   expect(
     screen.getByRole("link", { name: "last source" }).getAttribute("href"),
   ).toBe("https://example.com/last")
-  act(() => {
-    const execution = useSessionStore.getState().execution
-    useSessionStore.setState({
-      execution: {
-        ...execution,
-        entries: execution.entries.map((entry) =>
-          entry.kind === "assistant" && entry.itemId === "first"
-            ? {
-                ...entry,
-                sources: [
-                  {
-                    id: "citation_0_openai_0",
-                    label: "updated source",
-                    url: "https://example.com/updated",
-                  },
-                ],
-              }
-            : entry,
-        ),
-      },
-    })
-  })
-  expect(screen.queryByRole("link", { name: "first source" })).toBeNull()
-  expect(
-    screen.getByRole("link", { name: "updated source" }).getAttribute("href"),
-  ).toBe("https://example.com/updated")
 })
 
 it("keeps every fragment of a failed turn as activity", () => {
@@ -876,7 +800,9 @@ it("keeps every fragment of a failed turn as activity", () => {
         ...entries.slice(0, 2),
         {
           kind: "user_input",
-          inputId: "input_2",
+          inputId: "message_2",
+          steered: true,
+          turnId: "turn_1",
           text: "Follow-up",
           at,
           content: inputParts("Follow-up"),
@@ -893,10 +819,18 @@ it("keeps every fragment of a failed turn as activity", () => {
   })
   render(<Transcript />)
   expect(screen.queryByRole("button", { name: "Copy response" })).toBeNull()
-  for (const toggle of screen.getAllByRole("button", {
-    name: "Worked for 1m 49s",
-  }))
-    fireEvent.click(toggle)
+  expect(
+    screen.getAllByRole("button", { name: "Edit & resubmit" }),
+  ).toHaveLength(1)
+  const response = screen.getByRole("region", { name: "Response" })
+  const followUp = within(response).getByText("Follow-up", { selector: "p" })
+  expect(followUp.closest("[hidden]")).toBeNull()
+  fireEvent.click(
+    within(response).getByRole("button", { name: "Worked for 1m 49s" }),
+  )
+  expect(response.textContent).toMatch(
+    /Checking the implementation.*Follow-up.*Final answer/s,
+  )
   for (const text of ["Checking the implementation", "Final answer"])
     expect(
       screen

@@ -24,6 +24,12 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
           setAttention: (input) =>
             ipcRenderer.send("yakitori:dock-attention", input),
         },
+        computer: {
+          openPrivacySettings: (permission) =>
+            ipcRenderer.invoke("yakitori:computer-privacy", permission),
+          revealHelper: () =>
+            ipcRenderer.invoke("yakitori:computer-reveal-helper"),
+        },
         voice: {
           start: (input) => ipcRenderer.invoke("yakitori:voice-start", input),
           stop: (sessionId) =>
@@ -63,6 +69,7 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
         ipcRenderer.removeListener("yakitori:notification-open", handler)
     },
     permission: () => ipcRenderer.invoke("yakitori:notification-permission"),
+    dismiss: (key) => ipcRenderer.send("yakitori:notification-dismiss", key),
     show: (input) => ipcRenderer.invoke("yakitori:notification-show", input),
   },
   writeClipboardText(text) {
@@ -70,6 +77,21 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
   },
   writeClipboardImage(data) {
     return ipcRenderer.invoke("yakitori:write-clipboard-image", data)
+  },
+  visualization: {
+    mount: (id, html) =>
+      ipcRenderer.invoke("yakitori:visualization-mount", id, html),
+    restore: (id, state) =>
+      ipcRenderer.send("yakitori:visualization-restore", id, state),
+    layout: (id, box) =>
+      ipcRenderer.send("yakitori:visualization-layout", id, box),
+    close: (id) => ipcRenderer.send("yakitori:visualization-close", id),
+    subscribe(listener) {
+      const handler = (_event, data) => listener(data)
+      ipcRenderer.on("yakitori:visualization-event", handler)
+      return () =>
+        ipcRenderer.removeListener("yakitori:visualization-event", handler)
+    },
   },
   browser: {
     setContextMenuLabels: (labels) =>

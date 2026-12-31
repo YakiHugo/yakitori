@@ -1,7 +1,9 @@
 import type { ModelRoutePreviewer } from "../../protocol/model-routing.ts"
-import type {
-  InitializeParams,
-  InitializeResponse,
+import {
+  CURRENT_RPC_PROTOCOL_VERSION,
+  type InitializeParams,
+  type InitializeResponse,
+  type ServerCapabilities,
 } from "../../protocol/rpc-methods.ts"
 import type { AssetAccessService } from "../asset-access.ts"
 import type { BrowserControl } from "../browser-control.ts"
@@ -37,6 +39,7 @@ import {
   type UserConfigStore,
 } from "../user-config.ts"
 import type { SessionInteractions } from "../user-interactions.ts"
+import type { WeixinService } from "../weixin/weixin-service.ts"
 import { RpcConnectionState } from "./connection.ts"
 import { ConnectionRpcGate } from "./connection-gate.ts"
 import { parseInitializeParams } from "./initialize.ts"
@@ -83,6 +86,7 @@ export type MessageProcessorOptions = Readonly<{
   browserControl?: BrowserControl
   computerPreview?: ComputerPreviewService
   chatgpt?: ChatGPTConnections
+  weixin?: WeixinService
   providerConfiguration?: ProviderService
   mcp?: McpService
   interactions?: SessionInteractions
@@ -102,6 +106,9 @@ export type MessageProcessorOptions = Readonly<{
   availableProviders?: readonly string[]
   reportOperationalFailure?: OperationalFailureReporter
   userAgent?: string
+  instanceId?: string
+  protocolVersion?: number
+  capabilities?: ServerCapabilities
   drainTimeoutMs?: number
   requestGate?: RequestGate
   diagnostics?: () => Readonly<Record<string, number>>
@@ -139,6 +146,7 @@ export class MessageProcessor {
   private readonly engines: EngineRegistry | undefined
   private readonly interactions: SessionInteractions | undefined
   private readonly chatgpt: ChatGPTConnections | undefined
+  private readonly weixin: WeixinService | undefined
   private readonly providerConfiguration: ProviderService | undefined
   private readonly mcp: McpService | undefined
   private readonly projectStore: ProjectStore | undefined
@@ -161,6 +169,9 @@ export class MessageProcessor {
   private readonly assetAccess: AssetAccessService | undefined
   private readonly reporter: OperationalFailureReporter
   private readonly userAgent: string
+  private readonly instanceId: string | undefined
+  private readonly protocolVersion: number
+  private readonly capabilities: ServerCapabilities | undefined
   private readonly drainTimeoutMs: number
   private readonly requestGate: RequestGate
   private readonly diagnosticsSource: () => Readonly<Record<string, number>>
@@ -181,6 +192,7 @@ export class MessageProcessor {
     this.interactions = options.interactions
     this.providerConfiguration = options.providerConfiguration
     this.chatgpt = options.chatgpt
+    this.weixin = options.weixin
     this.mcp = options.mcp
     this.projectStore = options.projectStore
     this.previewModel = options.previewModel
@@ -196,6 +208,10 @@ export class MessageProcessor {
     this.reporter =
       options.reportOperationalFailure ?? consoleOperationalFailureReporter
     this.userAgent = options.userAgent ?? "yakitori"
+    this.instanceId = options.instanceId
+    this.protocolVersion =
+      options.protocolVersion ?? CURRENT_RPC_PROTOCOL_VERSION
+    this.capabilities = options.capabilities
     this.drainTimeoutMs = options.drainTimeoutMs ?? defaultDrainTimeoutMs
     this.requestGate = options.requestGate ?? createRequestGate()
     this.diagnosticsSource = options.diagnostics ?? (() => ({}))
@@ -396,6 +412,7 @@ export class MessageProcessor {
         : { interactions: this.interactions }),
       ...(this.mcp === undefined ? {} : { mcp: this.mcp }),
       ...(this.chatgpt === undefined ? {} : { chatgpt: this.chatgpt }),
+      ...(this.weixin === undefined ? {} : { weixin: this.weixin }),
       ...(this.providerConfiguration === undefined
         ? {}
         : { providerConfiguration: this.providerConfiguration }),
@@ -561,6 +578,13 @@ export class MessageProcessor {
         userAgent: this.userAgent,
         platformFamily: process.platform === "win32" ? "windows" : "unix",
         platformOs: process.platform,
+        protocolVersion: this.protocolVersion,
+        ...(this.instanceId === undefined
+          ? {}
+          : { instanceId: this.instanceId }),
+        ...(this.capabilities === undefined
+          ? {}
+          : { capabilities: this.capabilities }),
       } satisfies InitializeResponse),
     )
     if (this.browserControl)

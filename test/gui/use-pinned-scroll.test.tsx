@@ -185,3 +185,36 @@ it.each([
   expect(viewport.scrollTop).toBe(800)
   expect(scroll.atBottom).toBe(false)
 })
+
+it("only scrolls for find matches outside the unobstructed viewport band", () => {
+  render(<Fixture />)
+  const viewport = geometry()
+  viewport.style.setProperty("--conversation-dock-height", "100px")
+  Object.defineProperty(viewport, "getBoundingClientRect", {
+    value: () => ({ top: 0, bottom: 400, height: 400 }),
+  })
+  act(() => resize())
+  expect(viewport.scrollTop).toBe(800)
+
+  const match = (top: number, height = 20) =>
+    ({
+      getBoundingClientRect: () => ({ top, bottom: top + height, height }),
+    }) as Range
+
+  // Inside [80, 276] (below find bar and above dock): keep scroll and following intact.
+  act(() => scroll.jumpToFindMatch(match(160)))
+  expect(viewport.scrollTop).toBe(800)
+  Object.defineProperty(viewport, "scrollHeight", { value: 1300 })
+  act(() => resize())
+  expect(viewport.scrollTop).toBe(900)
+
+  // Behind the top floating find bar: scroll up to clear it.
+  act(() => scroll.jumpToFindMatch(match(20)))
+  expect(viewport.scrollTop).toBe(840)
+
+  // Behind the bottom dock: scroll down so it clears the dock.
+  viewport.scrollTop = 200
+  fireEvent.scroll(viewport)
+  act(() => scroll.jumpToFindMatch(match(310)))
+  expect(viewport.scrollTop).toBe(430)
+})

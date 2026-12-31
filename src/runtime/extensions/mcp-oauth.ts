@@ -11,13 +11,10 @@ import {
   auth,
   type OAuthClientProvider,
   UnauthorizedError,
-} from "@modelcontextprotocol/sdk/client/auth.js"
-import {
   type OAuthClientInformationMixed,
-  OAuthClientInformationSchema,
+  specTypeSchemas,
   type OAuthTokens,
-  OAuthTokensSchema,
-} from "@modelcontextprotocol/sdk/shared/auth.js"
+} from "@modelcontextprotocol/client"
 import type { McpServerConfig } from "./mcp-config.ts"
 
 type RemoteConfig = Extract<McpServerConfig, { url: string }>
@@ -472,16 +469,24 @@ async function readCredentials(path: string): Promise<Credentials> {
   const value: unknown = JSON.parse(raw)
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("Invalid MCP OAuth credentials.")
+  const client =
+    "client" in value
+      ? specTypeSchemas.OAuthClientInformation["~standard"].validate(
+          value.client,
+        )
+      : undefined
+  const tokens =
+    "tokens" in value
+      ? specTypeSchemas.OAuthTokens["~standard"].validate(value.tokens)
+      : undefined
+  if (client?.issues || tokens?.issues)
+    throw new Error("Invalid MCP OAuth credentials.")
   return {
     ...("redirectUrl" in value && typeof value.redirectUrl === "string"
       ? { redirectUrl: value.redirectUrl }
       : {}),
-    ...("client" in value
-      ? { client: OAuthClientInformationSchema.parse(value.client) }
-      : {}),
-    ...("tokens" in value
-      ? { tokens: OAuthTokensSchema.parse(value.tokens) }
-      : {}),
+    ...(client ? { client: client.value } : {}),
+    ...(tokens ? { tokens: tokens.value } : {}),
     ...("expiresAt" in value && typeof value.expiresAt === "number"
       ? { expiresAt: value.expiresAt }
       : {}),

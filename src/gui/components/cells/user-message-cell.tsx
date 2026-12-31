@@ -41,6 +41,7 @@ import { CopyIconButton, MessageTimestamp } from "../response-actions.tsx"
 import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
 import { ImageOutputCell } from "./image-output-cell.tsx"
+import { VideoAttachmentCard } from "../video-attachment.tsx"
 
 function openReferencedSession(
   kind: "session" | "side_chat",
@@ -80,24 +81,11 @@ function openReferencedSession(
       return
     }
   }
-  const engineSession = useEngineStore
-    .getState()
-    .sessions.find((session) => session.id === sessionId)
-  if (engineSession) {
-    void selectEngineSession(engineSession)
-    return
-  }
-  for (const list of Object.values(
-    useSidebarStore.getState().sessionsByProject,
-  )) {
-    const match = list.sessions.find((session) => session.id === sessionId)
-    if (match) {
-      if ("engineId" in match) void selectEngineSession(match)
-      else void useSessionStore.getState().selectSession(match.id, match)
-      return
-    }
-  }
-  void useSessionStore.getState().selectSession(sessionId)
+  const session =
+    useSidebarStore.getState().sessionsById.get(sessionId) ??
+    useEngineStore.getState().sessions.find((entry) => entry.id === sessionId)
+  if (session && "engineId" in session) void selectEngineSession(session)
+  else void useSessionStore.getState().selectSession(sessionId, session)
 }
 
 function openReferencedBrowserTab(tabId: string, url: string | null): void {
@@ -146,7 +134,6 @@ function MessageText({ text }: Readonly<{ text: string }>) {
             type="button"
             // biome-ignore lint/suspicious/noArrayIndexKey: ProseMirror supplies document offsets, not array indices; admitted messages are immutable.
             key={offset}
-            title={`${node.attrs.title} (${node.attrs.sessionId})`}
             aria-label={
               node.attrs.kind === "side_chat"
                 ? t("Open side chat {0}", node.attrs.title)
@@ -251,8 +238,8 @@ export function UserMessageCell({
   const { sessionId, threadId, apiBase, capabilities } = scope
   const storeBusy = useSessionStore((state) => state.busy)
   const busy = scope.editBusy ?? storeBusy
-  const editable =
-    capabilities.editable && (scope.canEditInput?.(entry.inputId) ?? true)
+  const pending = entry.inputId === `pending_${entry.requestId}`
+  const editable = capabilities.editable && !pending && !entry.steered
   const goalInputId = useSessionStore((state) =>
     state.selectedSession?.id === sessionId
       ? state.selectedSession?.goal?.inputId
@@ -340,6 +327,14 @@ export function UserMessageCell({
               return (
                 <ReplayedInput key={part.id} part={part} apiBase={apiBase} />
               )
+            if (part.type === "video")
+              return (
+                <VideoAttachmentCard
+                  key={key}
+                  attachment={part}
+                  apiBase={apiBase}
+                />
+              )
             if (part.type === "document")
               return (
                 <PdfAttachmentCard
@@ -375,6 +370,11 @@ export function UserMessageCell({
           ) : null}
           <div className="flex min-h-5 items-center gap-1">
             {queued ? <Badge variant="secondary">queued</Badge> : null}
+            {pending ? (
+              <span className="text-caption text-muted-foreground">
+                {t("Waiting for confirmation")}
+              </span>
+            ) : null}
             <div className="message-actions opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
               <MessageTimestamp at={entry.at} />
               <CopyIconButton text={entry.text} label="message" />

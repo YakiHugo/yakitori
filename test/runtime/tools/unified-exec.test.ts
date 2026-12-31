@@ -1,7 +1,15 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { constants, existsSync, watch } from "node:fs"
-import { mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
@@ -15,6 +23,47 @@ import { createUserShellEnv } from "../../../src/runtime/user-shell-env.ts"
 const context = { workspaceRoot: process.cwd() }
 
 describe("unified exec tools", () => {
+  it("cannot run a queued command in a newly available or redirected directory", async () => {
+    const workspaceRoot = await mkdtemp(
+      join(tmpdir(), "yakitori-exec-preflight-"),
+    )
+    const [exec] = createUnifiedExecTools()
+    if (!exec || typeof exec.approvalRequirement !== "function")
+      throw new Error("Missing preflight")
+    const input = { cmd: "touch ran", workdir: "current" }
+    const first = { workspaceRoot, invocationKey: {} }
+    const second = { workspaceRoot, invocationKey: {} }
+    const link = join(workspaceRoot, "current")
+    try {
+      await expect(
+        exec.approvalRequirement(input, first),
+      ).resolves.toMatchObject({ kind: "none" })
+      await mkdir(join(workspaceRoot, "old"))
+      await symlink(join(workspaceRoot, "old"), link, "junction")
+      await expect(
+        exec.approvalRequirement(input, second),
+      ).resolves.toMatchObject({
+        kind: "approval",
+        workingDirectory: await realpath(link),
+      })
+      await rm(link)
+      await symlink(workspaceRoot, link, "junction")
+      await expect(exec.execute(input, first)).resolves.toMatchObject({
+        ok: false,
+        code: "invalid_cwd",
+      })
+      await expect(exec.execute(input, second)).resolves.toMatchObject({
+        ok: false,
+        code: "cwd_changed",
+      })
+      expect(existsSync(join(workspaceRoot, "ran"))).toBe(false)
+      expect(existsSync(join(workspaceRoot, "old", "ran"))).toBe(false)
+    } finally {
+      await exec.dispose?.()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
   it("exposes the Codex exec_command and write_stdin contracts", () => {
     const [execCommand, writeStdin] = createUnifiedExecTools()
 

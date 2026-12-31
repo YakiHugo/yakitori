@@ -34,6 +34,7 @@ import {
   AssetMediaError,
   MediaBudgetError,
   prepareProviderMedia,
+  type ProviderFile,
 } from "../models/asset-media.ts"
 import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import { prepareKimiCodeImage } from "./kimi-code-image-policy.ts"
@@ -50,6 +51,7 @@ import {
   type ModelUsage,
   requireModelDocumentData,
   requireModelImageData,
+  requireModelVideoData,
   type StreamFn,
 } from "../models/model.ts"
 import { anthropicCitations } from "../models/model-citations.ts"
@@ -280,7 +282,12 @@ async function* streamAnthropic(
     }
     const mediaOptions = {
       ...(nativeImagePolicy || kimiCodeImages ? { prepareImage } : {}),
-      ...(kimiCodeImages ? { inlineImageUrls: true } : {}),
+      ...(kimiCodeImages
+        ? {
+            inlineImageUrls: true,
+            inlineVideoLimit: ANTHROPIC_REQUEST_MAX_BYTES,
+          }
+        : {}),
       ...(upload === undefined
         ? {}
         : {
@@ -315,6 +322,7 @@ async function* streamAnthropic(
           request.continuationScope,
           media.uploadedFiles,
           request.target.model || defaultModel,
+          profile.replayUnsignedThinking,
         ),
         ...(tools === undefined ? {} : { tools }),
         ...(request.toolChoice === undefined &&
@@ -346,6 +354,18 @@ async function* streamAnthropic(
         format: { type: "json_schema", schema: request.outputFormat.schema },
       }
     body = applyModelRequestControls(request, "anthropic_messages", body)
+    if (
+      kimiCodeImages &&
+      request.messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.content.some((block) => block.type === "video"),
+      ) &&
+      Buffer.byteLength(JSON.stringify(body)) > ANTHROPIC_REQUEST_MAX_BYTES
+    )
+      throw new MediaBudgetError(
+        "Video exceeds Yakitori's 32 MB whole-request budget. Send fewer attachments or a shorter clip.",
+      )
     // Every native image request retains the whole-body budget. Only the
     // image-only slice may retry with its known tier, before any upload. Do not
     // rerun a document upload or guess screenshot resizing for advanced tools.
@@ -370,6 +390,7 @@ async function* streamAnthropic(
           request.continuationScope,
           fallback.uploadedFiles,
           request.target.model || defaultModel,
+          profile.replayUnsignedThinking,
         )
       }
       const requestBytes = Buffer.byteLength(JSON.stringify(body), "utf8")
@@ -708,6 +729,7 @@ async function* streamAnthropic(
                 "anthropic_messages",
                 canReplayAnthropicNativeBlock(
                   completed.block,
+                  profile.replayUnsignedThinking,
                   completed.completed,
                   completed.invalidInput,
                 )
@@ -780,6 +802,7 @@ async function* streamAnthropic(
         const nativeBlocks = orderedBlocks.flatMap(([, pending]) =>
           canReplayAnthropicNativeBlock(
             pending.block,
+            profile.replayUnsignedThinking,
             pending.completed,
             pending.invalidInput,
           )
@@ -853,14 +876,17 @@ async function* streamAnthropic(
 // already crossed this boundary, but replay rechecks signatures and inputs.
 function canReplayAnthropicNativeBlock(
   block: Record<string, unknown>,
+  replayUnsignedThinking = false,
   completed = true,
   invalidInput = false,
 ): boolean {
   if (block.type === "thinking")
     return (
       completed &&
-      typeof block.signature === "string" &&
-      block.signature.length > 0
+      ((typeof block.signature === "string" && block.signature.length > 0) ||
+        (replayUnsignedThinking &&
+          typeof block.thinking === "string" &&
+          block.thinking.length > 0))
     )
   if (block.type === "tool_use" || block.type === "server_tool_use")
     return completed && !invalidInput && isJsonValue(block.input)
@@ -873,11 +899,9 @@ export function toAnthropicMessages(
   availableTools?: ReadonlyMap<string, ModelRequest["tools"][number]>,
   provider = "anthropic",
   continuationScope?: string,
-  uploadedFiles: ReadonlyMap<
-    import("../models/model.ts").ModelDocumentBlock,
-    string
-  > = new Map(),
+  uploadedFiles: ReadonlyMap<ProviderFile, string> = new Map(),
   model?: string,
+  replayUnsignedThinking = false,
 ): BetaMessageParam[] {
   const converted: BetaMessageParam[] = []
   for (const message of groupModelResponses(messages)) {
@@ -894,6 +918,17 @@ export function toAnthropicMessages(
         converted,
         "user",
         message.content.map((block) => {
+          // Kimi Code extends the Messages protocol with a base64 video source.
+          // Native Claude and generic endpoints never prepare video blocks.
+          if (block.type === "video")
+            return {
+              type: "video",
+              source: {
+                type: "base64",
+                media_type: block.mediaType,
+                data: requireModelVideoData(block),
+              },
+            } as unknown as BetaContentBlockParam
           if (block.type === "text")
             return { type: "text" as const, text: block.text }
           if (block.type === "image")
@@ -946,7 +981,7 @@ export function toAnthropicMessages(
               return converted === undefined ? [] : [converted]
             })
           : native.flatMap((block) =>
-              canReplayAnthropicNativeBlock(block)
+              canReplayAnthropicNativeBlock(block, replayUnsignedThinking)
                 ? [block as unknown as BetaContentBlockParam]
                 : [],
             )
@@ -1041,6 +1076,33 @@ function appendAnthropicContent(
   messages.push({ role, content })
 }
 
+// Messages rejects object unions at the root. Preserve the property schemas
+// (including nested unions and $refs) on the wire. The original tool still
+// validates combinations at execution. Never weaken a requested strict schema.
+function messagesInputSchema(tool: ModelRequest["tools"][number]) {
+  const schema = tool.inputSchema
+  if (tool.strict || !(schema.oneOf || schema.anyOf || schema.allOf))
+    return schema
+  const { oneOf, anyOf, allOf, ...root } = schema
+  const properties = new Map(
+    Object.entries(isJsonObject(root.properties) ? root.properties : {}),
+  )
+  for (const alternatives of [oneOf, anyOf, allOf]) {
+    if (!Array.isArray(alternatives)) continue
+    for (const variant of alternatives) {
+      if (!isJsonObject(variant) || !isJsonObject(variant.properties)) continue
+      for (const [name, field] of Object.entries(variant.properties)) {
+        const previous = properties.get(name)
+        properties.set(
+          name,
+          previous === undefined ? field : { anyOf: [previous, field] },
+        )
+      }
+    }
+  }
+  return { ...root, type: "object", properties: Object.fromEntries(properties) }
+}
+
 export function toAnthropicTools(
   tools: ModelRequest["tools"],
   cacheBreakpoint = false,
@@ -1060,7 +1122,7 @@ export function toAnthropicTools(
     name: tool.name,
     description: tool.description,
     ...(tool.strict === undefined ? {} : { strict: tool.strict }),
-    input_schema: tool.inputSchema as Tool["input_schema"],
+    input_schema: messagesInputSchema(tool) as Tool["input_schema"],
     ...(nativeDeferredLoading && tool.deferLoading === true
       ? { defer_loading: true }
       : {}),
@@ -1093,11 +1155,9 @@ function toAnthropicRequestMessages(
   nativeDeferredLoading: boolean,
   provider: string,
   continuationScope?: string,
-  uploadedFiles: ReadonlyMap<
-    import("../models/model.ts").ModelDocumentBlock,
-    string
-  > = new Map(),
+  uploadedFiles: ReadonlyMap<ProviderFile, string> = new Map(),
   model?: string,
+  replayUnsignedThinking = false,
 ): BetaMessageParam[] {
   const dynamic = toAnthropicMessages(
     messages,
@@ -1107,6 +1167,7 @@ function toAnthropicRequestMessages(
     continuationScope,
     uploadedFiles,
     model,
+    replayUnsignedThinking,
   )
   if (cacheBreakpoint) markLastModelContentBlockCacheable(dynamic)
   return dynamic

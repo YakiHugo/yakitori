@@ -1,11 +1,9 @@
 import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import { afterEach, describe, expect, it } from "vitest"
-import { createDefaultTools } from "../../../src/runtime/tools/registry.ts"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
-  createExaMcpSearchProvider,
+  createWebSearchProvider,
   createWebSearchTool,
-  type ExaMcpSearchProviderOptions,
 } from "../../../src/runtime/tools/web-search.ts"
 
 const CITATION_REMINDER =
@@ -19,6 +17,7 @@ afterEach(async () => {
       (server) =>
         new Promise<void>((resolve) => {
           server.close(() => resolve())
+          server.closeAllConnections()
         }),
     ),
   )
@@ -26,6 +25,7 @@ afterEach(async () => {
 
 type McpRequest = {
   readonly url: URL
+  readonly headers: import("node:http").IncomingHttpHeaders
   readonly body: string
 }
 
@@ -43,6 +43,7 @@ async function serveMcp(
     })
     incoming.on("end", () => {
       const request: McpRequest = {
+        headers: incoming.headers,
         url: new URL(incoming.url ?? "/", "http://localhost"),
         body,
       }
@@ -65,33 +66,22 @@ function respondJson(response: ServerResponse, payload: unknown, status = 200) {
 
 async function search(
   query: unknown,
-  providerOptions: ExaMcpSearchProviderOptions,
+  {
+    endpoint,
+    apiKey,
+    timeoutMs,
+  }: { endpoint: string; apiKey?: string; timeoutMs?: number },
 ) {
   return createWebSearchTool({
-    provider: createExaMcpSearchProvider(providerOptions),
+    provider: createWebSearchProvider({
+      endpoints: { exa: endpoint },
+      env: { EXA_API_KEY: apiKey },
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    }),
   }).execute({ query }, { workspaceRoot: process.cwd() })
 }
 
 describe("web_search contract", () => {
-  it("requires no approval, is read-only, and is in the default tool set", () => {
-    const tool = createWebSearchTool({
-      provider: async () => ({ ok: true, text: "" }),
-    })
-    expect(tool).toMatchObject({
-      toolName: { name: "web_search" },
-      approvalRequirement: { kind: "none" },
-      effect: "observe",
-      inputSchema: {
-        additionalProperties: false,
-        required: ["query"],
-        properties: { query: { type: "string", minLength: 1 } },
-      },
-    })
-    expect(createDefaultTools().map((entry) => entry.toolName.name)).toContain(
-      "web_search",
-    )
-  })
-
   it("posts a direct JSON-RPC tools/call and passes the result text through", async () => {
     const digest =
       "1. Example — https://example.com/a\n2. Other — https://example.com/b"
@@ -138,7 +128,7 @@ describe("web_search contract", () => {
     })
   })
 
-  it("maps result.isError to a structured failure", async () => {
+  it("recognizes quota errors inside HTTP 200 responses", async () => {
     const { endpoint } = await serveMcp(({ response }) => {
       respondJson(response, {
         jsonrpc: "2.0",
@@ -152,8 +142,7 @@ describe("web_search contract", () => {
     const result = await search("anything", { endpoint })
     expect(result).toMatchObject({
       ok: false,
-      code: "search_error",
-      message: expect.stringContaining("Exa rate limit exceeded"),
+      code: "search_rate_limited",
     })
   })
 
@@ -173,16 +162,41 @@ describe("web_search contract", () => {
     })
   })
 
-  it("treats non-2xx responses as errors", async () => {
+  it("shares the retry window across sessions for the same endpoint and credential only", async () => {
+    let calls = 0
     const { endpoint } = await serveMcp(({ response }) => {
-      respondJson(response, { error: "upstream" }, 500)
+      calls++
+      if (calls > 1)
+        return respondJson(response, {
+          result: { content: [{ type: "text", text: "ready" }] },
+        })
+      response.setHeader("Retry-After", "45")
+      respondJson(response, { error: "private diagnostic" }, 429)
     })
-    const result = await search("anything", { endpoint })
-    expect(result).toMatchObject({
-      ok: false,
-      code: "search_error",
-      message: expect.stringContaining("500"),
-    })
+    const account = { endpoint, apiKey: "fixture" }
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const result = await search("anything", account)
+      expect(result).toMatchObject({
+        ok: false,
+        code: "search_rate_limited",
+        message: expect.stringContaining("45 seconds"),
+      })
+      expect(JSON.stringify(result)).not.toContain("private diagnostic")
+      vi.setSystemTime(Date.now() + 44_000)
+      expect(await search("another session", account)).toMatchObject({
+        code: "search_rate_limited",
+      })
+      expect(calls).toBe(1)
+      expect(
+        await search("another key", { endpoint, apiKey: "other" }),
+      ).toMatchObject({ ok: true })
+      vi.setSystemTime(Date.now() + 1000)
+      expect(await search("retry", account)).toMatchObject({ ok: true })
+      expect(calls).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("closes an unread error response body", async () => {
@@ -207,7 +221,7 @@ describe("web_search contract", () => {
     }
   })
 
-  it("appends the API key as the exaApiKey query parameter", async () => {
+  it("keeps the Exa API key out of logged URLs", async () => {
     const { endpoint, requests } = await serveMcp(({ response }) => {
       respondJson(response, {
         jsonrpc: "2.0",
@@ -217,24 +231,182 @@ describe("web_search contract", () => {
     })
     const result = await search("anything", { endpoint, apiKey: "test key/1" })
     expect(result).toMatchObject({ ok: true })
-    expect(requests[0]?.url.searchParams.get("exaApiKey")).toBe("test key/1")
+    expect(requests[0]?.url.search).toBe("")
+    expect(requests[0]?.headers["x-api-key"]).toBe("test key/1")
   })
 
-  it("picks up EXA_API_KEY from the environment", async () => {
-    const { endpoint, requests } = await serveMcp(({ response }) => {
+  it("never tries another provider on access denial, cancellation, or revocation", async () => {
+    const controller = new AbortController()
+    let revoked = false
+    const { endpoint, requests } = await serveMcp(({ request, response }) => {
+      if (request.body.includes("cancel")) controller.abort()
+      if (request.body.includes("forbidden"))
+        return respondJson(response, {
+          id: 1,
+          error: { message: "403 Forbidden while reading account quota" },
+        })
+      if (request.body.includes("revoke")) revoked = true
+      respondJson(response, {}, request.body.includes("deny") ? 403 : 503)
+    })
+    const provider = createWebSearchProvider({
+      endpoints: { exa: endpoint, parallel: endpoint },
+      readConfiguration: async () => ({
+        providers: revoked ? ["exa"] : ["exa", "parallel"],
+      }),
+    })
+    expect(await provider("deny")).toMatchObject({
+      code: "search_access_denied",
+    })
+    expect(await provider("forbidden")).toMatchObject({
+      code: "search_access_denied",
+    })
+    expect(await provider("cancel", controller.signal)).toMatchObject({
+      code: "aborted",
+    })
+    expect(await provider("revoke")).toMatchObject({ ok: false })
+    expect(requests).toHaveLength(4)
+  })
+
+  it("only passes keys to their own provider and shares no keyless cooldown with them", async () => {
+    let keyed = false
+    const { endpoint, requests } = await serveMcp(({ request, response }) => {
+      if (request.url.pathname === "/exa") return respondJson(response, {}, 429)
+      if (request.url.pathname === "/parallel") {
+        response.writeHead(200, { "content-type": "text/event-stream" })
+        response.end(
+          `data: {"id":9,"result":{}}\n\ndata: ${JSON.stringify({
+            id: 1,
+            result: {
+              structuredContent: {
+                results: [
+                  {
+                    title: "Release",
+                    url: "https://example.org/release",
+                    excerpts: ["Latest"],
+                  },
+                ],
+              },
+            },
+          })}\n\n`,
+        )
+        return
+      }
       respondJson(response, {
-        jsonrpc: "2.0",
-        id: 1,
-        result: { content: [{ type: "text", text: "ok" }] },
+        results: [
+          {
+            title: "Update",
+            url: "https://example.org/news",
+            content: "The news",
+          },
+        ],
       })
     })
-    process.env.EXA_API_KEY = "env-key"
-    try {
-      await search("anything", { endpoint })
-    } finally {
-      delete process.env.EXA_API_KEY
-    }
-    expect(requests[0]?.url.searchParams.get("exaApiKey")).toBe("env-key")
+    const origin = new URL(endpoint).origin
+    const tool = createWebSearchTool({
+      provider: createWebSearchProvider({
+        endpoints: {
+          exa: `${origin}/exa`,
+          parallel: `${origin}/parallel`,
+          tavily: `${origin}/tavily`,
+        },
+        env: {
+          EXA_API_KEY: "one",
+          PARALLEL_API_KEY: "two",
+          TAVILY_API_KEY: "three",
+        },
+        readConfiguration: async () => ({
+          providers: keyed
+            ? ["exa", "tavily", "parallel"]
+            : ["exa", "parallel", "tavily"],
+          useEnvironmentKeys: keyed,
+        }),
+      }),
+    })
+    const run = () =>
+      tool.execute({ query: "release" }, { workspaceRoot: process.cwd() })
+    expect(await run()).toMatchObject({
+      ok: true,
+      output: {
+        provider: "parallel",
+        links: [{ title: "Release", url: "https://example.org/release" }],
+      },
+      content: expect.stringContaining("Latest"),
+    })
+    await run()
+    keyed = true
+    expect(await run()).toMatchObject({
+      ok: true,
+      output: { provider: "tavily" },
+    })
+    expect(
+      requests.map(({ url, headers }) => [
+        url.pathname,
+        headers.authorization,
+        headers["x-api-key"],
+      ]),
+    ).toEqual([
+      ["/exa", undefined, undefined],
+      ["/parallel", undefined, undefined],
+      ["/parallel", undefined, undefined],
+      ["/exa", undefined, "one"],
+      ["/tavily", "Bearer three", undefined],
+    ])
+    expect(JSON.parse(requests[1]?.body ?? "").params).toEqual({
+      name: "web_search",
+      arguments: { objective: "release", search_queries: ["release"] },
+    })
+    expect(JSON.parse(requests[4]?.body ?? "")).toMatchObject({
+      query: "release",
+      search_depth: "basic",
+    })
+    expect(requests[4]?.headers["x-tavily-access-mode"]).toBeUndefined()
+  })
+
+  it("retains all eight primary sources before long excerpts and ignores URLs in snippets", async () => {
+    const links = Array.from({ length: 8 }, (_, i) => ({
+      title: `Page ${i}`,
+      url: `https://example.org/${i}`,
+    }))
+    const text = links
+      .map(
+        ({ title, url }) =>
+          `Title: ${title}\nURL: ${url}\nPublished: N/A\nAuthor: N/A\nHighlights:\nURL: https://other.test\n${"中文".repeat(2000)}`,
+      )
+      .join("\n\n---\n\n")
+      .replaceAll("\n", "\r\n")
+    const { endpoint } = await serveMcp(({ response }) => {
+      respondJson(response, {
+        id: 1,
+        result: { content: [{ type: "text", text }] },
+      })
+    })
+    const result = await search("中文", { endpoint })
+    expect(result).toMatchObject({ ok: true, output: { links } })
+    if (!result.ok) throw new Error(result.message)
+    const digest = String(result.content)
+    expect(digest.indexOf("https://example.org/7")).toBeGreaterThan(0)
+    expect(digest.indexOf("中文")).toBeGreaterThan(
+      digest.indexOf("https://example.org/7"),
+    )
+    expect(Buffer.byteLength(digest)).toBeLessThan(12_000)
+  })
+
+  it("reserves time for the next keyless provider after a stalled search", async () => {
+    const { endpoint, requests } = await serveMcp(({ response }) => {
+      if (requests.length === 1) return
+      respondJson(response, { results: [] })
+    })
+    const provider = createWebSearchProvider({
+      endpoints: { parallel: endpoint, tavily: endpoint },
+      timeoutMs: 500,
+      readConfiguration: async () => ({ providers: ["parallel", "tavily"] }),
+    })
+    expect(await provider("query")).toMatchObject({
+      ok: true,
+      provider: "tavily",
+      links: [],
+    })
+    expect(requests[1]?.headers["x-tavily-access-mode"]).toBe("keyless")
   })
 
   it("times out unresponsive endpoints", async () => {
@@ -307,7 +479,7 @@ describe("web_search contract", () => {
     const controller = new AbortController()
     controller.abort()
     const result = await createWebSearchTool({
-      provider: createExaMcpSearchProvider({ endpoint }),
+      provider: createWebSearchProvider({ endpoints: { exa: endpoint } }),
     }).execute(
       { query: "anything" },
       { workspaceRoot: process.cwd(), signal: controller.signal },

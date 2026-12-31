@@ -3,7 +3,7 @@ export type {
   InteractionRpcResponses,
 } from "../../protocol/rpc-interaction.ts"
 
-import { ElicitResultSchema } from "@modelcontextprotocol/sdk/types.js"
+import { specTypeSchemas } from "@modelcontextprotocol/client"
 import { UserInteractionError } from "../user-interactions.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
 import {
@@ -51,8 +51,10 @@ export const interactionMethods: readonly RpcMethodDefinition[] = [
             INVALID_PARAMS,
             "A requestId and result are required.",
           )
-        const result = ElicitResultSchema.safeParse(params.result)
-        if (!result.success)
+        const result = specTypeSchemas.ElicitResult["~standard"].validate(
+          params.result,
+        )
+        if (result.issues)
           throw new RpcMethodError(
             INVALID_PARAMS,
             "Invalid elicitation response.",
@@ -60,7 +62,7 @@ export const interactionMethods: readonly RpcMethodDefinition[] = [
         service.elicitations.resolve(
           params.sessionId,
           params.requestId,
-          result.data,
+          result.value,
         )
         return { result: {} }
       }

@@ -1,11 +1,14 @@
 import {
   Files,
+  Folder,
+  FolderPlus,
   Maximize2,
   Minimize2,
   PanelRight,
 } from "lucide-react"
 import {
   type CSSProperties,
+  lazy,
   type ReactNode,
   Suspense,
   useEffect,
@@ -42,7 +45,11 @@ import {
   setClientState,
   subscribeClientState,
 } from "../store/client-state-store.ts"
-import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
+import {
+  selectEngineSession,
+  startNewEngineSession,
+  useEngineStore,
+} from "../store/engine-store.ts"
 import {
   useProvidersStore,
   useSessionStore,
@@ -52,11 +59,13 @@ import {
 import { selectCurrentThreadId } from "../store/session-state.ts"
 import {
   selectWorkspacePresentation,
+  settingsWorkspaceId,
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
 import { BrowserPanel } from "./browser-panel.tsx"
 import { ComputerPanel } from "./computer-panel.tsx"
+import { CreateProjectDialog } from "./sidebar-add-project.tsx"
 import {
   type ContextSourceNavigation,
   type ExcerptHighlight,
@@ -82,6 +91,12 @@ import {
   useDeveloperPlugins,
   workspaceTabPresentation,
 } from "./workspace-views.ts"
+
+const ConfigFileEditor = lazy(async () => ({
+  default: (await import("./file-editor.tsx")).ConfigFileEditor,
+}))
+
+type EditableTab = Extract<WorkspaceTab, { kind: "file" | "config" }>
 
 const emptyLauncher: WorkspaceTab = {
   id: "workspace-launcher",
@@ -136,7 +151,7 @@ export function WorkspaceFrame({
   }
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false)
   const presentation = useWorkspaceStore(selectWorkspacePresentation)
-  const { open: workspaceOpen, expanded, activeId } = presentation
+  const { open, expanded, activeId } = presentation
   const setOpen = useWorkspaceStore((state) => state.setOpen)
   const tabs = useWorkspaceStore((state) => state.tabs)
   const apiBase = useSessionStore((state) => state.apiBase)
@@ -151,6 +166,7 @@ export function WorkspaceFrame({
   const sessionThreadIds = useSessionStore((state) => state.sessionThreadIds)
   const externalEngine = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
+  const externalTurnId = useEngineStore((state) => state.view?.activeTurnId)
   const accounts = useProvidersStore((state) => state.accounts)
   const engines = useEngineStore((state) => state.engines)
   const readTargetUsage = useProvidersStore((state) => state.readTargetUsage)
@@ -167,7 +183,7 @@ export function WorkspaceFrame({
         ? engines.some(
             (engine) =>
               engine.id === usageTarget.id &&
-              engine.kind === "acp" &&
+              engine.kind !== "native" &&
               engine.available,
           )
           ? usageTarget
@@ -379,19 +395,10 @@ export function WorkspaceFrame({
   )
   const draftProjectId = useEngineStore((state) => state.draftProjectId)
   const draftCwd = useEngineStore((state) => state.draftCwd)
-  const acceptsMainExcerpts = useEngineStore(
-    (state) =>
-      !state.engineId ||
-      (state.view?.chrome.prompt?.embeddedContext ??
-        state.engines.find((engine) => engine.id === state.engineId)
-          ?.capabilities.prompt?.embeddedContext) === true,
-  )
   const external = externalEngine !== undefined
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
-  const open = workspaceOpen && !settingsOpen
-  const toggleWorkspace = useEffectEvent(() => setOpen(!open))
   const selectedSession = useSessionStore((state) => state.selectedSession)
   const projects = useSidebarStore((state) => state.projects)
   const currentProject = useSidebarStore((state) => state.currentProject)
@@ -410,7 +417,10 @@ export function WorkspaceFrame({
     ? (externalSessionId ??
       `engine-draft:${externalEngine}:${draftProjectId ?? ""}`)
     : nativeSessionId
-  const workspaceSessionId = external ? sessionId : nativeThreadId
+  const conversationWorkspaceId = external ? sessionId : nativeThreadId
+  const workspaceSessionId = settingsOpen
+    ? settingsWorkspaceId
+    : conversationWorkspaceId
   const isActiveTab = (tab: WorkspaceTab) =>
     open && tab.workspaceSessionId === workspaceSessionId && activeId === tab.id
   const visibleTabs = tabs.filter(
@@ -418,18 +428,22 @@ export function WorkspaceFrame({
       tab.workspaceSessionId === workspaceSessionId &&
       (!external || tab.kind !== "goal"),
   )
+  const toggleWorkspace = useEffectEvent(() => {
+    if (!settingsOpen || visibleTabs.length > 0) setOpen(!open)
+  })
   const activeGoal = visibleTabs.find(
     (tab) => open && tab.kind === "goal" && tab.id === activeId,
   )
   const contentTabs = tabs.filter((tab) => tab.kind !== "launcher")
   const newTab = visibleTabs.find((tab) => tab.kind === "launcher")
-  const launcher =
-    newTab ?? (activeId === undefined ? emptyLauncher : undefined)
+  const launcher = settingsOpen
+    ? undefined
+    : (newTab ?? (activeId === undefined ? emptyLauncher : undefined))
   const selectedTabId = activeId ?? launcher?.id ?? emptyLauncher.id
   const sessionIdForTab = (tab: WorkspaceTab) => {
     const owner = tab.workspaceSessionId
     if (owner === undefined) return undefined
-    if (owner === workspaceSessionId) return sessionId
+    if (owner === conversationWorkspaceId) return sessionId
     return (
       Object.entries(sessionThreadIds).find(
         ([, threadId]) => threadId === owner,
@@ -465,7 +479,7 @@ export function WorkspaceFrame({
   const launcherInput = useRef<HTMLInputElement>(null)
   const [shellWidth, setShellWidth] = useState(() => window.innerWidth)
   const [sidebarWidth, setSidebarWidth] = useState(275)
-  const sidebarOverlay = sidebarIsDrawer(shellWidth, workspaceOpen && !expanded)
+  const sidebarOverlay = sidebarIsDrawer(shellWidth, open && !expanded)
   const sidebarOpen = sidebarOverlay ? sidebarDrawerOpen : dockedSidebarOpen
   const setSidebarOpen = sidebarOverlay
     ? setSidebarDrawerOpen
@@ -473,7 +487,8 @@ export function WorkspaceFrame({
   const workspaceOverlay = shellWidth < workspaceDockMinWidth
   const available = Math.max(
     1,
-    shellWidth - (sidebarOpen && !sidebarOverlay ? sidebarWidth : 0),
+    shellWidth -
+      (!settingsOpen && sidebarOpen && !sidebarOverlay ? sidebarWidth : 0),
   )
   const [widthRatio, setWidthRatio] = useState<number | undefined>(
     readSavedWorkspaceSplit,
@@ -497,13 +512,13 @@ export function WorkspaceFrame({
     if (minimumWidth === maximumWidth) return
     setWidthRatio(Math.min(maximumWidth, Math.max(minimumWidth, value)) / available)
   }
-  const [closingFiles, setClosingFiles] = useState<
-    readonly Extract<WorkspaceTab, { kind: "file" }>[]
-  >([])
+  const [closingFiles, setClosingFiles] = useState<readonly EditableTab[]>([])
   const closingFile = closingFiles.find((entry) =>
     visibleTabs.some((tab) => tab.id === entry.id),
   )
   const [resizing, setResizing] = useState(false)
+  const [sidebarResizing, setSidebarResizing] = useState(false)
+  const [creatingProject, setCreatingProject] = useState(false)
   const nativeCwd =
     nativeSessionId === undefined
       ? projects.find((project) => project.id === currentProject)?.roots[0]
@@ -544,7 +559,12 @@ export function WorkspaceFrame({
   const focusSelectedTab = () => {
     const workspace = selectWorkspacePresentation(useWorkspaceStore.getState())
     if (!workspace.open) {
-      workspaceToggle.current?.focus()
+      const trigger = settingsOpen
+        ? shell.current?.querySelector<HTMLElement>(
+            ".settings-page [aria-controls=workspace-panel]",
+          )
+        : workspaceToggle.current
+      trigger?.focus({ preventScroll: true })
       return
     }
     document
@@ -567,7 +587,7 @@ export function WorkspaceFrame({
       workspaceToggle.current?.focus()
       return
     }
-    if (tab.kind === "file" && tab.dirty) {
+    if ((tab.kind === "file" || tab.kind === "config") && tab.dirty) {
       setClosingFiles([tab])
       return
     }
@@ -588,10 +608,11 @@ export function WorkspaceFrame({
   const requestCloseOthers = (keep: WorkspaceTab) => {
     const others = visibleTabs.filter((tab) => tab.id !== keep.id)
     if (others.length === 0) return
-    const dirty: Extract<WorkspaceTab, { kind: "file" }>[] = []
+    const dirty: EditableTab[] = []
     const clean: WorkspaceTab[] = []
     for (const tab of others) {
-      if (tab.kind === "file" && tab.dirty) dirty.push(tab)
+      if ((tab.kind === "file" || tab.kind === "config") && tab.dirty)
+        dirty.push(tab)
       else clean.push(tab)
     }
     flushSync(() => {
@@ -691,15 +712,12 @@ export function WorkspaceFrame({
   useLayoutEffect(() => {
     const element = shell.current
     if (!element) return
-    const sidebar = element.querySelector(".sidebar-frame")
     const update = () => {
       const bounds = element.getBoundingClientRect()
       if (bounds.width > 0) setShellWidth(bounds.width)
-      setSidebarWidth(sidebar?.getBoundingClientRect().width ?? 0)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)
-    if (sidebar) observer.observe(sidebar)
     update()
     return () => observer.disconnect()
   }, [])
@@ -733,10 +751,11 @@ export function WorkspaceFrame({
   }, [])
   useEffect(() => {
     return window.yakitoriDesktop?.browser?.onShortcut((action) => {
+      if (action === "toggle-workspace") return toggleWorkspace()
       if (useUiOverlayStore.getState().settingsSection !== undefined) return
+      if (action === "search-sessions") return
       if (action === "open-files" && !plugins) return
-      if (action === "toggle-workspace") toggleWorkspace()
-      else if (action === "new-side-chat") openSideEvent()
+      if (action === "new-side-chat") openSideEvent()
       else
         addTab(
           action === "new-browser"
@@ -754,7 +773,13 @@ export function WorkspaceFrame({
       document.querySelector("[popover]:popover-open")
     )
       return
-    if (sidebarOverlay && sidebarDrawerOpen) {
+    if (settingsOpen) {
+      if (document.querySelector("[role=listbox], [role=menu]")) return
+      event.preventDefault()
+      const config = visibleTabs.find(isActiveTab)
+      if (config) requestClose(config)
+      else useUiOverlayStore.getState().closeSettings()
+    } else if (sidebarOverlay && sidebarDrawerOpen) {
       event.preventDefault()
       setSidebarDrawerOpen(false)
       sidebarToggle.current?.focus()
@@ -771,7 +796,6 @@ export function WorkspaceFrame({
     const keydown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        useUiOverlayStore.getState().settingsSection !== undefined ||
         document.querySelector("dialog[open]") ||
         event.isComposing
       )
@@ -780,12 +804,15 @@ export function WorkspaceFrame({
         (event.metaKey || event.ctrlKey) &&
         event.shiftKey &&
         !event.altKey &&
-        event.key.toLowerCase() === "b" &&
-        !event.isComposing &&
-        !document.querySelector("dialog[open]")
+        event.key.toLowerCase() === "b"
       ) {
         event.preventDefault()
         toggleWorkspace()
+        return
+      }
+      if (useUiOverlayStore.getState().settingsSection !== undefined) {
+        dismissTopLayer(event)
+        return
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey) {
         const key = event.key.toLowerCase()
@@ -812,6 +839,8 @@ export function WorkspaceFrame({
     <div
       className="window-shell"
       data-sidebar-overlay={sidebarOverlay}
+      data-sidebar-resizing={sidebarResizing}
+      data-workspace-resizing={resizing}
       style={
         {
           "--main-conversation-min-width": `${mainConversationMinWidth}px`,
@@ -870,15 +899,19 @@ export function WorkspaceFrame({
           </>
         }
         workspaceToolbar={
-          !settingsOpen && (
+          (!settingsOpen || visibleTabs.length > 0) && (
             <div
               className="workspace-header"
               data-open={open}
               data-expanded={open && expanded}
               data-overlay={workspaceOverlay}
             >
-              {open && (
-                <>
+              <div
+                className="workspace-header-collapsible"
+                aria-hidden={!open}
+                inert={!open}
+              >
+                <div className="workspace-header-track">
                   <WorkspaceTabStrip
                     sideChats={history.chats}
                     onManageChat={history.manage}
@@ -893,11 +926,15 @@ export function WorkspaceFrame({
                     }}
                     onClose={requestClose}
                     onCloseOthers={requestCloseOthers}
-                    onNewTab={() => {
-                      if (launcher !== emptyLauncher)
-                        flushSync(() => addTab("launcher"))
-                      launcherInput.current?.focus()
-                    }}
+                    onNewTab={
+                      settingsOpen
+                        ? undefined
+                        : () => {
+                            if (launcher !== emptyLauncher)
+                              flushSync(() => addTab("launcher"))
+                            launcherInput.current?.focus()
+                          }
+                    }
                   />
                   <button
                     type="button"
@@ -910,7 +947,9 @@ export function WorkspaceFrame({
                     title={
                       expanded
                         ? t("Restore split")
-                        : t("Fill view with content · Option-click for Chat")
+                        : settingsOpen
+                          ? t("Expand workspace")
+                          : t("Fill view with content · Option-click for Chat")
                     }
                     onClick={(event) => {
                       if (event.altKey) {
@@ -925,22 +964,24 @@ export function WorkspaceFrame({
                       <Maximize2 size={15} />
                     )}
                   </button>
-                </>
-              )}
-              <button
-                ref={workspaceToggle}
-                type="button"
-                className="sidebar-icon workspace-toggle"
-                aria-label={open ? t("Hide workspace") : t("Show workspace")}
-                aria-expanded={open}
-                aria-controls="workspace-panel"
-                title={
-                  open ? t("Hide workspace (⌘⇧B)") : t("Show workspace (⌘⇧B)")
-                }
-                onClick={() => setOpen(!open)}
-              >
-                <PanelRight size={16} />
-              </button>
+                </div>
+              </div>
+              <span className="workspace-toggle-slot">
+                <button
+                  ref={workspaceToggle}
+                  type="button"
+                  className="sidebar-icon workspace-toggle"
+                  aria-label={open ? t("Hide workspace") : t("Show workspace")}
+                  aria-expanded={open}
+                  aria-controls="workspace-panel"
+                  title={
+                    open ? t("Hide workspace (⌘⇧B)") : t("Show workspace (⌘⇧B)")
+                  }
+                  onClick={() => setOpen(!open)}
+                >
+                  <PanelRight size={16} />
+                </button>
+              </span>
             </div>
           )
         }
@@ -952,13 +993,15 @@ export function WorkspaceFrame({
         data-main-hidden={!mainVisible}
         data-workspace-open={open}
         data-workspace-expanded={open && expanded}
-        data-workspace-docked={workspaceOpen && !expanded && !workspaceOverlay}
+        data-workspace-docked={open && !expanded && !workspaceOverlay}
       >
         <SidebarFrame
           open={sidebarOpen}
           setOpen={setSidebarOpen}
           usageTarget={usageTarget}
           updateSlot={setUpdateSlot}
+          onWidthChange={setSidebarWidth}
+          onResizingChange={setSidebarResizing}
         />
         <div className="workspace-main">{children}</div>
         <aside
@@ -973,7 +1016,7 @@ export function WorkspaceFrame({
           data-overlay={workspaceOverlay}
         >
           <hr
-            tabIndex={0}
+            tabIndex={open ? 0 : -1}
             aria-label={t("Workspace width")}
             aria-orientation="vertical"
             aria-valuemin={minimumWidth}
@@ -1004,12 +1047,14 @@ export function WorkspaceFrame({
             }}
             onLostPointerCapture={() => setResizing(false)}
           />
-          {history.error && open && (
-            <p role="alert" className="px-4 py-2 text-xs text-destructive">
-              {history.error}
-            </p>
-          )}
-          <div className="workspace-body">
+          <div className="workspace-clip">
+            <div className="workspace-inner">
+              {history.error && open && !settingsOpen && (
+                <p role="alert" className="px-4 py-2 text-xs text-destructive">
+                  {history.error}
+                </p>
+              )}
+              <div className="workspace-body">
             {contentTabs.map((tab) => (
               <div
                 key={`${apiBase}:${tab.id}`}
@@ -1024,7 +1069,7 @@ export function WorkspaceFrame({
                   !external && isActiveTab(tab) && (
                     <GoalPanel mode={tab.mode} revision={tab.revision} />
                   )
-                ) : tab.workspaceSessionId !== workspaceSessionId &&
+                ) : tab.workspaceSessionId !== conversationWorkspaceId &&
                 (tab.kind === "changes" ||
                   tab.kind === "files" ||
                   tab.kind === "computer") ? null : tab.kind === "agents" ? (
@@ -1038,7 +1083,15 @@ export function WorkspaceFrame({
                     }
                   />
                 ) : tab.kind === "computer" ? (
-                  <ComputerPanel apiBase={apiBase} active={isActiveTab(tab)} />
+                  <ComputerPanel
+                    apiBase={apiBase}
+                    active={isActiveTab(tab)}
+                    tabId={tab.id}
+                    activeTurnId={external ? externalTurnId : nativeActiveTurnId}
+                    {...(external && {
+                      externalSession: externalSessionId ?? null,
+                    })}
+                  />
                 ) : tab.kind === "chat" ? (
                   <SideChatPanel
                     tab={tab}
@@ -1090,13 +1143,7 @@ export function WorkspaceFrame({
                           undefined,
                           sideOrigin(),
                         )
-                      else if (acceptsMainExcerpts) addToMain(excerpt)
-                      else
-                        useEngineStore.setState({
-                          error: t(
-                            "This engine accepts selected text in side chats.",
-                          ),
-                        })
+                      else addToMain(excerpt)
                     }}
                   />
                 ) : tab.kind === "skill" ? (
@@ -1112,8 +1159,20 @@ export function WorkspaceFrame({
                       ? { skillProjectId: tab.projectId }
                       : {})}
                   />
+                ) : tab.kind === "config" ? (
+                  <Suspense fallback={null}>
+                    <ConfigFileEditor
+                      apiBase={apiBase}
+                      cwd={tab.cwd}
+                      projectId={tab.projectId}
+                      onDirtyChange={(dirty) =>
+                        useWorkspaceStore.getState().setFileDirty(tab.id, dirty)
+                      }
+                    />
+                  </Suspense>
                 ) : tab.kind === "file" ? (
                   <WorkspaceFilePreview
+                    active={isActiveTab(tab)}
                     cwd={tab.cwd}
                     path={tab.path}
                     apiBase={apiBase}
@@ -1133,14 +1192,14 @@ export function WorkspaceFrame({
                     ) : null}
                     {tab.kind === "files" ? (
                       <plugins.files.Panel
-                        key={workspaceSessionId}
+                        key={conversationWorkspaceId}
                         cwd={cwd}
                         apiBase={apiBase}
                         onOpenFile={(path) => openFile(path, cwd)}
                       />
                     ) : (
                       <plugins.changes.Panel
-                        key={workspaceSessionId}
+                        key={conversationWorkspaceId}
                         cwd={cwd}
                         apiBase={apiBase}
                         active={isActiveTab(tab)}
@@ -1150,15 +1209,41 @@ export function WorkspaceFrame({
                   </Suspense>
                 ) : (
                   <div className="workspace-empty">
-                    <Files size={28} strokeWidth={1.25} />
-                    <strong>
-                      {t("Your workspace, alongside your conversation")}
-                    </strong>
-                    <p>
-                      {t(
-                        "Select a project or open a conversation to browse files and review changes.",
-                      )}
-                    </p>
+                    <Files size={24} strokeWidth={1.25} aria-hidden="true" />
+                    <strong>{t("No project selected")}</strong>
+                    {sourceSessionId === undefined ? (
+                      <div className="workspace-empty-actions">
+                        {projects.slice(0, 4).map((project) => (
+                          <button
+                            key={project.id}
+                            type="button"
+                            className="workspace-empty-action"
+                            onClick={() => {
+                              useSidebarStore.setState({
+                                currentProject: project.id,
+                              })
+                              if (external)
+                                startNewEngineSession({ projectId: project.id })
+                            }}
+                          >
+                            <Folder size={13} aria-hidden="true" />
+                            <span>{project.name}</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="workspace-empty-action"
+                          onClick={() => setCreatingProject(true)}
+                        >
+                          <FolderPlus size={13} aria-hidden="true" />
+                          <span>{t("Add project")}</span>
+                        </button>
+                      </div>
+                    ) : null}
+                    <CreateProjectDialog
+                      open={creatingProject}
+                      onClose={() => setCreatingProject(false)}
+                    />
                   </div>
                 )}
               </div>
@@ -1219,6 +1304,8 @@ export function WorkspaceFrame({
                 </Suspense>
               </aside>
             ) : null}
+              </div>
+            </div>
           </div>
         </aside>
         {closingFile ? (
@@ -1244,12 +1331,8 @@ export function WorkspaceFrame({
         ) : null}
         <ExcerptSourceLayer
           items={[
-            ...(external
-              ? acceptsMainExcerpts
-                ? (externalDraftExcerpts ?? [])
-                : []
-              : excerpts
-            ).map((excerpt, index) => ({
+            ...(external ? (externalDraftExcerpts ?? []) : excerpts).map(
+              (excerpt, index) => ({
               excerpt,
               number: index + 1,
               ownerId: external
@@ -1279,7 +1362,6 @@ export function WorkspaceFrame({
           ]}
         />
         <SelectionActions
-          canAddToMain={acceptsMainExcerpts}
           key={`${apiBase}:${selectionRevision}:${open}:${activeId}`}
           onAddToConversation={(excerpt, sideChatId) => {
             const app = useSessionStore.getState()

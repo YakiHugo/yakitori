@@ -15,7 +15,6 @@ import {
   usePreferencesStore,
 } from "../../src/gui/store/preferences-store.ts"
 import {
-  useProvidersStore,
   useSessionStore,
   useSidebarStore,
 } from "../../src/gui/store/renderer-stores.ts"
@@ -23,9 +22,11 @@ import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   ApiProject,
   ApiSessionSummary,
-  ApiSubscriptionSummary,
 } from "../../src/server/protocol.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import {
+  setTestRendererState,
+  sidebarFixture,
+} from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 function project(
@@ -68,148 +69,14 @@ afterEach(() => {
 })
 
 describe("sidebar", () => {
-  it("shows current subscription states without restarting an in-flight refresh", async () => {
-    const loadSubscriptions = vi.fn().mockResolvedValue(undefined)
-    const subscriptions = [
-      {
-        provider: "codex",
-        displayName: "Codex",
-        availability: "available",
-        credentialKind: "oauth",
-        plan: "pro",
-        usage: {
-          status: "available",
-          buckets: [
-            {
-              name: "Codex · 5-hour limit",
-              usedPercent: 42,
-              resetsAt: Date.now() + 3_600_000,
-            },
-          ],
-        },
-      },
-      {
-        provider: "grok",
-        displayName: "Grok",
-        availability: "available",
-        credentialKind: "oauth",
-        usage: { status: "unavailable" },
-      },
-      {
-        provider: "kimi-code",
-        displayName: "Kimi",
-        availability: "requires_login",
-        usage: { status: "unavailable" },
-      },
-    ] as const satisfies readonly ApiSubscriptionSummary[]
-    useProvidersStore.setState({
-      subscriptionTargets: {
-        providerIds: ["codex", "grok", "kimi-code"],
-        engineIds: [],
-      },
-      usageByTarget: {
-        "account:codex": {
-          subscription: subscriptions[0],
-          loading: false,
-          updatedAt: Date.now(),
-        },
-        "account:grok": {
-          subscription: subscriptions[1],
-          loading: true,
-          updatedAt: Date.now(),
-        },
-        "account:kimi-code": {
-          subscription: subscriptions[2],
-          loading: false,
-          updatedAt: Date.now(),
-        },
-      },
-      loadSubscriptions,
-    })
-    const user = userEvent.setup()
-    render(<App />)
-
-    await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("button", { name: "Subscriptions" }))
-
-    expect(
-      screen.getByRole("region", { name: "Subscription settings" }),
-    ).toBeDefined()
-    expect(screen.getByText("Pro plan")).toBeDefined()
-    expect(screen.getByText("58% remaining")).toBeDefined()
-    expect(
-      screen.getByRole("progressbar", {
-        name: "Codex · 5-hour limit: 58% remaining",
-      }),
-    ).toBeDefined()
-    expect(
-      screen.getByText(
-        "This provider does not currently expose subscription limits here.",
-      ),
-    ).toBeDefined()
-    expect(
-      screen.getByText(
-        "Sign in or configure this provider to view its subscription status.",
-      ),
-    ).toBeDefined()
-    const codexCard = screen
-      .getByRole("heading", { name: "Codex" })
-      .closest("section")
-    const grokCard = screen
-      .getByRole("heading", { name: "Grok" })
-      .closest("section")
-    expect(codexCard?.getAttribute("aria-busy")).toBe("false")
-    expect(grokCard?.getAttribute("aria-busy")).toBe("true")
-    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull()
-    expect(loadSubscriptions).not.toHaveBeenCalled()
-  })
-
-  it("does not present an API key connection as a subscription account", async () => {
-    const loadSubscriptions = vi.fn().mockResolvedValue(undefined)
-    const kimi: ApiSubscriptionSummary = {
-      provider: "kimi-code",
-      displayName: "Kimi",
-      availability: "available",
-      credentialKind: "api_key",
-      usage: { status: "unavailable", reason: "not_supported" },
-    }
-    useProvidersStore.setState({
-      subscriptionTargets: {
-        providerIds: ["codex", "grok", "kimi-code"],
-        engineIds: [],
-      },
-      usageByTarget: {
-        "account:codex": { loading: false },
-        "account:grok": { loading: false },
-        "account:kimi-code": { subscription: kimi, loading: false },
-      },
-      loadSubscriptions,
-    })
-    const user = userEvent.setup()
-    render(<App />)
-
-    await user.click(screen.getByRole("button", { name: "Settings" }))
-    await user.click(screen.getByRole("button", { name: "Subscriptions" }))
-
-    const kimiCard = screen
-      .getByRole("heading", { name: "Kimi" })
-      .closest("section") as HTMLElement
-    expect(within(kimiCard).getByText("API key connection")).toBeDefined()
-    expect(
-      within(kimiCard).getByText(
-        "Balance and usage reporting is not supported for this connection.",
-      ),
-    ).toBeDefined()
-  })
-
   it("confirms before deleting a session", async () => {
     const deleteSession = vi.fn().mockResolvedValue(undefined)
     setTestRendererState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
-      sessionsByProject: {
+      ...sidebarFixture({
         project_1: { sessions: [session("session_1", "fix the thing")] },
-      },
+      }),
       deleteSession,
     })
     const user = userEvent.setup()
@@ -237,7 +104,7 @@ describe("sidebar", () => {
     setTestRendererState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
-      sessionsByProject: {
+      ...sidebarFixture({
         project_1: {
           sessions: [
             session("idle", "Idle"),
@@ -256,7 +123,7 @@ describe("sidebar", () => {
             session("draft", "Draft"),
           ],
         },
-      },
+      }),
       deleteSession,
       changeSidebar,
     })
@@ -331,11 +198,11 @@ it("moves a conversation through a keyboard-accessible section submenu", async (
     projects: [project("project_1", "yakitori")],
     currentProject: "project_1",
     sidebar: { sections: [{ id: "section_work", name: "Work" }], entries: {} },
-    sessionsByProject: {
+    ...sidebarFixture({
       project_1: { sessions: [session("session_1", "My conversation")] },
       "sidebar:section:pinned": { sessions: [] },
       "sidebar:section:section_work": { sessions: [] },
-    },
+    }),
     changeSidebar,
   })
   const user = userEvent.setup()
@@ -377,10 +244,15 @@ it("selecting a source folder waits for explicit creation and preserves the chos
     const dialog = within(
       screen.getByRole("dialog", { name: "Create project" }),
     )
+    const submit = dialog.getByRole("button", {
+      name: "Create project",
+    }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
     await user.type(
       dialog.getByRole("textbox", { name: "Project name" }),
       "My app",
     )
+    expect(submit.disabled).toBe(false)
     await user.click(
       dialog.getByRole("button", {
         name: "Add a folder Yakitori can read and edit",
@@ -400,13 +272,7 @@ it("selecting a source folder waits for explicit creation and preserves the chos
     await user.click(
       dialog.getByRole("button", { name: "Remove source folder" }),
     )
-    expect(
-      (
-        dialog.getByRole("button", {
-          name: "Create project",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true)
+    expect(submit.disabled).toBe(false)
     await user.click(
       dialog.getByRole("button", {
         name: "Add a folder Yakitori can read and edit",

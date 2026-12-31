@@ -20,12 +20,10 @@ import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 
 export function SelectionActions({
   sourceRoot,
-  canAddToMain = true,
   onAddToConversation,
   onAskInSideChat,
 }: Readonly<{
   sourceRoot?: { readonly current: HTMLElement | null }
-  canAddToMain?: boolean
   onAddToConversation(excerpt: ContextExcerpt, sideChatId?: string): void
   onAskInSideChat?(excerpt: ContextExcerpt, sideChatId?: string): void
 }>) {
@@ -206,7 +204,6 @@ export function SelectionActions({
     setCaptured(undefined)
   }
 
-  const canAdd = !!captured?.sideChatId || canAddToMain
   return (
     <>
       {captured
@@ -219,17 +216,15 @@ export function SelectionActions({
               aria-label={t("Selected text actions")}
               onPointerDown={(event) => event.preventDefault()}
             >
-              {canAdd && (
-                <button
-                  type="button"
-                  onClick={() => actOnSelection("conversation")}
-                >
-                  {t("Add to chat")}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => actOnSelection("conversation")}
+              >
+                {t("Add to chat")}
+              </button>
               {onAskInSideChat === undefined ? null : (
                 <>
-                  {canAdd && <span className="selection-actions-divider" />}
+                  <span className="selection-actions-divider" />
                   <button type="button" onClick={() => actOnSelection("side")}>
                     {t("Ask in side chat")}
                   </button>

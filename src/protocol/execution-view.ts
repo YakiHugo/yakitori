@@ -58,6 +58,7 @@ export type ExecutionEntry =
       requestId: string
       sourceSessionId?: string
       steered?: boolean
+      turnId?: string
       text: string
       at: string
     }>
@@ -69,6 +70,9 @@ export type ExecutionEntry =
       readonly requestId?: string
       readonly questionId?: string
       readonly steered?: boolean
+      // An input admitted during a turn belongs among its items. The request
+      // ID still identifies the submission, not the turn that consumed it.
+      readonly turnId?: string
       readonly text: string
       readonly content: InputDraft
       readonly at: string
@@ -110,6 +114,7 @@ export type ExecutionEntry =
       readonly toolCallId: string
       readonly turnId: string
       readonly execution: ToolExecutionItem
+      readonly title?: string
       readonly state: string
       readonly output?: unknown
       readonly locations?: readonly Readonly<{ path: string; line?: number }>[]
@@ -190,6 +195,8 @@ export type ActiveModelRetry = Readonly<{
 
 export type TurnTiming = Readonly<{
   inputId?: string
+  /** Completion event in the external session's observed history. */
+  completionSeq?: number
   startedAt?: string
   completedAt?: string
   outcome?: TurnOutcome

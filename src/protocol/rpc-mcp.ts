@@ -8,7 +8,8 @@ export type McpRpcParams = {
   "mcp/discover": ServerParams
   "mcp/login": ServerParams & Readonly<{ expectedUrl?: string }>
   "mcp/logout": ServerParams
-  "mcp/reconnect": ServerParams
+  "mcp/reconnect": Readonly<{ name: string; sessionId: string }>
+  "mcp/check": ServerParams
 }
 
 export type McpRpcResponses = {
@@ -17,4 +18,5 @@ export type McpRpcResponses = {
   "mcp/login": { authorizationUrl: string }
   "mcp/logout": Record<string, never>
   "mcp/reconnect": Record<string, never>
+  "mcp/check": Record<string, never>
 }

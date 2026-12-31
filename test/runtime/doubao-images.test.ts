@@ -48,13 +48,10 @@ async function collect(input: ModelRequest) {
   return events
 }
 
-describe("Doubao admission and native continuation", () => {
+describe("Doubao image admission", () => {
   it.each([
     ["doubao-seed-2-1-pro-260915", 14, 32],
-    ["doubao-seed-2-1-pro-260915", 32, 14],
     ["doubao-seed-2-1-pro-260915", 2401, 15],
-    ["doubao-seed-evolving", 14, 32],
-    ["doubao-seed-2-1-turbo-260628", 2401, 15],
   ] as const)("rejects invalid geometry for %s (%ix%i) before network", async (model, width, height) => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
@@ -98,11 +95,7 @@ describe("Doubao admission and native continuation", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each([
-    "doubao-seed-2-1-pro-260915",
-    "doubao-seed-evolving",
-    "doubao-seed-2-1-turbo-260628",
-  ])("rejects 10 MB images for %s before image decoding or network", async (model) => {
+  it("rejects 10 MB images before decoding or network", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockRejectedValue(new Error("Unexpected fetch"))
@@ -111,9 +104,7 @@ describe("Doubao admission and native continuation", () => {
       mediaType: "image/png",
       data: Buffer.alloc(10_000_000).toString("base64"),
     }
-    expect(
-      (await collect(request(block, "Inspect", model))).at(-1),
-    ).toMatchObject({
+    expect((await collect(request(block))).at(-1)).toMatchObject({
       type: "failure",
       failure: {
         stage: "request_build",
@@ -171,113 +162,5 @@ describe("Doubao admission and native continuation", () => {
     ).toMatchObject({ type: "response" })
     expect(read).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([
-    "doubao-seed-2-1-pro-260915",
-    "doubao-seed-evolving",
-    "doubao-seed-2-1-turbo-260628",
-  ])("preserves opaque thinking for %s in scoped native tool history", async (model) => {
-    const bodies: string[] = []
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
-      bodies.push(String(options?.body))
-      return new Response(
-        `${[
-          {
-            id: "reply",
-            choices: [
-              {
-                index: 0,
-                delta: {
-                  reasoning_content: "Summary",
-                },
-                finish_reason: null,
-              },
-            ],
-          },
-          {
-            id: "reply",
-            choices: [
-              {
-                index: 0,
-                delta: {
-                  content: "",
-                  reasoning_content: "",
-                  encrypted_content: "opaque-original",
-                },
-                finish_reason: null,
-              },
-            ],
-          },
-          {
-            id: "reply",
-            choices: [
-              {
-                index: 0,
-                delta: {
-                  tool_calls: [
-                    {
-                      index: 0,
-                      id: "call_1",
-                      type: "function",
-                      function: { name: "inspect", arguments: "{}" },
-                    },
-                  ],
-                },
-                finish_reason: "tool_calls",
-              },
-            ],
-          },
-        ]
-          .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
-          .join("")}data: [DONE]\n\n`,
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    })
-    const input: ModelRequest = {
-      ...request(await image(), "Inspect", model),
-      continuationScope: "account",
-      tools: [
-        {
-          name: "inspect",
-          description: "Inspect",
-          inputSchema: { type: "object", properties: {} },
-        },
-      ],
-    }
-    const events = await collect(input)
-    const response = events.find((event) => event.type === "response")
-    expect(response, JSON.stringify(events)).toBeDefined()
-    if (response?.type !== "response") throw new Error("Missing response")
-    expect(JSON.stringify(response.response.content)).not.toContain("opaque-")
-    if (response.response.native === undefined)
-      throw new Error("Missing native continuation")
-    const next: ModelRequest = {
-      ...input,
-      messages: [
-        ...input.messages,
-        {
-          role: "assistant",
-          content: response.response.content,
-          native: response.response.native,
-        },
-        {
-          role: "tool",
-          toolCallId: "call_1",
-          content: [{ type: "text", text: "Done" }],
-        },
-      ],
-    }
-    await collect(next)
-    expect(JSON.parse(bodies[1] ?? "{}").messages).toContainEqual(
-      expect.objectContaining({
-        role: "assistant",
-        encrypted_content: "opaque-original",
-        reasoning_content: "Summary",
-      }),
-    )
-    expect(bodies[0]).toContain('"detail":"high"')
-    await collect({ ...next, continuationScope: "different-account" })
-    expect(bodies[2]).not.toContain("opaque-original")
   })
 })

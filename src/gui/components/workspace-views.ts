@@ -54,7 +54,7 @@ export function useDeveloperPlugins() {
 export const workspaceViews = {
   ...developerPlugins,
   browser: { label: "Browser", icon: Globe },
-  computer: { label: "Computer", icon: Monitor, nativeOnly: true },
+  computer: { label: "Computer", icon: Monitor },
   chat: { label: "Side chat", icon: MessageCirclePlus },
   agents: { label: "Subagents", icon: Users, nativeOnly: true },
 } satisfies Record<
@@ -71,6 +71,14 @@ export function workspaceTabPresentation(tab: WorkspaceTab, t: Translate) {
   if (tab.kind === "goal") return { label: t("Goal"), icon: Target }
   if (tab.kind === "skill")
     return { label: tab.name, icon: BookOpen, title: tab.path }
+  if (tab.kind === "config")
+    return {
+      label: tab.cwd
+        ? `${tab.cwd.split("/").at(-1)}/config.toml`
+        : "config.toml",
+      icon: FileText,
+      title: tab.cwd ?? t("User configuration"),
+    }
   if (tab.kind === "file")
     return {
       label: tab.path.split("/").at(-1) ?? tab.path,

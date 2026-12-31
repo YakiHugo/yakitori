@@ -28,6 +28,7 @@ import type {
 } from "../input-recovery-memory.ts"
 import type { SessionStream } from "../lib/rpc-client.ts"
 import { getClientState } from "./client-state-store.ts"
+import type { VisualizationSelection } from "../visualization-selection.ts"
 import { createSessionStreamCache } from "./session-stream-cache.ts"
 
 export const createDraftThreadId = (): string => `draft_${crypto.randomUUID()}`
@@ -125,6 +126,7 @@ export type SessionStoreActions = {
     // "queue" skips steering: the input joins the durable pending queue and
     // dispatches as the next Turn when the Session goes idle.
     mode?: "auto" | "queue",
+    visualization?: VisualizationSelection,
   ): Promise<void>
   cancelTurn(turnId: string): Promise<void>
   dismissQuestions(toolCallId: string): void

@@ -130,6 +130,10 @@ it("replays one parallel call batch after streamed results interleave and the Se
         providerResponseId: "response_one",
         providerRequestId: "request_one",
         rawStopReason: "tool_use",
+        timing: {
+          durationMs: expect.any(Number),
+          firstOutputMs: expect.any(Number),
+        },
         usage: { inputTokens: 7 },
       },
     })

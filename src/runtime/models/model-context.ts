@@ -1,18 +1,7 @@
-import type {
-  ModelContextSettings,
-  ResponseItemEnvelope,
-} from "../../core/rollout.ts"
-import type { JsonObject, WorldStateFragment } from "../../kernel/events.ts"
+import type { ResponseItemEnvelope } from "../../core/rollout.ts"
+import type { WorldStateFragment } from "../../kernel/events.ts"
 import type { ModelMessage, ModelUserContentBlock } from "./model.ts"
 import { estimateImageTokens } from "./model-request-budget.ts"
-
-export type ForkedModelContext = Readonly<{
-  sourceSessionId: string
-  messages: readonly ModelMessage[]
-  worldState?: JsonObject
-  previousModel?: ModelContextSettings
-  activeContextTokens?: number
-}>
 
 export function createCompactionReplacementHistory(input: {
   readonly summary: string
@@ -71,6 +60,19 @@ export function retainCompactionUserMessages(
   return retained.reverse()
 }
 
+function userBlockTokens(block: ModelUserContentBlock): number {
+  switch (block.type) {
+    case "video":
+      return estimateImageTokens({ type: "image", ...block.storyboard })
+    case "image":
+      return estimateImageTokens(block)
+    case "document":
+      return Math.ceil(block.sizeBytes / 4)
+    case "text":
+      return Math.ceil(Buffer.byteLength(block.text) / 4)
+  }
+}
+
 // Codex remote v2 retains recent real user content (including images and PDFs), then
 // appends one native checkpoint. Developer environment fragments are rebuilt.
 export function retainRemoteCompactionMessages(
@@ -95,13 +97,7 @@ export function retainRemoteCompactionMessages(
     const total = Math.max(
       1,
       message.content.reduce(
-        (tokens, block) =>
-          tokens +
-          (block.type === "image"
-            ? estimateImageTokens(block)
-            : block.type === "document"
-              ? Math.ceil(block.sizeBytes / 4)
-              : Math.ceil(Buffer.byteLength(block.text) / 4)),
+        (tokens, block) => tokens + userBlockTokens(block),
         0,
       ),
     )
@@ -116,12 +112,7 @@ export function retainRemoteCompactionMessages(
     const content: ModelUserContentBlock[] = []
     for (const block of [...message.content].reverse()) {
       if (remaining === 0) break
-      const cost =
-        block.type === "image"
-          ? estimateImageTokens(block)
-          : block.type === "document"
-            ? Math.ceil(block.sizeBytes / 4)
-            : Math.ceil(Buffer.byteLength(block.text) / 4)
+      const cost = userBlockTokens(block)
       if (cost <= remaining) {
         content.push(block)
         remaining -= cost

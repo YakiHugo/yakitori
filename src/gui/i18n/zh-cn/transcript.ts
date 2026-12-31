@@ -1,6 +1,7 @@
 export const zhCNTranscript = {
   "Background activity": "后台活动",
   "Current turn": "当前回合",
+  "Activity details": "活动详情",
   "Agent activity": "代理活动",
   "agent message": "代理消息",
   "Agent message": "代理消息",
@@ -9,7 +10,18 @@ export const zhCNTranscript = {
     "此引擎不支持其中一种附件类型。",
   "Answer delivery is unconfirmed. Retry sends the same answers, not a new submission.":
     "答案尚未确认送达。重试将重新发送相同的答案。",
-  "Answers received; waiting for confirmation.": "已收到答案，正在等待确认。",
+  "Answers received; waiting for confirmation.": "已收到回答，正在同步…",
+  "Add details": "补充说明",
+  "Add details to {0}": "为“{0}”补充说明",
+  "Add details (optional)": "补充说明（选填）",
+  "Other, write my own answer": "其他，自己回答",
+  "Previous question": "上一题",
+  "Next question": "下一题",
+  "Select an option to advance automatically": "点选后自动进入下一题",
+  "Collapse questions": "收起问题",
+  "Continue answering": "继续回答",
+  "{0} of {1} answered": "已答 {0} / {1}",
+  "Skip all": "跳过全部",
   Change: "变更",
   "Changes in {0}": "{0} 中的变更",
   "Child task is not available": "子任务不可用",
@@ -17,6 +29,10 @@ export const zhCNTranscript = {
   "Select all that apply": "可多选",
   Answered: "已回答",
   Skipped: "已跳过",
+  "{0} skipped": "已跳过 {0} 项",
+  "Waiting for confirmation": "等待确认",
+  "New input arrived before this tool started. It did not run.":
+    "工具启动前收到了新消息，已跳过执行。",
   "Choose another model": "请重新选择模型",
   "Start a conversation first.": "请先开始一段对话。",
   "Starting {0}…": "正在启动 {0}…",
@@ -30,6 +46,12 @@ export const zhCNTranscript = {
   "Context compacted": "上下文已压缩",
   "Context compaction failed": "上下文压缩失败",
   "Could not load activity.": "无法加载活动。",
+  "Open in the desktop app to interact.": "请在桌面应用中打开以进行交互。",
+  "Loading visualization…": "正在加载可视化…",
+  "Visualization unavailable.": "可视化暂不可用。",
+  "Visualization stopped.": "可视化已停止。",
+  "Stop visualization": "停止可视化",
+  "Restart visualization": "重新运行可视化",
   "Could not open": "无法打开",
   "Could not open PDF": "无法打开 PDF",
   "Could not send answers.": "无法发送答案。",
@@ -46,9 +68,9 @@ export const zhCNTranscript = {
   "Expanded table": "表格预览",
   table: "表格",
   "File diff": "文件差异",
-  "From session {0}": "来自会话 {0}",
   Hosted: "托管工具",
   "Hosted web results": "托管工具的网页结果",
+  "Incomplete patch": "补丁不完整",
   "Incomplete patch · original text shown": "补丁不完整 · 显示原始文本",
   "Input acknowledgement is pending. It will not be sent again automatically.":
     "消息尚未确认送达，应用不会自动重发。",
@@ -108,11 +130,19 @@ export const zhCNTranscript = {
   "Lets the page read the selected local files.":
     "允许网页读取所选的本机文件。",
   "Computer control": "桌面控制",
+  "You used the target window. Say “continue” to check it again and resume.":
+    "你正在操作目标窗口。发「继续」后，我会重新核对。",
   "Can control local apps, send input, and access the clipboard.":
     "可控制本机应用、发送输入并访问剪贴板。",
   "Model source": "模型来源",
   "Changes a model connection or uses credentials to contact a model source.":
     "修改模型连接，或使用凭据访问模型来源。",
+  "Create a conversation": "创建会话",
+  "Starts an independent conversation with this message.":
+    "用这条消息启动一个独立会话。",
+  "Send to another conversation": "发送到其他会话",
+  "The receiving conversation may start work on this message.":
+    "收到消息的会话可能会开始执行任务。",
   "MCP tool": "MCP 工具",
   "The MCP server marks this tool as potentially destructive.":
     "该 MCP 服务已将此工具标记为可能具有破坏性。",
@@ -131,7 +161,7 @@ export const zhCNTranscript = {
   "Reasoning summary…": "正在生成推理摘要…",
   Response: "回复",
   "Retry details": "重试详情",
-  "Retry same answers": "重新发送相同答案",
+  "Retry same answers": "重试发送",
   "Send answers": "提交回答",
   "Sent as goal": "已作为目标发送",
   "Skip questions": "跳过",

@@ -53,7 +53,11 @@
   max-height: 14rem;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  margin-inline-start: 7px;
+  padding-inline-start: 14px;
   padding-inline-end: 4px;
+  border-inline-start: 1px solid
+    color-mix(in oklab, var(--border) 80%, transparent);
 }
 .activity-batch-viewport:focus-visible {
   outline: 2px solid var(--ring);
@@ -104,10 +108,14 @@
   contain-intrinsic-block-size: auto 3rem;
 }
 .tool-header {
+  position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  min-height: 28px;
   gap: 4px;
-  border-radius: 8px;
+  padding-inline: 4px;
+  margin-inline: -4px;
+  border-radius: 7px;
   transition: background-color 120ms;
 }
 .tool-header:hover {
@@ -117,8 +125,9 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
+  min-height: 24px;
   padding: 2px 0;
   border-radius: 6px;
   color: var(--muted-foreground);
@@ -136,7 +145,6 @@
   flex: none;
   width: 15px;
   height: 15px;
-  margin-top: 2px;
   color: var(--muted-foreground);
 }
 .tool-chevron {
@@ -153,6 +161,9 @@
   min-width: 0;
   align-items: baseline;
   gap: var(--conversation-detail-gap);
+}
+.tool-trigger[data-has-icon-action="true"] .tool-summary {
+  padding-inline-end: 26px;
 }
 .tool-title {
   display: flex;
@@ -211,12 +222,16 @@
   flex: none;
 }
 .tool-resource-action[data-icon-only] {
+  position: absolute;
+  inset-inline-end: 24px;
+  top: 50%;
+  transform: translateY(-50%);
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   max-width: none;
   margin: 0;
-  padding: 7px;
+  padding: 3px;
 }
 .tool-resource-action span {
   overflow: hidden;

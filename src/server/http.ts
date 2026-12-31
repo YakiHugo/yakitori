@@ -5,6 +5,7 @@ import {
   type ServerResponse,
 } from "node:http"
 import { extname, join, resolve, sep } from "node:path"
+import type { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ModelRoutePreviewer } from "../protocol/model-routing.ts"
@@ -15,7 +16,7 @@ import type { ChatGPTConnections } from "./chatgpt-connections.ts"
 import type { ClientStateStore } from "./client-state-store.ts"
 import type { ComputerControl } from "./computer-control.ts"
 import type { ComputerPreviewService } from "./computer-preview.ts"
-import { isAllowedCorsOrigin } from "./cors.ts"
+import { validateLocalRequest } from "./cors.ts"
 import type { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "./event-hub.ts"
 import type { McpService } from "./mcp-service.ts"
@@ -39,6 +40,7 @@ import type { ServerHandlers } from "./session-handler-contract.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
 import type { SessionInteractions } from "./user-interactions.ts"
+import type { WeixinService } from "./weixin/weixin-service.ts"
 
 export type YakitoriStaticAssets = {
   readonly directory: string
@@ -47,6 +49,7 @@ export type YakitoriStaticAssets = {
 type YakitoriHttpServerCommonOptions = {
   readonly providerConfiguration?: ProviderService
   readonly chatgpt?: ChatGPTConnections
+  readonly weixin?: WeixinService
   readonly mcp?: McpService
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
@@ -78,6 +81,10 @@ type YakitoriHttpServerCommonOptions = {
     processor: Pick<MessageProcessor, "broadcastNotification">,
   ) => () => void
   readonly userAgent?: string
+  readonly instanceId?: string
+  readonly protocolVersion?: number
+  readonly capabilities?: import("../protocol/rpc-methods.ts").ServerCapabilities
+  readonly allowedOrigins?: readonly string[]
   readonly diagnostics?: () => Readonly<Record<string, number>>
 }
 
@@ -107,6 +114,11 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
   const rolloutAssets = options.rolloutAssets
   const ownsAssetAccess = options.assetAccess === undefined
   const assetAccess = options.assetAccess ?? createAssetAccess()
+  const allowedOriginList = options.allowedOrigins
+  const allowedOrigins =
+    allowedOriginList && allowedOriginList.length > 0
+      ? new Set(allowedOriginList)
+      : undefined
   const staticAssets =
     options.staticAssets === undefined
       ? undefined
@@ -124,6 +136,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
               assetAccess,
               staticAssets,
               userConfig,
+              allowedOrigins,
             )
         } catch (error) {
           if (!(error instanceof URIError)) {
@@ -155,6 +168,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
     options.messageProcessor ??
     new MessageProcessor({
       ...(options.chatgpt === undefined ? {} : { chatgpt: options.chatgpt }),
+      ...(options.weixin === undefined ? {} : { weixin: options.weixin }),
       ...(options.providerConfiguration === undefined
         ? {}
         : { providerConfiguration: options.providerConfiguration }),
@@ -190,6 +204,15 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       ...(options.userAgent === undefined
         ? {}
         : { userAgent: options.userAgent }),
+      ...(options.instanceId === undefined
+        ? {}
+        : { instanceId: options.instanceId }),
+      ...(options.protocolVersion === undefined
+        ? {}
+        : { protocolVersion: options.protocolVersion }),
+      ...(options.capabilities === undefined
+        ? {}
+        : { capabilities: options.capabilities }),
       diagnostics: () => ({
         ...options.diagnostics?.(),
         ws_peak_queued_frames: transport.peakQueuedFrames,
@@ -206,6 +229,9 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
   const transport = attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,
+    ...(allowedOriginList === undefined
+      ? {}
+      : { allowedOrigins: allowedOriginList }),
   })
   return server
 }
@@ -233,17 +259,18 @@ async function handleRequest(
   assetAccess: AssetAccessService,
   staticAssets: StaticAssetContext | undefined,
   userConfig: UserConfigStore | undefined,
+  allowedOrigins: ReadonlySet<string> | undefined,
 ): Promise<void> {
-  const origin = requestOrigin(request)
-  if (origin !== undefined && !isAllowedCorsOrigin(origin)) {
+  const check = validateLocalRequest(request, allowedOrigins)
+  if (!check.ok) {
     writeResult(
       response,
-      errorResult(403, ApiErrorCode.Forbidden, "Origin is not allowed."),
+      errorResult(403, ApiErrorCode.Forbidden, check.reason),
     )
     return
   }
 
-  applyCorsHeaders(response, origin)
+  applyCorsHeaders(response, check.origin)
 
   if (request.method === "OPTIONS") {
     response.writeHead(204)
@@ -318,10 +345,16 @@ async function handleRequest(
       return
     }
     try {
-      const file = await rolloutAssets.openRead({
-        rolloutId: route.rolloutId,
-        path: route.path,
-      })
+      const contentType = rolloutAssetContentType(route.path)
+      const video = contentType.startsWith("video/")
+      const transfer = assetTransfer(request, response)
+      const file = await rolloutAssets.openRead(
+        {
+          rolloutId: route.rolloutId,
+          path: route.path,
+        },
+        video ? transfer.selectRange : undefined,
+      )
       const downloadName = url.searchParams.get("download")
       const download =
         downloadName !== null &&
@@ -336,18 +369,16 @@ async function handleRequest(
         ) &&
         downloadName !== "." &&
         downloadName !== ".."
-      response.writeHead(200, {
+      await transfer.send(file.stream, file.totalBytes, {
         ...(download
           ? {
               "Content-Disposition": `attachment; filename="download.pdf"; filename*=UTF-8''${encodeURIComponent(downloadName).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
             }
           : {}),
         "Cache-Control": "private, no-store",
-        "Content-Length": file.totalBytes,
-        "Content-Type": rolloutAssetContentType(route.path),
+        "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
       })
-      await pipeline(file.stream, response)
     } catch {
       if (response.headersSent) {
         response.destroy()
@@ -377,6 +408,53 @@ async function handleRequest(
     response,
     errorResult(404, ApiErrorCode.NotFound, "Route not found."),
   )
+}
+
+// Select a single range against the opened handle's size, then describe exactly
+// that slice on the wire. Neither asset route issues strong If-Range validators.
+function assetTransfer(request: IncomingMessage, response: ServerResponse) {
+  let seekable = false
+  let slice: { start: number; end: number } | undefined
+  return {
+    selectRange(size: number) {
+      seekable = true
+      if (request.headers["if-range"] !== undefined) return
+      const range = request.headers.range?.match(/^bytes=(\d*)-(\d*)$/i)
+      if (!range || (!range[1] && !range[2])) return
+      const start = range[1]
+        ? Number(range[1])
+        : Math.max(0, size - Number(range[2]))
+      const end =
+        range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+      slice = { start, end }
+      if (start <= end) return slice
+    },
+    async send(
+      stream: Readable,
+      size: number,
+      headers: Record<string, string>,
+    ) {
+      if (slice && slice.start > slice.end) {
+        stream.destroy()
+        response.writeHead(416, {
+          ...headers,
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes */${size}`,
+        })
+        response.end()
+        return
+      }
+      response.writeHead(slice ? 206 : 200, {
+        ...headers,
+        ...(seekable ? { "Accept-Ranges": "bytes" } : {}),
+        ...(slice
+          ? { "Content-Range": `bytes ${slice.start}-${slice.end}/${size}` }
+          : {}),
+        "Content-Length": slice ? slice.end - slice.start + 1 : size,
+      })
+      await pipeline(stream, response)
+    },
+  }
 }
 
 function routeRequest(method: string, url: URL): Route {
@@ -674,11 +752,6 @@ function applyCorsHeaders(
   response.setHeader("Access-Control-Allow-Headers", "content-type")
 }
 
-function requestOrigin(request: IncomingMessage): string | undefined {
-  if (typeof request.headers.origin === "string") return request.headers.origin
-  return undefined
-}
-
 type Route =
   | { readonly kind: "health" }
   | { readonly kind: "notFound"; readonly segments: readonly string[] }
@@ -695,6 +768,9 @@ type Route =
 
 function rolloutAssetContentType(path: string): string {
   const extension = extname(path).toLowerCase()
+  if (extension === ".mp4") return "video/mp4"
+  if (extension === ".mov") return "video/quicktime"
+  if (extension === ".webm") return "video/webm"
   if (extension === ".pdf") return "application/pdf"
   if (extension === ".gif") return "image/gif"
   if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg"

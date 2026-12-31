@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
-import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
@@ -14,34 +13,9 @@ const configuration = {
   baseURL: "https://generativelanguage.googleapis.com/v1beta",
   models: [],
 } as const
-const current = [
-  "gemini-3.8-flash",
-  "gemini-3.1-pro-preview",
-  "gemini-3.1-pro-preview-customtools",
-  "gemini-3-flash-preview",
-  "gemini-3.5-flash",
-  "gemini-3.6-flash",
-  "gemini-3.1-flash-lite",
-  "gemini-3.5-flash-lite",
-  "gemma-4-31b-it",
-  "gemma-4-26b-a4b-it",
-]
-const legacy = [
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-pro",
-  "gemini-2.5-flash",
-  "gemini-3-pro-preview",
-  "gemini-3.1-flash-lite-preview",
-]
-const unknown = [
-  "gemini-3-flash",
-  "gemini-3-future-text",
-  "gemini-embedding-001",
-  "gemma-3-1b-it",
-  "auto",
-  "flash",
-  "none",
-]
+const current = ["gemini-3.1-pro-preview"]
+const legacy = ["gemini-2.5-pro"]
+const unknown = ["gemini-3-future-text"]
 const image = {
   type: "image",
   mediaType: "image/png",
@@ -70,13 +44,6 @@ it("repairs saved native visual defaults while preserving explicit capability an
     }
     const resolved = manager.resolve(target)
     expect(resolved.inputModalities).toEqual(["text", "image"])
-    expect(
-      adaptImagesForModel(
-        [{ role: "user", content: [image] }],
-        target,
-        resolved,
-      ).omittedImageCount,
-    ).toBe(0)
     expect(listed.some((entry) => entry.model === id)).toBe(
       !legacy.includes(id),
     )

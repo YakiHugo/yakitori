@@ -9,6 +9,38 @@ import {
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
 
+test("opens the actual result conversation from a scheduled task's run history", async ({
+  page,
+}) => {
+  const env = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: { ...env.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    await page.getByRole("button", { name: "Automations", exact: true }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByRole("button", { name: "New automation" }).click()
+    await dialog.getByLabel("Task description").fill("Morning summary")
+    await dialog.getByLabel("Repeat").selectOption("Interval")
+    await dialog.getByLabel("Run in").selectOption("dedicated")
+    await dialog.getByRole("button", { name: "Create", exact: true }).click()
+    await dialog.getByRole("button", { name: "Run now" }).click()
+    await expect(dialog.getByText("Finished", { exact: true })).toBeVisible()
+    await dialog.getByRole("button", { name: "Open conversation" }).click()
+    await expect(
+      page.getByRole("main").getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+  } finally {
+    await server?.stop()
+    await env.cleanup()
+  }
+})
+
 test("hides a deleting ACP conversation while the engine confirms cancellation", async ({
   page,
 }) => {
@@ -235,25 +267,35 @@ for (const mode of ["config", "steering"] as const) {
         await expect(
           page.getByRole("button", { name: "Allow this" }),
         ).toBeVisible()
-        await editor.fill("Queued from the browser")
+        await editor.fill("Initial queued text")
         await editor.press("Enter")
         await expect(
           page.getByRole("button", { name: "Cancel queued input" }),
         ).toBeVisible()
+        // Saving the embedded editor must not submit the surrounding composer.
+        await editor.fill("Keep this draft")
+        await page.getByRole("button", { name: "Edit queued input" }).click()
+        await page
+          .getByRole("textbox", { name: "Edit queued input" })
+          .fill("Queued from the browser")
+        await page.getByRole("button", { name: "Save", exact: true }).click()
+        await expect(
+          page.getByText("Queued from the browser", { exact: true }),
+        ).toBeVisible()
+        await expect(editor).toHaveText("Keep this draft")
         await page.setViewportSize({ width: 960, height: 600 })
         for (let i = 1; i <= 13; i++) {
           await editor.fill(`Follow-up ${i}`)
           await editor.press("Enter")
           await expect(
             page.getByRole("button", {
-              name:
-                i === 1 ? "1 more message queued" : `${i} more messages queued`,
+              name: `Queued · ${i + 1}`,
               exact: true,
             }),
           ).toBeVisible()
         }
         await page
-          .getByRole("button", { name: "13 more messages queued" })
+          .getByRole("button", { name: "Queued · 14" })
           .press("Enter")
         await editor.fill("Keep this draft\n".repeat(12))
         await page
@@ -264,7 +306,7 @@ for (const mode of ["config", "steering"] as const) {
             page.getByRole("button", { name, exact: true }),
           ).toBeInViewport({ ratio: 1 })
         }
-        await page.getByRole("button", { name: "Collapse queue" }).click()
+        await page.getByRole("button", { name: "Queued · 14" }).click()
         await page.getByRole("button", { name: "Allow this" }).click()
         await expect(
           page.getByRole("button", { name: "Cancel queued input" }),
@@ -393,9 +435,11 @@ test("keeps one new-session draft across projects and engines, opens mixed proje
       .click()
     const search = page.getByRole("dialog", { name: "Search sessions" })
     await search.getByRole("textbox").fill("Archived ACP example")
-    await expect(search.getByText("No matching sessions")).toBeVisible()
-    await search.getByRole("checkbox").check()
-    await search.getByRole("button", { name: /Archived ACP example/ }).click()
+    const archivedResult = search.getByRole("button", {
+      name: /Archived ACP example/,
+    })
+    await expect(archivedResult).toContainText("Archived")
+    await archivedResult.click()
     await page
       .getByRole("button", { name: "Restore conversation", exact: true })
       .click()
@@ -605,12 +649,8 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
       .click()
     const side = page.locator("[data-side-chat-id]")
     await expect(side.getByText("The ACP fixture is ready.")).toBeVisible()
-    await expect(
-      side.getByRole("navigation", { name: "Conversation messages" }),
-    ).toHaveCount(0)
-    await side
-      .getByRole("textbox", { name: "Message side chat" })
-      .press("ControlOrMeta+f")
+    await side.getByText("The ACP fixture is ready.").click()
+    await page.keyboard.press("ControlOrMeta+f")
     const sideFind = side.getByRole("searchbox", {
       name: "Find in conversation",
     })
@@ -641,6 +681,27 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
     await expect(
       parentRow.getByRole("status", { name: "Unread result" }),
     ).toHaveCount(0)
+    await client.request("engineSession/send", {
+      sessionId: child.id,
+      requestId: "workbench-side-followup",
+      text: "follow-up navigation check",
+    })
+    await expect(side.getByText("follow-up navigation check")).toBeVisible()
+    const sideNavigation = side.getByRole("navigation", {
+      name: "Conversation messages",
+    })
+    // Narrow docked side chats stay clear of the rail until there is room.
+    await expect(sideNavigation).toHaveCount(0)
+    await page
+      .getByRole("button", { name: "Expand workspace", exact: true })
+      .click()
+    await expect(sideNavigation).toBeVisible()
+    await expect(sideNavigation.locator(".conversation-marker")).toHaveCount(2)
+    await sideNavigation.locator(".conversation-marker").first().click()
+    await page
+      .getByRole("button", { name: "Restore workspace size", exact: true })
+      .click()
+    await expect(sideNavigation).toHaveCount(0)
     await page
       .getByRole("tablist", { name: "Workspace views" })
       .getByRole("tab", { selected: true })
@@ -651,8 +712,16 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
 
     await expect(childRow).toHaveCount(1)
     await expect(
-      page.getByRole("main").getByText("The ACP fixture is ready."),
+      page
+        .getByRole("main")
+        .getByRole("region", { name: "Engine conversation" })
+        .getByText("The ACP fixture is ready."),
     ).toBeVisible()
+    const mainNavigation = page
+      .getByRole("main")
+      .getByRole("navigation", { name: "Conversation messages" })
+    await expect(mainNavigation).toBeVisible()
+    await expect(mainNavigation.locator(".conversation-marker")).toHaveCount(2)
     expect(
       (
         await client.request("workbench/list", { projectId: project.id })

@@ -1,4 +1,5 @@
 import { geminiModelMetadata } from "../providers/gemini-models.ts"
+import { anthropicToolSearchModels } from "../providers/anthropic-models.ts"
 import { isMetaContributorModel } from "../providers/meta-models.ts"
 import { openAIVisionPolicy } from "../providers/openai-vision-models.ts"
 import { restrictLongCatVision } from "../providers/longcat-vision.ts"
@@ -11,6 +12,7 @@ import {
   mergeEffectiveModel,
   validateEffectiveModel,
 } from "./effective-model.ts"
+import { restrictChatOnlyModel } from "./chat-only-model-policy.ts"
 import { DEFAULT_MESSAGES_MAX_OUTPUT_TOKENS } from "./model.ts"
 import {
   catalogModelCapacity,
@@ -25,6 +27,10 @@ import {
   NonChatModelError,
 } from "./model-kind.ts"
 import { modelVisibleByDefault } from "./model-policy.ts"
+import {
+  ANTHROPIC_REQUEST_MAX_BYTES,
+  GEMINI_INLINE_REQUEST_MAX_BYTES,
+} from "./native-pdf-capabilities.ts"
 import type { ModelSelection } from "../../protocol/event-primitives.ts"
 import type { ModelsManager } from "./models-manager.ts"
 import type { ConfiguredModel, ProviderPreset } from "./provider-presets.ts"
@@ -101,6 +107,37 @@ export function createConfiguredModelsManager(input: {
         : undefined
     if (gemini !== undefined) resolved = mergeEffectiveModel(resolved, gemini)
     resolved = mergeEffectiveModel(resolved, configured)
+    // A model's advertised modalities alone say nothing about the selected
+    // wire. In particular Kimi Code Responses cannot carry a Messages video.
+    if (resolved.inputModalities.includes("image")) {
+      if (gemini?.id.startsWith("gemini-"))
+        resolved = {
+          ...resolved,
+          nativeVideo: {
+            mode: "inline",
+            maxRequestBytes: GEMINI_INLINE_REQUEST_MAX_BYTES,
+          },
+        }
+      else if (
+        input.serviceId === "kimi-code" &&
+        input.wireApi === "anthropic_messages" &&
+        resolved.inputModalities.includes("video")
+      )
+        resolved = {
+          ...resolved,
+          nativeVideo: {
+            mode: "inline",
+            maxRequestBytes: ANTHROPIC_REQUEST_MAX_BYTES,
+          },
+        }
+      else if (
+        input.serviceId === "openai" &&
+        input.wireApi === "openai_responses" &&
+        configured.id === "gpt-6.3-astra" &&
+        configured.toolSupport !== "none"
+      )
+        resolved = { ...resolved, nativeVideo: { mode: "hosted" } }
+    }
     if (input.wireApi !== undefined) {
       // Native schemas need both the wire protocol and the vendor's confirmed
       // implementation. grok-build Responses currently uses FunctionTool only.
@@ -108,10 +145,18 @@ export function createConfiguredModelsManager(input: {
         input.wireApi === "openai_responses" &&
         (input.catalogProvider === "openai" ||
           input.catalogProvider === "chatgpt-plan")
+      // https://api-docs.deepseek.com/guides/tool_calls/
       const nativeMessages =
         input.wireApi === "anthropic_messages" &&
-        input.catalogProvider === "anthropic" &&
-        known !== undefined
+        ((input.catalogProvider === "anthropic" &&
+          anthropicToolSearchModels.has(configured.id)) ||
+          (input.serviceId === "deepseek" &&
+            configured.id === "deepseek-flash"))
+      // https://aistudio.google.com/docs/tool-retrieval
+      const nativeInteractions =
+        input.wireApi === "gemini_interactions" &&
+        input.serviceId === "gemini" &&
+        ["gemini-3.8-flash", "gemini-3.6-flash"].includes(configured.id)
       const { applyPatchToolType, ...protocolModel } = resolved
       resolved = {
         ...protocolModel,
@@ -124,8 +169,10 @@ export function createConfiguredModelsManager(input: {
             ? "edit_write"
             : resolved.fileEditingToolType,
         supportsNativeToolSearch:
-          (nativeResponses || nativeMessages) &&
-          resolved.supportsNativeToolSearch,
+          configured.toolSupport === undefined &&
+          ((nativeResponses && resolved.supportsNativeToolSearch) ||
+            nativeMessages ||
+            nativeInteractions),
         supportsCustomTools: nativeResponses && resolved.supportsCustomTools,
       }
     }
@@ -179,6 +226,13 @@ export function createConfiguredModelsManager(input: {
       },
       configured,
     )
+    if (configured.toolSupport === "none") {
+      models.set(
+        configured.id,
+        restrictChatOnlyModel(effective, effective.inputModalities),
+      )
+      continue
+    }
     models.set(
       configured.id,
       input.serviceId === "sensenova"

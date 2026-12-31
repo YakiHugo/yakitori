@@ -19,6 +19,33 @@ import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 describe("anthropic provider conversion", () => {
+  it("projects non-strict root unions without losing nested fields or changing the dispatch schema", () => {
+    const selector = { anyOf: [{ type: "string" }, { type: "integer" }] }
+    const inputSchema = {
+      type: "object",
+      properties: { selector },
+      required: ["selector"],
+      oneOf: [
+        { properties: { path: { type: "string" } }, required: ["path"] },
+        { properties: { url: { type: "string" } }, required: ["url"] },
+      ],
+    }
+    const tool = { name: "inspect", description: "Inspect", inputSchema }
+    expect(toAnthropicTools([tool])?.[0]?.input_schema).toEqual({
+      type: "object",
+      required: ["selector"],
+      properties: {
+        selector,
+        path: { type: "string" },
+        url: { type: "string" },
+      },
+    })
+    expect(inputSchema.oneOf).toHaveLength(2)
+    expect(
+      toAnthropicTools([{ ...tool, strict: true }])?.[0]?.input_schema,
+    ).toEqual(inputSchema)
+  })
+
   it.each([
     false,
     true,
@@ -339,132 +366,6 @@ describe("anthropic provider conversion", () => {
       { role: "assistant", content: [{ type: "text", text: "Third" }] },
       { role: "user", content: [{ type: "text", text: "New question" }] },
       { role: "assistant", content: [{ type: "text", text: "Fourth" }] },
-    ])
-  })
-
-  it("round-trips custom tool search through deferred definitions and tool references", () => {
-    const searchCall = fromAnthropicMessage({
-      stop_reason: "tool_use",
-      content: [
-        {
-          type: "tool_use",
-          id: "search_1",
-          name: "tool_search",
-          input: { query: "calendar events" },
-        },
-      ],
-    })
-    expect(searchCall.content).toEqual([
-      {
-        type: "tool_call",
-        id: "search_1",
-        name: "tool_search",
-        input: { query: "calendar events" },
-        toolKind: "tool_search",
-      },
-    ])
-
-    const deferred = {
-      name: "calendar__search_events",
-      description: "Search calendar events",
-      inputSchema: { type: "object" as const },
-      deferLoading: true,
-    }
-    expect(
-      toAnthropicTools(
-        [
-          {
-            name: "tool_search",
-            description: "Find tools",
-            inputSchema: { type: "object" },
-            kind: "tool_search",
-          },
-          deferred,
-        ],
-        true,
-      ),
-    ).toEqual([
-      {
-        name: "tool_search",
-        description: "Find tools",
-        input_schema: { type: "object" },
-        cache_control: { type: "ephemeral" },
-      },
-      {
-        name: "calendar__search_events",
-        description: "Search calendar events",
-        input_schema: { type: "object" },
-        defer_loading: true,
-      },
-    ])
-    expect(
-      toAnthropicMessages([
-        { role: "assistant", content: searchCall.content },
-        {
-          role: "tool",
-          toolCallId: "search_1",
-          content: [
-            { type: "text", text: JSON.stringify({ tools: [deferred] }) },
-          ],
-          toolSearch: { tools: [deferred] },
-        },
-      ]),
-    ).toEqual([
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "search_1",
-            name: "tool_search",
-            input: { query: "calendar events" },
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "search_1",
-            content: [
-              {
-                type: "tool_reference",
-                tool_name: "calendar__search_events",
-              },
-            ],
-          },
-        ],
-      },
-    ])
-
-    expect(toAnthropicTools([deferred], false, false)).toEqual([
-      {
-        name: "calendar__search_events",
-        description: "Search calendar events",
-        input_schema: { type: "object" },
-      },
-    ])
-    expect(
-      toAnthropicMessages([
-        {
-          role: "tool",
-          toolCallId: "search_empty",
-          content: [{ type: "text", text: "No matching tools were found." }],
-          toolSearch: { tools: [] },
-        },
-      ]),
-    ).toEqual([
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "search_empty",
-            content: "No matching tools were found.",
-          },
-        ],
-      },
     ])
   })
 
@@ -1036,12 +937,18 @@ describe("anthropic provider conversion", () => {
     ])
   })
 
-  it("adds GA output_config without the obsolete effort beta for official anthropic", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: Record<string, unknown> | undefined
+  it.each([
+    ["anthropic", "high", undefined],
+    ["kimi-code", "max", kimiCodeMessagesProfile],
+    ["kimi-code", "off", kimiCodeMessagesProfile],
+    ["other", "high", genericMessagesProfile],
+  ] as const)("scopes Messages effort and beta headers to %s at %s", async (provider, effort, profile) => {
+    const request = effortRequest(provider, effort)
+    let body: unknown
+    let options: unknown
     const client = withSDKResponse({
       messages: {
-        create(input: Record<string, unknown>, opts: Record<string, unknown>) {
+        create(input: unknown, opts?: unknown) {
           body = input
           options = opts
           return anthropicRawMessage({
@@ -1054,122 +961,24 @@ describe("anthropic provider conversion", () => {
     } as unknown as Anthropic)
     const stream = createAnthropicTestStream({
       apiKey: "test",
-      model: "claude-test",
+      model: request.target.model,
+      ...(profile ? { profile } : {}),
       client,
     })
-
-    for await (const _event of stream(effortRequest("anthropic", "high")))
-      void _event
-
-    expect(body).toMatchObject({
-      model: "claude-test",
-      output_config: { effort: "high" },
-    })
-    expect(options).toBeUndefined()
-  })
-
-  it("sends the effort beta for the kimi coding endpoint", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: Record<string, unknown> | undefined
-    const client = withSDKResponse({
-      messages: {
-        create(input: Record<string, unknown>, opts: Record<string, unknown>) {
-          body = input
-          options = opts
-          return anthropicRawMessage({
-            id: "msg_kimi_effort",
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: "ok" }],
-          })
-        },
-      },
-    } as unknown as Anthropic)
-    const stream = createAnthropicTestStream({
-      apiKey: "test",
-      model: "kimi-for-coding",
-      profile: kimiCodeMessagesProfile,
-      client,
-    })
-
-    for await (const _event of stream({
-      ...effortRequest("kimi-code", "max"),
-      cacheKey: "conversation_1",
-    }))
-      void _event
-
-    expect(body).toMatchObject({
-      model: "kimi-for-coding",
-      metadata: { user_id: "conversation_1" },
-      output_config: { effort: "max" },
-    })
-    expect(options).toMatchObject({
-      headers: { "anthropic-beta": "effort-2025-11-24" },
-    })
-    // Kimi's Anthropic-compatible endpoint supports the same explicit
-    // ephemeral cache breakpoints as the official Anthropic endpoint.
-    expect(JSON.stringify(body)).toContain("cache_control")
-  })
-
-  it("maps effort off to thinking.disabled without the beta header", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: unknown = "not-passed"
-    const client = withSDKResponse({
-      messages: {
-        create(input: Record<string, unknown>, opts?: unknown) {
-          body = input
-          options = opts ?? "not-passed"
-          return anthropicRawMessage({
-            id: "msg_kimi_off",
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: "ok" }],
-          })
-        },
-      },
-    } as unknown as Anthropic)
-    const stream = createAnthropicTestStream({
-      profile: kimiCodeMessagesProfile,
-      apiKey: "test",
-      model: "kimi-for-coding",
-      client,
-    })
-
-    for await (const _event of stream(effortRequest("kimi-code", "off")))
-      void _event
-
-    expect(body).toMatchObject({ thinking: { type: "disabled" } })
-    expect(body).not.toHaveProperty("output_config")
-    // The effort beta header belongs to output_config only.
-    expect(options).toBe("not-passed")
-  })
-
-  it("omits the effort beta for compatible-but-not-official providers", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: unknown = "not-passed"
-    const client = withSDKResponse({
-      messages: {
-        create(input: Record<string, unknown>, opts?: unknown) {
-          body = input
-          options = opts ?? "not-passed"
-          return anthropicRawMessage({
-            id: "msg_other_effort",
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: "ok" }],
-          })
-        },
-      },
-    } as unknown as Anthropic)
-    const stream = createAnthropicTestStream({
-      profile: genericMessagesProfile,
-      apiKey: "test",
-      model: "other-model",
-      client,
-    })
-
-    for await (const _event of stream(effortRequest("other", "high")))
-      void _event
-
-    expect(body).not.toHaveProperty("output_config")
-    expect(options).toBe("not-passed")
+    await Array.fromAsync(stream({ ...request, cacheKey: "conversation_1" }))
+    expect(body).toMatchObject({ model: request.target.model })
+    if (effort === "off" || provider === "other")
+      expect(body).not.toHaveProperty("output_config")
+    else expect(body).toMatchObject({ output_config: { effort } })
+    if (effort === "off")
+      expect(body).toMatchObject({ thinking: { type: "disabled" } })
+    if (provider === "kimi-code" && effort === "max") {
+      expect(options).toMatchObject({
+        headers: { "anthropic-beta": "effort-2025-11-24" },
+      })
+      expect(body).toMatchObject({ metadata: { user_id: "conversation_1" } })
+      expect(JSON.stringify(body)).toContain("cache_control")
+    } else expect(options).toBeUndefined()
   })
 })
 

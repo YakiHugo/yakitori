@@ -17,7 +17,7 @@ import {
 import { commandApprovalRequirement } from "./approval-requirements.ts"
 import { matchBlockedCommand } from "./command-fuse.ts"
 import { commandExecution } from "./execution-descriptors.ts"
-import { resolveCommandCwd } from "./path-policy.ts"
+import { resolveCommandCwd, type ResolvedFileTarget } from "./path-policy.ts"
 import { fitText, headTailPreview } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool, ToolExecutionResult } from "./types.ts"
@@ -43,6 +43,7 @@ export type UnifiedExecOutput = Readonly<{
   output_file?: string
   output_error?: string
   original_token_count: number
+  input_sent?: false
   exit_code?: number
   session_id?: number
 }>
@@ -128,11 +129,15 @@ export function createUnifiedExecTools(
     killGraceMs: options.killGraceMs ?? ToolLimitDefaults.commandKillGraceMs,
   })
   const log = options.log ?? (() => {})
+  const commandTargets = new WeakMap<
+    object,
+    { command: string; cwd: ResolvedFileTarget }
+  >()
 
   const execCommand: RuntimeTool = {
     toolName: plainToolName("exec_command"),
     description:
-      "Run a shell command in plain pipes or a PTY. Commands that finish within the yield interval return their exit code; longer commands return a session_id for write_stdin. Runs with the host user's full filesystem, process, environment, and network authority and is not sandboxed.",
+      "Run a shell command. Set tty: true for interactive input. Plain pipes receive EOF on stdin. Commands that finish within the yield interval return their exit code; longer commands return a session_id for write_stdin. Runs with the host user's full filesystem, process, environment, and network authority and is not sandboxed.",
     async approvalRequirement(rawInput, context) {
       const parsed = parseExecInput(rawInput, maxCommandBytes)
       if (!parsed.ok || matchBlockedCommand(parsed.value.cmd)) {
@@ -142,6 +147,10 @@ export function createUnifiedExecTools(
         context.workspaceRoot,
         parsed.value.workdir,
       )
+      // Pin failed lookups too. The directory may appear while the call queues.
+      const key = context.invocationKey ?? rawInput
+      if (key && typeof key === "object")
+        commandTargets.set(key, { command: parsed.value.cmd, cwd })
       return cwd.ok
         ? commandApprovalRequirement({
             command: parsed.value.cmd,
@@ -194,11 +203,6 @@ export function createUnifiedExecTools(
       const parsed = parseExecInput(rawInput, maxCommandBytes)
       if (!parsed.ok) return parsed.result
       if (context.signal?.aborted) return abortedBeforeStart()
-      const cwd = await resolveCommandCwd(
-        context.workspaceRoot,
-        parsed.value.workdir,
-      )
-      if (!cwd.ok) return failure("invalid_cwd", cwd.error.message)
       const blocked = matchBlockedCommand(parsed.value.cmd)
       if (blocked !== undefined) {
         return failure(
@@ -209,6 +213,30 @@ export function createUnifiedExecTools(
           { blocked },
         )
       }
+      const key = context.invocationKey ?? rawInput
+      const target =
+        key && typeof key === "object" ? commandTargets.get(key) : undefined
+      if (key && typeof key === "object") commandTargets.delete(key)
+      if (
+        (context.invocationKey && !target) ||
+        (target && target.command !== parsed.value.cmd)
+      )
+        return failure(
+          "command_changed",
+          "Command does not match its preflight. Submit a new call.",
+        )
+      if (target && !target.cwd.ok)
+        return failure("invalid_cwd", target.cwd.error.message)
+      const cwd = await resolveCommandCwd(
+        context.workspaceRoot,
+        parsed.value.workdir,
+      )
+      if (!cwd.ok) return failure("invalid_cwd", cwd.error.message)
+      if (target?.cwd.ok && target.cwd.absolutePath !== cwd.absolutePath)
+        return failure(
+          "cwd_changed",
+          "Command directory changed after preflight. Submit a new call.",
+        )
       const environment = await userShellEnv.commandEnvironment(
         cwd.absolutePath,
       )
@@ -217,9 +245,6 @@ export function createUnifiedExecTools(
         snapshot === undefined
           ? { command: parsed.value.cmd, env: environment.env }
           : wrapWithShellSnapshot(snapshot, parsed.value.cmd, environment.env)
-      log(
-        `exec_command start token=${firstCommandToken(parsed.value.cmd)} bytes=${Buffer.byteLength(parsed.value.cmd, "utf8")}`,
-      )
       try {
         const logFile =
           context.rolloutAssets !== undefined &&
@@ -232,6 +257,20 @@ export function createUnifiedExecTools(
                 new Uint8Array(),
               )
             : undefined
+        if (target) {
+          const current = await resolveCommandCwd(
+            context.workspaceRoot,
+            parsed.value.workdir,
+          )
+          if (!current.ok || current.absolutePath !== cwd.absolutePath)
+            return failure(
+              "cwd_changed",
+              "Command directory changed before launch. Submit a new call.",
+            )
+        }
+        log(
+          `exec_command start token=${firstCommandToken(parsed.value.cmd)} bytes=${Buffer.byteLength(parsed.value.cmd, "utf8")}`,
+        )
         const output = await manager.exec({
           ...(logFile === undefined ? {} : { logFile }),
           command: prepared.command,
@@ -246,7 +285,7 @@ export function createUnifiedExecTools(
             ? {}
             : { onOutput: context.onOutput }),
         })
-        return success(output)
+        return processResult(output)
       } catch (error) {
         return failure(
           "exec_command_failed",
@@ -260,7 +299,7 @@ export function createUnifiedExecTools(
   const writeStdin: RuntimeTool = {
     toolName: plainToolName("write_stdin"),
     description:
-      "Write characters to a running exec_command session, or poll it with empty chars. Returns only output produced since the preceding interaction.",
+      "Poll an exec_command session with empty chars, or write to an interactive PTY. Plain pipes accept only polling or Ctrl+C. Returns new output since the preceding interaction.",
     approvalRequirement: { kind: "none" },
     effect: "opaque",
     supportsParallelToolCalls: true,
@@ -282,7 +321,7 @@ export function createUnifiedExecTools(
           minimum: MIN_YIELD_MS,
           maximum: MAX_EMPTY_POLL_MS,
           description:
-            "Wait before yielding. Non-empty writes accept 250–30000 ms (default 250); empty polls accept 250–300000 ms (default 5000).",
+            "Wait before yielding. Non-empty writes accept 250–30000 ms (default 250); empty polls accept 250–300000 ms (default 5000). Silent plain-pipe polls wait at least 5000 ms unless output arrives or the process exits.",
         },
         max_output_tokens: {
           type: "integer",
@@ -296,7 +335,7 @@ export function createUnifiedExecTools(
       const parsed = parseWriteInput(rawInput)
       if (!parsed.ok) return parsed.result
       try {
-        return success(
+        return processResult(
           await manager.write(parsed.value, context.signal, context.onOutput),
         )
       } catch (error) {
@@ -408,6 +447,9 @@ export function createUnifiedExecProcessManager(
         handle: spawned.handle,
         output,
         exit: spawned.exit.then(async (exit) => {
+          // No more input can be delivered while the final log is flushing.
+          entry.exited = exit
+          clearTimeout(timeout)
           await output.finish()
           return exit
         }),
@@ -419,9 +461,7 @@ export function createUnifiedExecProcessManager(
       }
       entries.set(id, entry)
       ownedProcesses.add(entry)
-      void entry.exit.then((exit) => {
-        entry.exited = exit
-        clearTimeout(timeout)
+      void entry.exit.then(() => {
         ownedProcesses.delete(entry)
       })
 
@@ -471,7 +511,9 @@ export function createUnifiedExecProcessManager(
           if (signal?.aborted) throw abortError()
           if (onOutput !== undefined)
             stopWatching = entry.output.watch(onOutput)
-          if (input.chars.length > 0 && entry.exited === undefined) {
+          const inputSkipped =
+            input.chars.length > 0 && entry.exited !== undefined
+          if (input.chars.length > 0 && !inputSkipped) {
             if (!entry.tty && input.chars !== "\u0003") {
               throw new Error(
                 "stdin is closed for plain-pipe sessions; use tty: true for interactive input.",
@@ -480,8 +522,21 @@ export function createUnifiedExecProcessManager(
             entry.handle.write(input.chars)
           }
           const startedAt = Date.now()
-          await waitForExitOrYield(entry, input.yieldTimeMs, signal)
-          return await observe(entry, startedAt, input.maxOutputTokens, entries)
+          await waitForExitOrYield(
+            entry,
+            input.yieldTimeMs,
+            signal,
+            !entry.tty && !input.chars,
+          )
+          const result = await observe(
+            entry,
+            startedAt,
+            input.maxOutputTokens,
+            entries,
+          )
+          return inputSkipped
+            ? { ...result, input_sent: false as const }
+            : result
         } finally {
           stopWatching?.()
           entry.interactionCount -= 1
@@ -622,12 +677,24 @@ async function waitForExitOrYield(
   entry: ProcessEntry,
   yieldTimeMs: number,
   signal?: AbortSignal,
+  extendSilentPoll = false,
 ): Promise<void> {
   if (entry.exited !== undefined) return
   let timer: NodeJS.Timeout | undefined
   let onAbort: (() => void) | undefined
+  let stopWatching: (() => void) | undefined
   const yielded = new Promise<void>((resolve, reject) => {
-    timer = setTimeout(resolve, yieldTimeMs)
+    timer = setTimeout(() => {
+      if (
+        !extendSilentPoll ||
+        yieldTimeMs >= DEFAULT_EMPTY_POLL_MS ||
+        entry.output.hasOutput
+      )
+        return resolve()
+      // Avoid another model round trip for a silent pipe. New output still wakes it.
+      stopWatching = entry.output.watch(() => resolve())
+      timer = setTimeout(resolve, DEFAULT_EMPTY_POLL_MS - yieldTimeMs)
+    }, yieldTimeMs)
     if (signal !== undefined) {
       onAbort = () => reject(abortError())
       signal.addEventListener("abort", onAbort, { once: true })
@@ -636,6 +703,7 @@ async function waitForExitOrYield(
   try {
     await Promise.race([entry.exit.then(() => undefined), yielded])
   } finally {
+    stopWatching?.()
     if (timer !== undefined) clearTimeout(timer)
     if (signal !== undefined && onAbort !== undefined) {
       signal.removeEventListener("abort", onAbort)
@@ -753,6 +821,10 @@ class IntervalOutputBuffer {
         )
       }
     }
+  }
+
+  get hasOutput() {
+    return this.#totalBytes > 0
   }
 
   watch(onOutput: (delta: string) => void): () => void {
@@ -991,17 +1063,24 @@ function invalid(
   return { ok: false, result: failure(code, message) }
 }
 
-function success({ logReference, ...output }: ProcessResult): ToolExecutionResult {
+function processResult({
+  logReference,
+  ...output
+}: ProcessResult): ToolExecutionResult {
   // Polls have their own call IDs. Keep the original command's log identity
   // available for checkpoints without adding it to the script-visible output.
   const recoveryFiles = logReference ? [logReference] : []
+  const unsent = "Input was not sent because the process had already exited."
   return {
-    ok: true,
+    ...(output.input_sent === false
+      ? { ok: false as const, code: "stdin_not_sent", message: unsent }
+      : { ok: true as const }),
     output,
     content: JSON.stringify(output),
     presentation: {
       toModelContent(budget) {
         const header = [
+          ...(output.input_sent === false ? [unsent] : []),
           output.session_id === undefined
             ? `Process exited with code ${output.exit_code}.`
             : `Process running with session ID ${output.session_id}. Use write_stdin to continue.`,
@@ -1019,7 +1098,7 @@ function success({ logReference, ...output }: ProcessResult): ToolExecutionResul
               output.session_id === undefined
                 ? `exit_code=${output.exit_code}`
                 : `session_id=${output.session_id}`
-            const compact = `${status} ${output.output_file}`
+            const compact = `${output.input_sent === false ? "input_sent=false " : ""}${status} ${output.output_file}`
             return {
               recoveryFiles,
               content: [{ type: "text", text: compact }],

@@ -78,6 +78,59 @@
   flex-shrink: 0;
 }
 
+.settings-version-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-version-copy {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.settings-version-copy:hover {
+  background: color-mix(in oklab, var(--foreground) 9%, transparent);
+  color: var(--foreground);
+}
+
+.settings-version-copied {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.settings-version-commit {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.settings-update-action {
+  flex-shrink: 0;
+}
+
+.settings-row p.settings-update-warning {
+  color: var(--destructive);
+}
+
+.settings-update-track {
+  margin-top: 8px;
+  max-width: 240px;
+}
+
 .settings-switch {
   appearance: none;
   width: 34px;
@@ -290,13 +343,29 @@
 }
 
 .settings-section-heading [data-power] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 400;
   color: var(--muted-foreground);
 }
 
+.settings-section-heading [data-power]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.75;
+}
+
 .settings-section-heading [data-power="awake"] {
   color: light-dark(#106945, #78dbb3);
+}
+
+.settings-section-heading [data-power="awake"]::before {
+  opacity: 1;
 }
 
 .settings-section-heading [data-power="unavailable"] {
@@ -347,7 +416,9 @@
   .window-shell:has(.settings-page) .window-titlebar {
     background: var(--settings-sidebar-background);
   }
+}
 
+@container settings-pane (width < 768px) {
   .settings-page {
     --settings-top: 20px;
     --settings-gutter: 16px;

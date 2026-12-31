@@ -4,6 +4,7 @@ import type { ApiSubscriptionProvider } from "../../protocol/application.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { useEngineStore } from "../store/engine-store.ts"
 import {
   useExecutionView,
   useProvidersStore,
@@ -12,6 +13,7 @@ import {
 } from "../store/renderer-stores.ts"
 import { QuotaMeter } from "./subscription-panel.tsx"
 import { mcpStatusLabel, mcpToolCount } from "./mcp-presentation.ts"
+import { formatContextTokens } from "../usage-format.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 
 type McpServers = RpcMethodResponses["mcp/status"]["servers"]
@@ -19,11 +21,14 @@ type Subscription = RpcMethodResponses["subscription/read"]["subscription"]
 
 export function SessionCommandPanel() {
   const panel = useUiOverlayStore((state) => state.commandPanel)
-  const selectedId = useSessionStore((state) => state.selection.sessionId)
+  const nativeSelectedId = useSessionStore((state) => state.selection.sessionId)
+  const engineId = useEngineStore((state) => state.engineId)
+  const engineSelectedId = useEngineStore((state) => state.sessionId)
+  const selectedId = engineId !== undefined ? engineSelectedId : nativeSelectedId
   if (!panel || panel.sessionId !== selectedId) return null
   return (
     <CommandPanel
-      key={`${selectedId ?? "draft"}:${panel.kind}`}
+      key={`${engineId ?? "native"}:${selectedId ?? "draft"}:${panel.kind}`}
       kind={panel.kind}
     />
   )
@@ -31,10 +36,14 @@ export function SessionCommandPanel() {
 
 function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
   const { locale, t } = useTranslation()
-  const number = new Intl.NumberFormat(locale)
   const apiBase = useSessionStore((state) => state.apiBase)
   const session = useSessionStore((state) => state.selectedSession)
-  const selectedId = useSessionStore((state) => state.selection.sessionId)
+  const nativeSelectedId = useSessionStore((state) => state.selection.sessionId)
+  const engineId = useEngineStore((state) => state.engineId)
+  const engineSelectedId = useEngineStore((state) => state.sessionId)
+  const selectedId = engineId !== undefined ? engineSelectedId : nativeSelectedId
+  const draftProjectId = useEngineStore((state) => state.draftProjectId)
+  const draftRoot = useEngineStore((state) => state.draftCwd)
   const providers = useProvidersStore((state) => state.accounts)
   const close = useUiOverlayStore((state) => state.closeCommandPanel)
   const view = useExecutionView()
@@ -89,7 +98,14 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
       const refresh = () => {
         const request = ++sequence
         void client
-          .request("mcp/status", selectedId ? { sessionId: selectedId } : {})
+          .request(
+            "mcp/status",
+            selectedId
+              ? { sessionId: selectedId }
+              : engineId && draftProjectId && draftRoot
+                ? { projectId: draftProjectId, root: draftRoot }
+                : {},
+          )
           .then(
             (response) => {
               if (current && request === sequence) {
@@ -146,7 +162,7 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
     return () => {
       current = false
     }
-  }, [apiBase, kind, selectedId, subscriptionProvider])
+  }, [apiBase, kind, engineId, draftProjectId, draftRoot, selectedId, subscriptionProvider])
 
   return (
     <section
@@ -205,8 +221,8 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {server.transport === "http" ? "HTTP" : t("Local process")} ·{" "}
-                  {mcpToolCount(server.toolCount, t)}
+                  {server.transport === "http" ? "HTTP" : t("Local process")}
+                  {server.catalog && ` · ${mcpToolCount(server.toolCount, t)}`}
                   {server.authenticated ? ` ${t("· Signed in")}` : ""}
                   {server.loginState === "pending"
                     ? ` ${t("· Sign-in pending")}`
@@ -230,21 +246,27 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
             </dd>
             <dt className="text-muted-foreground">{t("Context")}</dt>
             <dd>
-              {activeTokens === undefined
-                ? t("Available after a model response")
-                : t(
-                    activeTokens === 1
-                      ? "{0} token in the last model context"
-                      : "{0} tokens in the last model context",
-                    number.format(activeTokens),
-                  )}
-              {capacity !== undefined && (
+              {activeTokens === undefined ? (
                 <span className="text-muted-foreground">
-                  {" "}
-                  / {number.format(capacity)} {t("model window")}
-                  {usedPercent !== undefined &&
-                    ` · ${t("{0}% used ({1}% remaining)", usedPercent, 100 - usedPercent)}`}
+                  {t("No usage yet")}
                 </span>
+              ) : (
+                <div className="flex items-baseline justify-between gap-2 font-mono text-xs tabular-nums">
+                  <span>
+                    {formatContextTokens(activeTokens)}
+                    {capacity !== undefined ? (
+                      <span className="text-muted-foreground">
+                        {" / "}
+                        {formatContextTokens(capacity)}
+                      </span>
+                    ) : null}
+                  </span>
+                  {usedPercent !== undefined ? (
+                    <span className="text-muted-foreground">
+                      {usedPercent}%
+                    </span>
+                  ) : null}
+                </div>
               )}
               {usedPercent !== undefined && (
                 <span

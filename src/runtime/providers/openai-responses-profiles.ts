@@ -11,6 +11,7 @@ import {
 } from "./chatgpt-plan-request.ts"
 import type { ModelRequest, ModelResponse } from "../models/model.ts"
 import { ModelRequestControlsError } from "../models/model-request-controls.ts"
+import { prepareKimiCodeImage } from "./kimi-code-image-policy.ts"
 import {
   codexResponsesMedia,
   grokResponsesMedia,
@@ -94,6 +95,20 @@ export const grokResponsesProfile: OpenAIResponsesProfile = {
     return usage.total_tokens
   },
   neverRetryStatus: (status) => status === 525 || status === 526,
+}
+
+// Kimi Code's account catalog uses its own model IDs. Its dynamic_load flag
+// does not establish support for the Responses tool_search_output protocol.
+export const kimiCodeResponsesProfile: OpenAIResponsesProfile = {
+  id: "kimi-code",
+  supportsNativeDeferredLoading: false,
+  prepareMedia: ({ request }) => ({
+    prepare: () => ({
+      inlineImageUrls: true,
+      prepareImage: (bytes, image) =>
+        prepareKimiCodeImage(bytes, image, request.signal),
+    }),
+  }),
 }
 
 export const kimiResponsesProfile: OpenAIResponsesProfile = {

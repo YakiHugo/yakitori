@@ -5,6 +5,14 @@ import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import { isStorageKey } from "../kernel/ids.ts"
+import {
+  emptyVisualizationState,
+  isVisualizationContent,
+  type VisualizationAddress,
+  type VisualizationDocument,
+  type VisualizationState,
+  type VisualizationUpdateResult,
+} from "../protocol/visualization.ts"
 import { SessionDatabase } from "./session-database.ts"
 import { SqliteSessionProjections } from "./sqlite-session-projections.ts"
 import { reclaimSqlitePages } from "../kernel/sqlite.ts"
@@ -39,6 +47,10 @@ import type {
 // Bound synchronous maintenance to 1 MiB at the default 4 KiB page size.
 const vacuumPageBudget = 256
 
+// Match libuv's default filesystem worker pool. Each write can hold an open
+// descriptor and a copy of a potentially large tool result while syncing it.
+const maxConcurrentToolWrites = 4
+
 export class SqliteThreadStore
   extends SqliteThreadReads
   implements ThreadStore
@@ -56,6 +68,7 @@ export class SqliteThreadStore
   >()
   readonly #ephemeral = new Map<string, () => void>()
   readonly #assetWrites = new Map<string, number>()
+  readonly #toolWrites = new Map<string, Promise<void>>()
   #fileWork: Promise<void> = Promise.resolve()
   readonly #discarding = new Map<string, Promise<void>>()
   #initialized: Promise<void> | undefined
@@ -87,14 +100,23 @@ export class SqliteThreadStore
     this.#storage = new SqliteSessionJournal(this.#db)
     this.#releaseWriter = owner.claimThreadWriter()
     try {
-      this.indexes = this.#storage.transaction(
-        () =>
-          new SqliteSessionProjections(
-            this.#db,
-            this.#storage,
-            onProjectionProgress,
-          ),
-      )
+      this.indexes = this.#storage.transaction(() => {
+        // UI choices survive projection rebuilds and follow a visible prefix
+        // across a revert. A fork has a different session and starts clean.
+        this.#db.exec(`CREATE TABLE IF NOT EXISTS visualization_states (
+          thread_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          turn_id TEXT NOT NULL,
+          visualization_id TEXT NOT NULL,
+          revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND ${Number.MAX_SAFE_INTEGER}),
+          content TEXT NOT NULL,
+          PRIMARY KEY (thread_id, turn_id, visualization_id)
+        ) STRICT`)
+        return new SqliteSessionProjections(
+          this.#db,
+          this.#storage,
+          onProjectionProgress,
+        )
+      })
       if (this.indexes.rebuilt) this.reclaimUnusedPages()
     } catch (error) {
       this.#releaseWriter()
@@ -112,6 +134,70 @@ export class SqliteThreadStore
     if (this.#closing) throw new Error("Thread store is closed.")
   }
 
+  #visualizationSource({
+    sessionId,
+    rolloutId,
+    turnId,
+    id,
+  }: VisualizationAddress) {
+    return this.journal.head(sessionId)?.rolloutId === rolloutId
+      ? this.indexes.history.readVisualization(sessionId, turnId, id)
+      : undefined
+  }
+
+  #visualizationState({
+    sessionId,
+    turnId,
+    id,
+  }: VisualizationAddress): VisualizationState {
+    const row = this.#db
+      .prepare(`SELECT revision, content FROM visualization_states
+      WHERE thread_id=? AND turn_id=? AND visualization_id=?`)
+      .get(sessionId, turnId, id)
+    if (!row) return emptyVisualizationState
+    const content: unknown = JSON.parse(String(row.content))
+    if (!isVisualizationContent(content))
+      throw new Error("Invalid stored visualization state.")
+    return { revision: Number(row.revision), content }
+  }
+
+  async readVisualization(
+    address: VisualizationAddress,
+  ): Promise<VisualizationDocument | undefined> {
+    const html = this.#visualizationSource(address)
+    if (html === undefined) return undefined
+    return { html, state: this.#visualizationState(address) }
+  }
+
+  async updateVisualization(
+    input: VisualizationAddress & VisualizationState,
+  ): Promise<VisualizationUpdateResult | undefined> {
+    // BEGIN IMMEDIATE keeps the current rollout, receipt and revision check
+    // in the same transaction as the write. No turn or journal event is added.
+    return this.journal.transaction(() => {
+      if (this.#visualizationSource(input) === undefined) return undefined
+      const current = this.#visualizationState(input)
+      if (current.revision !== input.revision)
+        return { updated: false, state: current }
+      if (!isVisualizationContent(input.content))
+        throw new Error("Invalid visualization content.")
+      const state = { revision: current.revision + 1, content: input.content }
+      this.#db
+        .prepare(`INSERT INTO visualization_states
+        (thread_id,turn_id,visualization_id,revision,content) VALUES (?,?,?,?,?)
+        ON CONFLICT(thread_id,turn_id,visualization_id) DO UPDATE SET
+          revision=excluded.revision, content=excluded.content`)
+        .run(
+          input.sessionId,
+          input.turnId,
+          input.id,
+          state.revision,
+          JSON.stringify(state.content),
+        )
+      return { updated: true, state }
+    })
+  }
+
   close(): Promise<void> {
     this.#closing ??= this.#close()
     return this.#closing
@@ -119,6 +205,7 @@ export class SqliteThreadStore
 
   async #close() {
     await this.#fileWork
+    await Promise.all(this.#toolWrites.values())
     this.staged.clear()
     this.#writers.clear()
     this.#reservations.clear()
@@ -476,6 +563,7 @@ export class SqliteThreadStore
   async withRolloutAssetMutation<T>(
     id: string,
     mutate: () => Promise<T>,
+    toolDirectory?: string,
   ): Promise<T> {
     this.assertOpen()
     requireThreadId(id)
@@ -492,20 +580,45 @@ export class SqliteThreadStore
     // Pin the physical identity at admission, including while mkdir or an
     // earlier mutation is pending. A new thread cannot reuse it during deletion.
     this.#assetWrites.set(id, (this.#assetWrites.get(id) ?? 0) + 1)
-    return this.#queueFiles(async () => {
-      try {
-        await ensureRolloutAssetDirectory(dirname(this.#files), id)
-        return await mutate()
-      } finally {
-        const remaining = Number(this.#assetWrites.get(id)) - 1
-        if (remaining > 0) this.#assetWrites.set(id, remaining)
-        else this.#assetWrites.delete(id)
+    try {
+      if (toolDirectory === undefined) {
+        return await this.#queueFiles(async () => {
+          await ensureRolloutAssetDirectory(dirname(this.#files), id)
+          return mutate()
+        })
       }
+      // Serialize creation and sync of shared parents, then allow distinct
+      // call directories to publish independently, even on case-folding disks.
+      const key = join(id, toolDirectory).toLowerCase()
+      const { writing } = await this.#scheduleFiles(async () => {
+        await this.#toolWrites.get(key)
+        if (this.#toolWrites.size >= maxConcurrentToolWrites)
+          await Promise.race(this.#toolWrites.values())
+        await ensureRolloutAssetDirectory(dirname(this.#files), id, true)
+        const writing = mutate()
+        const release = () => {
+          this.#toolWrites.delete(key)
+        }
+        this.#toolWrites.set(key, writing.then(release, release))
+        return { writing }
+      })
+      return await writing
+    } finally {
+      const remaining = Number(this.#assetWrites.get(id)) - 1
+      if (remaining > 0) this.#assetWrites.set(id, remaining)
+      else this.#assetWrites.delete(id)
+    }
+  }
+
+  // Collection, deletion and attachment mutations still require exclusive access.
+  #queueFiles<T>(work: () => Promise<T>) {
+    return this.#scheduleFiles(async () => {
+      await Promise.all(this.#toolWrites.values())
+      return work()
     })
   }
 
-  // Asset callbacks span awaits. Collection and lock release must drain them.
-  #queueFiles<T>(work: () => Promise<T>) {
+  #scheduleFiles<T>(work: () => Promise<T>) {
     const result = this.#fileWork.then(work)
     this.#fileWork = result.then(
       () => {},

@@ -1474,6 +1474,47 @@ describe("goal runtime", () => {
     expect(provider.requests).toHaveLength(1)
   })
 
+  it.each([
+    ["false", "blocked"],
+    ["true", "complete"],
+  ] as const)("uses the exit status of %s for unchanged-answer progress", async (cmd, status) => {
+    const attempts = [1, 2, 3].flatMap((index) => [
+      step({
+        stopReason: "tool_use",
+        content: [
+          {
+            type: "tool_call",
+            id: `run_${index}`,
+            name: "exec_command",
+            input: { cmd },
+          },
+        ],
+      }),
+      step(final("Still checking.")),
+      step(
+        final(
+          JSON.stringify({
+            verdict: "continue",
+            reason: `Verify item ${index}.`,
+          }),
+        ),
+      ),
+    ])
+    const provider = script(...attempts, step(complete), step(accepted))
+    const { application } = await app(provider.stream)
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Verify the result",
+      }),
+    )
+    await expect
+      .poll(async () => (await readGoal(application, sessionId))?.status)
+      .toBe(status)
+    expect(provider.requests).toHaveLength(status === "complete" ? 11 : 9)
+  })
+
   it("blocks after three turns whose commands cannot execute and no tool succeeds", async () => {
     const execute: ModelResponse = {
       stopReason: "tool_use",

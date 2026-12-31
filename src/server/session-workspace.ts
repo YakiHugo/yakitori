@@ -12,6 +12,37 @@ function containsDirectory(root: string, directory: string): boolean {
   )
 }
 
+export async function resolveContainingProjectId(
+  projectStore: ProjectStore,
+  cwd: string,
+): Promise<string | undefined> {
+  let canonicalCwd: string
+  try {
+    canonicalCwd = await realpath(cwd)
+  } catch {
+    return undefined
+  }
+  let best: { readonly id: string; readonly length: number } | undefined
+  let cursor: string | undefined
+  do {
+    const page = await projectStore.listProjects({
+      limit: 100,
+      ...(cursor === undefined ? {} : { cursor }),
+    })
+    for (const project of page.projects) {
+      const roots = await canonicalProjectRoots(project.roots)
+      for (const root of roots) {
+        if (!containsDirectory(root, canonicalCwd)) continue
+        if (best === undefined || root.length > best.length) {
+          best = { id: project.id, length: root.length }
+        }
+      }
+    }
+    cursor = page.nextCursor
+  } while (cursor !== undefined)
+  return best?.id
+}
+
 export async function resolveProjectConfigRoot(
   projectStore: ProjectStore,
   cwd: string,

@@ -507,7 +507,7 @@ describe("Turn processor", () => {
     ).toHaveLength(12)
   })
 
-  it("continues polling a silent live command until it exits", async () => {
+  it("continues polling a silent live PTY beyond the repeated-call limit until it exits", async () => {
     let polling = 0
     let root = ""
     const runtime = await createRuntime(async function* (request) {
@@ -526,6 +526,7 @@ describe("Turn processor", () => {
                 name: "exec_command",
                 input: {
                   cmd: "while [ ! -f release ]; do sleep 0.05; done; printf finished",
+                  tty: true,
                   yield_time_ms: 250,
                 },
               },
@@ -4088,6 +4089,16 @@ describe("Turn processor", () => {
       .toEqual({ completed: "new direction" })
     expect(effects).toBe(0)
     expect(permissionGate.list(thread.id)).toHaveLength(0)
+    const stored = await runtime.store.readThread(thread.id)
+    const command = stored?.rollout.find(
+      ({ item }) =>
+        item.type === "item_completed" &&
+        "toolCallId" in item.item &&
+        item.item.toolCallId === "old_command",
+    )
+    expect(command?.item).toMatchObject({
+      item: { error: { code: "steered_before_start" } },
+    })
     expect(JSON.stringify(thread.snapshot().context.history)).toContain(
       "Do not run that command",
     )
@@ -6803,11 +6814,13 @@ it("rebuilds Anthropic's shared user and parallel-tool media budget for retries,
           ),
       ),
   ).toEqual(durableMedia)
-  const retainedDocuments = durableMedia
-    .flatMap((item) =>
-      item.role === "user" || item.role === "tool" ? item.content : [],
-    )
-    .filter((block): block is ModelDocumentBlock => block.type === "document")
+  const retainedDocuments = durableMedia.flatMap((item) =>
+    item.role === "user" || item.role === "tool"
+      ? item.content.filter(
+          (block): block is ModelDocumentBlock => block.type === "document",
+        )
+      : [],
+  )
   expect(retainedDocuments).toHaveLength(3)
   for (const retained of retainedDocuments) {
     expect(retained.data).toBeUndefined()

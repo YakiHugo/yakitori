@@ -1,7 +1,25 @@
 import { isComputerToolEntry as isComputerEntry } from "./computer-activity.ts"
 import { type ExecutionEntry, executionEntryKey } from "./execution-view.ts"
+import { type Message, type Translate, translators } from "./i18n/messages.ts"
 
 type ToolEntry = Extract<ExecutionEntry, { kind: "tool" }>
+type HostedToolEntry = Extract<ExecutionEntry, { kind: "hosted_tool" }>
+export type ActivityActionEntry = ToolEntry | HostedToolEntry
+
+const threadCollaborationToolNames = new Set([
+  "list_models",
+  "create_thread",
+  "list_threads",
+  "read_thread",
+  "send_message_to_thread",
+  "wait_threads",
+])
+
+const mcpResourceReadTools = new Set([
+  "read_resource",
+  "list_resources",
+  "list_resource_templates",
+])
 
 export function isComputerToolEntry(entry: ExecutionEntry): boolean {
   return isComputerEntry(entry)
@@ -11,12 +29,23 @@ export type ActivityBatchEntry = Extract<
   { kind: "reasoning" | "tool" | "hosted_tool" }
 >
 
+export type ComputerBatch = readonly [
+  ToolEntry,
+  ...Extract<ActivityBatchEntry, { kind: "tool" | "reasoning" }>[],
+]
+
 export function isComputerOnlyBatch(
   entries: readonly ActivityBatchEntry[],
-): entries is readonly [ToolEntry, ...ToolEntry[]] {
+): entries is ComputerBatch {
   return (
-    entries.length > 0 &&
-    entries.every((entry) => entry.kind === "tool" && isComputerEntry(entry))
+    entries[0]?.kind === "tool" &&
+    entries.every(
+      (entry) =>
+        entry.kind === "reasoning" ||
+        (entry.kind === "tool" &&
+          entry.state !== "skipped" &&
+          isComputerEntry(entry)),
+    )
   )
 }
 
@@ -71,9 +100,14 @@ export function groupConversationActivity(
         batch.length > 0 &&
         batch[0] !== undefined &&
         isComputerToolEntry(batch[0])
-      // Keep contiguous computer-use actions in their own batch so the
-      // transcript can render one morphing preview/summary card for them.
-      if (batch.length > 0 && nextComputer !== currentComputer) flushBatch()
+      // Model deliberation belongs to the same sequence of window actions.
+      // Keep it in the disclosure, in order, without counting it as input.
+      if (
+        batch.length > 0 &&
+        entry.kind !== "reasoning" &&
+        nextComputer !== currentComputer
+      )
+        flushBatch()
       batch.push(entry)
       continue
     }
@@ -84,34 +118,117 @@ export function groupConversationActivity(
   return activity
 }
 
-export function summarizeToolBatch(entries: readonly ToolEntry[]): string {
-  const counts = new Map<
-    ToolEntry["execution"]["type"] | "computer_action",
-    number
-  >()
+type BatchActionCategory =
+  | "skipped"
+  | "read"
+  | "search"
+  | "edit"
+  | "command"
+  | "web_search"
+  | "web_fetch"
+  | "computer_action"
+  | "skill"
+  | "thread"
+  | "collaboration"
+  | "image"
+  | "tool"
+
+const batchCategoryLabels: Readonly<
+  Record<BatchActionCategory, readonly [Message, Message]>
+> = {
+  skipped: ["{0} skipped", "{0} skipped"],
+  read: ["{0} read", "{0} reads"],
+  search: ["{0} search", "{0} searches"],
+  edit: ["{0} edit", "{0} edits"],
+  command: ["{0} command", "{0} commands"],
+  web_search: ["{0} web search", "{0} web searches"],
+  web_fetch: ["{0} page fetch", "{0} page fetches"],
+  computer_action: ["{0} computer action", "{0} computer actions"],
+  skill: ["{0} skill", "{0} skills"],
+  thread: ["{0} thread action", "{0} thread actions"],
+  collaboration: ["{0} collaboration call", "{0} collaboration calls"],
+  image: ["{0} image", "{0} images"],
+  tool: ["{0} tool call", "{0} tool calls"],
+}
+
+function batchCategoryOf(entry: ActivityActionEntry): BatchActionCategory {
+  if (entry.kind === "hosted_tool") {
+    switch (entry.tool.kind) {
+      case "web_search":
+        return "web_search"
+      case "web_fetch":
+        return "web_fetch"
+      case "file_search":
+      case "lookup":
+        return "search"
+      case "code_execution":
+        return "command"
+      case "image_generation":
+        return "image"
+      case "mcp":
+        return "tool"
+    }
+  }
+  if (entry.state === "skipped") return "skipped"
+  if (isComputerToolEntry(entry)) return "computer_action"
+  switch (entry.execution.type) {
+    case "file_read":
+      return "read"
+    case "file_search":
+      return "search"
+    case "file_change":
+      return "edit"
+    case "command_execution":
+      return "command"
+    case "web_search":
+      return "web_search"
+    case "web_fetch":
+      return "web_fetch"
+    case "collaboration_tool_call":
+      return "collaboration"
+    case "visualization":
+      return "tool"
+    case "mcp_tool_call":
+      if (
+        entry.execution.server === "yakitori" &&
+        threadCollaborationToolNames.has(entry.execution.tool)
+      ) {
+        return "thread"
+      }
+      if (mcpResourceReadTools.has(entry.execution.tool)) return "read"
+      return "tool"
+    case "dynamic_tool_call":
+      return dynamicToolCategory(entry.execution.name)
+  }
+}
+
+function dynamicToolCategory(name: string): BatchActionCategory {
+  const normalized = name.trim().toLowerCase()
+  if (normalized === "skill") return "skill"
+  if (normalized === "view_image" || normalized === "read_document")
+    return "read"
+  if (normalized === "write_stdin" || normalized === "run_script")
+    return "command"
+  if (normalized === "tool_search") return "search"
+  if (threadCollaborationToolNames.has(normalized)) return "thread"
+  return "tool"
+}
+
+export function summarizeToolBatch(
+  entries: readonly ActivityActionEntry[],
+  t: Translate = translators.en,
+): string {
+  const counts = new Map<BatchActionCategory, number>()
   for (const entry of entries) {
-    const type = isComputerToolEntry(entry)
-      ? "computer_action"
-      : entry.execution.type
-    counts.set(type, (counts.get(type) ?? 0) + 1)
+    const category = batchCategoryOf(entry)
+    counts.set(category, (counts.get(category) ?? 0) + 1)
   }
   // Counts describe calls, not distinct paths: rereading a file is still a
   // separate action whose result must remain available in chronological order.
   return [...counts]
-    .map(([type, count]) => {
-      const labels = {
-        file_read: ["read", "reads"],
-        file_search: ["search", "searches"],
-        file_change: ["edit", "edits"],
-        command_execution: ["command", "commands"],
-        web_search: ["web search", "web searches"],
-        web_fetch: ["page fetch", "page fetches"],
-        computer_action: ["computer action", "computer actions"],
-        mcp_tool_call: ["MCP call", "MCP calls"],
-        dynamic_tool_call: ["tool call", "tool calls"],
-        collaboration_tool_call: ["collaboration call", "collaboration calls"],
-      }[type]
-      return `${count} ${count === 1 ? labels[0] : labels[1]}`
+    .map(([category, count]) => {
+      const [singular, plural] = batchCategoryLabels[category]
+      return t(count === 1 ? singular : plural, count)
     })
     .join(" · ")
 }

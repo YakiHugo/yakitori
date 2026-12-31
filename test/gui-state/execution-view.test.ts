@@ -1643,6 +1643,57 @@ describe("execution view", () => {
     expect(permission).not.toHaveProperty("behavior")
   })
 
+  it("places a steer after intervening tool outcomes in the same order live and on replay", () => {
+    const pending = reduceExecutionView(createExecutionViewState(), {
+      type: "input_pending",
+      requestId: "update",
+      content: inputParts("Consult neon"),
+      at: "2026-11-12T00:00:00.000Z",
+    })
+    const facts: KernelEvent[] = [
+      { type: EventType.TurnStarted, data: { turnId: "turn_1" } },
+      toolCompleted({
+        itemId: "item_call",
+        toolCallId: "tool_1",
+        resultItemId: "item_result",
+        turnId: "turn_1",
+        content: { kind: "text", text: "Not executed" },
+        error: { code: "steered_before_start", message: "Skipped" },
+      }),
+      {
+        type: EventType.InputAdmitted,
+        data: {
+          requestId: "update",
+          inputId: "message_update",
+          steered: true,
+          role: InputRole.User,
+          content: inputFixture(inputParts("Consult neon")),
+        },
+      },
+    ]
+    const reduce = (initial: typeof pending) =>
+      facts.reduce(
+        (state, event, index) =>
+          reduceExecutionView(state, {
+            type: "durable",
+            event: createExecutionEnvelope({
+              sessionId,
+              seq: index + 1,
+              event,
+              createdAt: "2026-11-12T00:00:00.000Z",
+            }),
+          }),
+        initial,
+      )
+    const live = reduce(pending)
+    expect(live.entries).toMatchObject([
+      { kind: "tool", state: "skipped" },
+      { kind: "user_input", inputId: "message_update", turnId: "turn_1" },
+    ])
+    expect(live.entries[0]).not.toHaveProperty("resultError")
+    expect(live.entries).toEqual(reduce(createExecutionViewState()).entries)
+  })
+
   it("renders a recorded open-tool disposition when the turn is interrupted", () => {
     const facts: KernelEvent[] = [
       toolStarted({

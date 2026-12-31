@@ -18,7 +18,10 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
     },
   }),
 }))
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const disconnected: ComputerUseStatus = {
   available: true,
@@ -34,7 +37,7 @@ it("can stop input before the initial probe returns and ignores a late connected
     method === "computer/takeover" ? disconnected : probe.promise,
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
-  fireEvent.click(screen.getByRole("button", { name: "Take over computer" }))
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
   await screen.findByRole("button", { name: "Connect computer" })
   await act(async () => {
     probe.resolve({ ...disconnected, connected: true })
@@ -60,7 +63,7 @@ it("a slow refresh cannot interrupt takeover or expose reconnection while input 
   fireEvent.click(
     screen.getByRole("button", { name: "Refresh computer connection" }),
   )
-  fireEvent.click(screen.getByRole("button", { name: "Take over computer" }))
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
   panel.rerender(
     <ComputerPanel apiBase="http://localhost:4100" active={false} />,
   )
@@ -115,10 +118,8 @@ it.each([
     method === "computer/takeover" ? stopped.promise : status,
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
-  await screen.findByRole("button", {
-    name: connected ? "Disconnect" : "Connect computer",
-  })
-  fireEvent.click(screen.getByRole("button", { name: "Take over computer" }))
+  await screen.findByRole("button", { name: "Disconnect" })
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
   expect(screen.queryByRole("button", { name: "Connect computer" })).toBeNull()
   expect(
     screen
@@ -141,7 +142,9 @@ it.each([
   ).toBe(false)
 })
 
-it("requires OS access before presenting a connected computer as ready, and refreshes after access changes", async () => {
+it("opens only the missing permission and verifies it on return before showing Ready", async () => {
+  const openPrivacySettings = vi.fn(async () => {})
+  vi.stubGlobal("yakitoriDesktop", { computer: { openPrivacySettings } })
   const status: ComputerUseStatus = {
     available: true,
     connected: true,
@@ -159,18 +162,25 @@ it("requires OS access before presenting a connected computer as ready, and refr
         : current,
   )
   render(<ComputerPanel apiBase="http://localhost:4100" />)
-  await screen.findByText("Connected · macOS access required")
-  expect(screen.queryByText("Ready for your next message")).toBeNull()
-  expect(screen.queryByText(/Describe the app and task/)).toBeNull()
+  const shortcut = await screen.findByRole("button", {
+    name: "Open Accessibility",
+  })
+  expect(screen.queryByRole("button", { name: /Open Screen/ })).toBeNull()
+  fireEvent.click(shortcut)
+  expect(openPrivacySettings).toHaveBeenCalledWith("accessibility")
+  expect(screen.queryByText("Ready")).toBeNull()
   current = {
     ...status,
     permissions: { accessibility: true, screenRecording: true },
   }
-  fireEvent.click(
-    screen.getByRole("button", { name: "Refresh computer connection" }),
-  )
-  await screen.findByText("Ready for your next message")
-  expect(screen.queryByText("Connected · macOS access required")).toBeNull()
-  expect(screen.queryByText(/If macOS requests access/)).toBeNull()
-  expect(screen.getByText(/Describe the app and task/)).toBeDefined()
+  fireEvent.focus(window)
+  await screen.findByText("Ready")
+  expect(
+    screen.queryByRole("button", { name: "Open Accessibility" }),
+  ).toBeNull()
+  request.mockRejectedValueOnce(new Error("Connection lost"))
+  fireEvent.focus(window)
+  await screen.findByRole("alert")
+  expect(screen.queryByText("Ready")).toBeNull()
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeDefined()
 })

@@ -26,6 +26,18 @@ their observation combines several windows. Background typing requires confirmed
 AX focus. This does not establish support for every macOS application, other
 Spaces, capture of minimized windows, locked desktops, or arbitrary canvas keyboard input.
 
+While a turn addresses a window, the native helper listens for user clicks,
+scrolls and key presses there. It checks event routing and process identity
+without reading keystrokes. Pointer movement and read-only previews do not
+trigger a pause. Display observations alone do not identify a target window.
+Shared foreground delivery still requires an idle desktop.
+
+On user input the helper invalidates its ticket, cancels work in progress and
+notifies the owning turn over its MCP connection. Cleanup releases held input
+before the turn settles. A fresh observation is needed to resume, since an
+already-dispatched action may have taken effect. Disconnecting computer use
+from the panel stops all turns using that connection.
+
 The Wuu reference was inspected at
 `2903ea990580a92e53215781cd99a821c5df80f3` (2026-10-17), including its native
 input/capture, focus, virtual-display and process contracts. Launch resolution and

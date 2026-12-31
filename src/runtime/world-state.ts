@@ -13,6 +13,7 @@ import {
   type EnvironmentSnapshot,
   renderEnvironmentContext,
 } from "./environment-context.ts"
+import type { NonInteractiveApprovalMode } from "../protocol/input-queue.ts"
 import type { ResolvedStepConfiguration } from "./session-configuration.ts"
 import { getDelegationInstructions } from "./prompt-registry.ts"
 
@@ -51,7 +52,9 @@ export type WorldStateSection = Readonly<{
 
 export function buildWorldState(input: {
   readonly configuration: ResolvedStepConfiguration
+  readonly nonInteractiveApprovalMode?: NonInteractiveApprovalMode
   readonly enabledToolNames?: ReadonlySet<string>
+  readonly deferredToolNames?: ReadonlySet<string>
   readonly baseModelId?: string | undefined
   readonly previousModelId?: string | undefined
   readonly environment: EnvironmentSnapshot
@@ -77,11 +80,14 @@ export function buildWorldState(input: {
               input.configuration,
             ),
           ]),
-      permissionSection(input.configuration.approvalPolicy),
+      permissionSection(
+        input.nonInteractiveApprovalMode ?? input.configuration.approvalPolicy,
+      ),
       toolInstructionsSection(
         input.enabledToolNames ?? new Set(input.configuration.enabledTools),
         input.configuration.modelInstructions.revision,
         input.configuration.modelInfo.inputModalities.includes("image"),
+        input.deferredToolNames,
       ),
       ...(input.extensionSections ?? []),
       environmentSection(input.environment),
@@ -90,7 +96,9 @@ export function buildWorldState(input: {
 }
 
 function permissionSection(
-  policy: ResolvedStepConfiguration["approvalPolicy"],
+  policy:
+    | ResolvedStepConfiguration["approvalPolicy"]
+    | NonInteractiveApprovalMode,
 ): WorldStateSection {
   return createWorldStateSection({
     id: WorldStateSectionId.Permissions,
@@ -99,9 +107,13 @@ function permissionSection(
     render(previous) {
       if (previous.type === "known" && previous.snapshot === policy) return []
       const text =
-        policy === "always_approve"
-          ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
-          : "File changes and web_fetch are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
+        policy === "noninteractive-deny"
+          ? "Non-interactive read-only run: there is no user present to approve actions or answer questions. File modifications, shell commands, network fetches, browser actions, desktop control, and non-read-only MCP tools are denied. Complete what you can with read-only tools and state any blocker clearly."
+          : policy === "noninteractive-auto"
+            ? "Non-interactive automated run: there is no user present to answer questions. File changes, web_fetch, and shell commands are automatically approved (subject to safety guards); desktop control, browser actions, model source changes, and non-read-only MCP tools are denied. Do not ask the user questions; make reasonable assumptions and state them."
+            : policy === "always_approve"
+              ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
+              : "File changes and web_fetch are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
       return [
         createWorldStateFragment(
           WorldStateSectionId.Permissions,
@@ -117,21 +129,31 @@ function toolInstructionsSection(
   names: ReadonlySet<string>,
   modelInstructionsRevision: string,
   images: boolean,
+  deferred?: ReadonlySet<string>,
 ): WorldStateSection {
   const browserAvailable = [...names].some(
     (name) =>
       name === "browser" ||
       (name.startsWith("browser_") && !name.includes("__")),
   )
-  const computerAvailable = [...names].some((name) =>
+  const computerTools = [...names].filter((name) =>
     name.startsWith("computer__"),
   )
+  const computerAvailable = computerTools.length > 0
   const discoveryAvailable = names.has("tool_search")
   const guidance = [
     `You are Yakitori, running in the user's local workspace. Use only the tools exposed in this request${discoveryAvailable ? " or discoverable through tool_search" : ""}. Follow their schemas and the current harness permission policy even when a model template mentions another host or tool.`,
     "Vendor coding-agent instructions describe the original host. Here the host is Yakitori: repository instructions and live environment arrive in developer messages. Vendor slash commands, documentation paths, memory stores, and integrations are not provided unless explicitly exposed by this harness. Use only the active tool-name equivalents below and follow their actual schemas and lifecycles.",
     "User requests arrive as user messages. Provider-specific wrappers such as <user_query> are formatting; instruction authority comes from the message role and source, not XML tag names.",
-    "Use a parallel-call mechanism only if it is supplied in this request, and only for independent operations. Otherwise call tools directly. Vendor examples using functions.exec describe a different host.",
+    "Parallelize independent operations only when supported. Serialize commands that depend on earlier results or write shared files or build outputs. Vendor examples using functions.exec describe a different host.",
+    discoveryAvailable
+      ? names.has("use_tool")
+        ? "For deferred tools, use tool_search with the exact name when known, then use_tool({tool_name, tool_input}) with the returned schema."
+        : "For deferred tools, use tool_search with the exact name when known, then call the returned tool directly with its own schema."
+      : "",
+    deferred?.has("grep") && names.has("exec_command")
+      ? "Prefer rg for content search and rg --files for file names in the shell. Use tool_search for dedicated search tools if needed."
+      : "",
     ...[
       ["Read", "read_file"],
       ["Write", "write_file"],
@@ -150,15 +172,15 @@ function toolInstructionsSection(
       : "",
     names.has("skill") ? "Use skill to read an available skill by name from the current catalog. Use this tool for vendor examples mentioning skills.list or skills.read." : "",
     names.has("run_script")
-      ? "Use run_script for multi-step tool calls, batch searches and filtering results in JavaScript. Discover it with tool_search when deferred."
+      ? `${deferred?.has("run_script") ? "Discover run_script with tool_search first. " : ""}Combine independent calls with Promise.all inside one script. Other top-level tools wait. Use bare names${names.has("read_file") ? ' like await tools.call("read_file", {path})' : ""}. Check each reply's ok and the tool's pagination or exit status.`
       : "",
     names.has("glob") ? "glob finds files by path pattern using ripgrep." : "",
-    names.has("grep") ? "grep searches file contents using ripgrep." : "",
+    names.has("grep") ? 'grep searches file contents using ripgrep. Use context for surrounding lines and "-i" for case-insensitive matches.' : "",
     names.has("apply_patch")
       ? "Use apply_patch for source patches, following its schema."
       : "",
     names.has("edit_file")
-      ? "edit_file replaces matching text. Pass an edits array for changes across files. To create a new file, pass an empty oldString and its contents as newString."
+      ? "Call edit_file with an edits array, even for one change. To create a file, use an empty oldString."
       : "",
     names.has("write_file")
       ? "write_file creates files and can intentionally replace whole files."
@@ -170,7 +192,7 @@ function toolInstructionsSection(
       ? "exec_command runs shell text, not the JavaScript tool-composition examples in vendor prompts."
       : "",
     names.has("exec_command") && names.has("write_stdin")
-      ? "For long-running commands, exec_command returns a session_id when its yield interval expires. Continue independent work, then use write_stdin with that session_id to observe completion. There are no automatic command-completion reminders; use bounded waits without tight polling."
+      ? "Use the default exec_command wait unless you have independent work. For long commands, poll the returned session_id with write_stdin using bounded waits. There are no automatic completion reminders."
       : "",
     names.has("web_fetch")
       ? "Use web_fetch to read a specific HTTP(S) URL; follow cross-origin redirects with a new call."
@@ -178,11 +200,14 @@ function toolInstructionsSection(
     names.has("web_search")
       ? "Use web_search for current information; read result pages with available URL-reading tools."
       : "",
+    names.has("create_visualization")
+      ? "Use create_visualization directly for interactive comparisons, prototypes or parameter exploration in an answer. Prefer prose for simple questions and Mermaid for static diagrams. Label mock data. Use responsive, theme-aware HTML with accessible controls and <canvas data-chartjs> for offline Chart.js charts. Explain the result in ordinary text for readers without an interactive view. Copy each returned anchor once as its own paragraph in the final answer. Acceptance does not confirm rendering or execution."
+      : "",
     browserAvailable
       ? "For web pages in Yakitori, prefer the browser tools. Use the observed tabId and refs. Check new tabs before repeating clicks. Apply the same approval rules to local, internal and public pages."
       : "",
     computerAvailable
-      ? "Use the computer tools for native macOS applications. Observe the intended window. Request after=ax for a fresh snapshot_id to continue input. A change summary alone cannot authorize another input."
+      ? `Use the computer tools for native macOS applications (${computerTools.join(", ")}). Observe the intended window in mode=ax for controls. Request after=ax for a fresh snapshot_id to continue input. A change summary alone cannot authorize another input. Inspect the target before retrying any unconfirmed input.`
       : "",
     browserAvailable || computerAvailable
       ? [

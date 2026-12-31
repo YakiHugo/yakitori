@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises"
-import { isAssetSource } from "../protocol/asset-types.ts"
+import { attachmentFiles, isAssetSource } from "../protocol/asset-types.ts"
 import { isInputContent } from "../core/user-input.ts"
 import { InvalidImageDataError } from "../kernel/image-metadata.ts"
 import {
@@ -29,7 +29,7 @@ import {
   invalidInput,
 } from "./thread-handler-errors.ts"
 import type { SessionCreateDefaults } from "./session-handler-contract.ts"
-const sessionListOrder = "updated_at_desc"
+const sessionListOrder = "sidebar_at_desc"
 const maxCancelReasonLength = 512
 
 export function requireCreateSessionRequest(input: unknown) {
@@ -124,6 +124,13 @@ function requireArchivedFilter(value: unknown): boolean {
   return value === true
 }
 
+function requireOptionalArchivedFilter(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "boolean")
+    throw invalidInput("archived must be a boolean.")
+  return value
+}
+
 export function requireListSessionsRequest(input: unknown) {
   const record = requireRecord(input, "Session list request must be an object.")
   const limit = requireOptionalLimit(record.limit)
@@ -154,9 +161,10 @@ export function requireSearchSessionsRequest(input: unknown) {
     input,
     "Session search request must be an object.",
   )
+  const archived = requireOptionalArchivedFilter(record.archived)
   const cursor = requireOptionalString(record.cursor, "cursor")
   return {
-    archived: requireArchivedFilter(record.archived),
+    ...(archived === undefined ? {} : { archived }),
     toolActivity: requireToolActivityFilter(record.toolActivity),
     searchTerm: requireSearchTerm(record.searchTerm),
     limit: requireSearchLimit(record.limit),
@@ -514,7 +522,7 @@ function requireAdmissionInputContent(
     throw invalidInput(
       `content.references must not exceed ${maxContextBytes} bytes.`,
     )
-  for (const attachment of value.attachments) {
+  for (const attachment of attachmentFiles(value.attachments)) {
     if (Buffer.byteLength(attachment.name, "utf8") > 255)
       throw invalidInput("Attachment name is too long.")
     if (!isAssetSource(attachment.file))
@@ -606,7 +614,7 @@ export function encodeSessionListCursor(
       sectionId,
       order:
         typeof sectionId === "string"
-          ? "section_position_asc"
+          ? "section_position_asc_sidebar_at_desc"
           : sessionListOrder,
       limit,
       anchor,
@@ -662,7 +670,7 @@ export function decodeSessionListCursor(
     payload.resource === "sessions" &&
     payload.order ===
       (typeof sectionId === "string"
-        ? "section_position_asc"
+        ? "section_position_asc_sidebar_at_desc"
         : sessionListOrder) &&
     payload.limit === limit &&
     payload.workingDirectory === workingDirectory &&

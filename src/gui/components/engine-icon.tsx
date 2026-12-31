@@ -37,6 +37,7 @@ const brands = new Map<string, ExternalEngineBrand>([
   ["claude", "claude"],
   ["claudecode", "claude"],
   ["codex", "codex"],
+  ["codexappserver", "codex"],
   ["codexcli", "codex"],
   ["cursor", "cursor"],
   ["cursoragent", "cursor"],

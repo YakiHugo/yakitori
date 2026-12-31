@@ -80,10 +80,14 @@ export function createToolSearchIndex(
 
       const queryTerms = [...new Set(tokenize(query))]
       if (queryTerms.length === 0) return []
+      // Prioritize explicit names without dropping other requested capabilities.
+      const names = new Set(normalized.match(/[a-z0-9_-]+/g))
       return documents
         .map((document, index) => ({
           document,
           index,
+          named:
+            names.has(document.canonicalName) || names.has(document.bareName),
           score: queryTerms.reduce(
             (score, term) =>
               score +
@@ -99,7 +103,10 @@ export function createToolSearchIndex(
         }))
         .filter((candidate) => candidate.score > 0)
         .sort(
-          (left, right) => right.score - left.score || left.index - right.index,
+          (left, right) =>
+            Number(right.named) - Number(left.named) ||
+            right.score - left.score ||
+            left.index - right.index,
         )
         .slice(0, limit)
         .map((candidate) => candidate.document.definition)

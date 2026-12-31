@@ -90,6 +90,13 @@ extension Computer {
         let screenKeyboardPID = foreground && ticket.scope == .screen && element == nil && keyboard
             ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         let resourcePID = window?.pid ?? screenKeyboardPID
+        if let window {
+            try watchInput(in: [window])
+        } else if let screenKeyboardPID,
+                  let focused = elementAttribute(AXUIElementCreateApplication(screenKeyboardPID), kAXFocusedWindowAttribute),
+                  let id = accessibilityWindowID(focused) {
+            try watchInput(in: ticket.windows.filter { $0.pid == screenKeyboardPID && $0.windowID == id })
+        }
         let resourcePIDs = Set([resourcePID, hovered?.window.pid].compactMap { $0 })
         let appResources = resourcePIDs.filter { isolation?.owns($0) != true }.map { "app-\($0)" }
         let resources = try await NativeResources.acquire(appResources + (foreground ? ["foreground"] : []))
@@ -103,6 +110,7 @@ extension Computer {
         if let screenKeyboardPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != screenKeyboardPID {
             throw ComputerFailure("focus_changed", "The screen keyboard target changed while waiting for input ownership.")
         }
+        try Task.checkCancellation()
         // Recheck the addressed app even for a cached element or a vision-only
         // ticket. WindowServer can retain a closed window after its AX root is gone.
         let axWindows = try resourcePID.map { try applicationAXWindows($0) } ?? []
@@ -209,7 +217,9 @@ extension Computer {
         } else if addressedText, let element, let text, let window {
             evidence = try await insertTextValue(text, element: element, replace: args["replace"] as? Bool == true) {
                 try Task.checkCancellation()
-                guard try windows().contains(window) else {
+                try requireUnlockedScreen(screenLocked())
+                guard try windows().contains(window),
+                      elementAttribute(element, kAXWindowAttribute).flatMap(accessibilityWindowID) == window.windowID else {
                     throw ComputerFailure("stale_snapshot", "The target changed during text insertion; observe before another action.")
                 }
             }
@@ -450,6 +460,7 @@ private func focusedWindowID(_ pid: pid_t, current: [WindowIdentity], fallbackLa
 }
 
 private func deliver(_ event: CGEvent, window: WindowIdentity?, foreground: Bool) {
+    event.setIntegerValueField(.eventSourceUserData, value: computerInputMarker)
     if let window {
         event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(window.pid))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowID))

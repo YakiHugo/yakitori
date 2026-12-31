@@ -90,27 +90,51 @@ function applyQueueDelta(
   return { items, paused, ...(failure ? { failure } : {}) }
 }
 
+export type EngineSessionView = ReturnType<
+  ReturnType<typeof createEngineSessionProjection>["view"]
+>
+
+export type EngineSessionStream = Readonly<{
+  id: string
+  refresh(resubscribe?: boolean): Promise<void>
+  close(): void
+  subscribed(): boolean
+  current():
+    | Readonly<{ snapshot: EngineSessionSnapshot; view: EngineSessionView }>
+    | undefined
+  setListeners(
+    onRender: (snapshot: EngineSessionSnapshot, view: EngineSessionView) => void,
+    onFail: (error: unknown) => void,
+  ): void
+}>
+
 export function openEngineSessionStream(
   rpc: EngineStreamClient,
   id: string,
-  render: (
-    snapshot: EngineSessionSnapshot,
-    view: ReturnType<ReturnType<typeof createEngineSessionProjection>["view"]>,
-  ) => void,
+  render: (snapshot: EngineSessionSnapshot, view: EngineSessionView) => void,
   fail: (error: unknown) => void,
   initialSnapshot?: EngineSessionSnapshot,
-) {
+): EngineSessionStream {
   const owned = owners.get(rpc) ?? new Map<string, number>()
   owners.set(rpc, owned)
   owned.set(id, (owned.get(id) ?? 0) + 1)
+  let onRender = render
+  let onFail = fail
   let snapshot: EngineSessionSnapshot | undefined
+  let latestView: EngineSessionView | undefined
   let projection = createEngineSessionProjection()
   let log: EngineSessionSnapshot["events"][number][] = []
   let cursor = 0
   let closed = false
   let reconnect = true
+  let isSubscribed = false
   let sync: Promise<void> | undefined
   const pending = new Map<number, EngineSessionChange>()
+
+  function emit(nextSnapshot: EngineSessionSnapshot, nextView: EngineSessionView) {
+    latestView = nextView
+    onRender(nextSnapshot, nextView)
+  }
 
   function apply(changes: readonly EngineSessionChange[]) {
     if (!snapshot || closed) return
@@ -165,7 +189,7 @@ export function openEngineSessionStream(
         return events
       },
     }
-    render(snapshot, projection.view(snapshot))
+    emit(snapshot, projection.view(snapshot))
   }
 
   function seed(initial: EngineSessionSnapshot) {
@@ -176,12 +200,13 @@ export function openEngineSessionStream(
     log = [...initial.events]
     projection.append(log)
     for (const seq of pending.keys()) if (seq <= cursor) pending.delete(seq)
-    render(initial, projection.view(initial))
+    emit(initial, projection.view(initial))
     apply([])
   }
 
   async function replaceSnapshot() {
     snapshot = undefined
+    latestView = undefined
     cursor = 0
     seed(await rpc.request("engineSession/read", { sessionId: id }))
   }
@@ -202,6 +227,7 @@ export function openEngineSessionStream(
                 .cursor
             : undefined
           if (closed) return
+          if (subscribing) isSubscribed = true
           if (
             watermark !== undefined &&
             snapshot &&
@@ -241,7 +267,7 @@ export function openEngineSessionStream(
           } while (cursor < target)
         } while (!closed && (reconnect || pending.size))
       } catch (error) {
-        if (!closed) fail(error)
+        if (!closed) onFail(error)
       } finally {
         // Release ownership in the same continuation as the final gap check.
         sync = undefined
@@ -261,6 +287,18 @@ export function openEngineSessionStream(
   return {
     id,
     refresh,
+    subscribed() {
+      return isSubscribed && !closed
+    },
+    current() {
+      return snapshot && latestView
+        ? { snapshot, view: latestView }
+        : undefined
+    },
+    setListeners(nextRender, nextFail) {
+      onRender = nextRender
+      onFail = nextFail
+    },
     close() {
       if (closed) return
       closed = true

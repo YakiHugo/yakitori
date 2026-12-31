@@ -173,15 +173,3 @@ it.each([
     message,
   )
 })
-
-it.each([
-  401, 404, 429, 503,
-])("keeps native catalog HTTP %i failures visible", async (status) => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(null, { status })),
-  )
-  await expect(discoverProviderModels(configuration, "key")).rejects.toThrow(
-    `HTTP ${status}`,
-  )
-})

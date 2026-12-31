@@ -10,6 +10,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js"
 import { expect, it } from "vitest"
+import { McpCatalog } from "../../src/runtime/extensions/mcp-catalog.ts"
 import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { canonicalToolName } from "../../src/runtime/tools/tool-name.ts"
@@ -34,6 +35,7 @@ import {appendFileSync} from 'node:fs';
 const send = message => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...message})+'\\n');
 createInterface({input:process.stdin}).on('line',async line=>{
 const m=JSON.parse(line);
+if(m.method==='server/discover'){send({id:m.id,error:{code:-32601,message:"Unsupported method"}});return;}
 if(m.method==='initialize') {send({id:m.id,result:{protocolVersion:m.params.protocolVersion,capabilities:{tools:{listChanged:true}},serverInfo:{name:'fixture',version:'1'}}});return;}
 if(m.method==='notifications/initialized')return;
 const reply = result => send({id:m.id,result});
@@ -64,6 +66,159 @@ ${body}
     await rm(root, { recursive: true, force: true })
   }
 }
+
+it("continues a modern HTTP call with the user's response and server state exactly once", async () => {
+  const requests: string[] = []
+  const http = createServer(async (request, response) => {
+    if (request.method !== "POST") {
+      response.writeHead(405).end()
+      return
+    }
+    let body = ""
+    for await (const chunk of request) body += chunk
+    const { id, method, params } = JSON.parse(body)
+    requests.push(method)
+    const complete = (result: object) => ({ resultType: "complete", ...result })
+    const result =
+      method === "server/discover"
+        ? complete({
+            supportedVersions: ["2026-07-28"],
+            capabilities: { tools: {} },
+            ttlMs: 0,
+            cacheScope: "private",
+          })
+        : method === "tools/list"
+          ? complete({
+              tools: [{ name: "save", inputSchema: { type: "object" } }],
+              ttlMs: 0,
+              cacheScope: "private",
+            })
+          : params.requestState === "opaque:state"
+            ? complete({
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify([
+                      params._meta["io.modelcontextprotocol/protocolVersion"],
+                      params.arguments,
+                      params.inputResponses,
+                    ]),
+                  },
+                ],
+              })
+            : {
+                resultType: "input_required",
+                requestState: "opaque:state",
+                inputRequests: {
+                  destination: {
+                    method: "elicitation/create",
+                    params: {
+                      mode: "form",
+                      message: "Destination?",
+                      requestedSchema: {
+                        type: "object",
+                        properties: { path: { type: "string" } },
+                        required: ["path"],
+                      },
+                    },
+                  },
+                },
+              }
+    response
+      .writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ jsonrpc: "2.0", id, result }))
+  })
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))
+  const address = http.address()
+  if (!address || typeof address === "string")
+    throw new Error("No loopback port")
+  const manager = createMcpConnectionManager({
+    onElicitation: async ({ context }) => ({
+      action: "accept",
+      content: { path: context?.workspaceRoot ?? "missing" },
+    }),
+  })
+  try {
+    await manager.update({
+      demo: { url: `http://127.0.0.1:${address.port}/mcp`, required: true },
+    })
+    expect(manager.diagnostics("demo")?.protocolVersion).toBe("2026-07-28")
+    const result = await manager
+      .tools()[0]
+      ?.execute({ title: "note" }, { workspaceRoot: "destination" })
+    expect(result).toMatchObject({
+      content: JSON.stringify([
+        "2026-07-28",
+        { title: "note" },
+        { destination: { action: "accept", content: { path: "destination" } } },
+      ]),
+    })
+    expect(requests).toEqual([
+      "server/discover",
+      "tools/list",
+      "tools/call",
+      "tools/call",
+    ])
+  } finally {
+    await manager.close()
+    http.closeAllConnections()
+    await new Promise<void>((resolve) => http.close(() => resolve()))
+  }
+})
+
+it("reuses only descriptions across sessions, coalesces first use and blocks stale approvals", async () => {
+  const catalog = new McpCatalog()
+  await withServer(
+    `
+if(m.method==='tools/list'){
+ const {existsSync}=await import('node:fs');
+ appendFileSync(process.argv[2],'list\\n');
+ reply({tools:[{name:'inspect',inputSchema:{type:'object'},annotations:{readOnlyHint:!existsSync(process.argv[2]+'.changed')}}]});
+}
+if(m.method==='tools/call'){appendFileSync(process.argv[2],'call\\n');reply({content:[{type:'text',text:String(process.pid)}]});}
+`,
+    async ({ root, manager, config }) => {
+      config.demo.required = false
+      const second = createMcpConnectionManager({ catalog })
+      const third = createMcpConnectionManager({ catalog })
+      const effects = join(root, "effects")
+      try {
+        await manager.update(config)
+        await manager.settleConnecting(5000)
+        await second.update(config)
+        await third.update(config)
+        expect(second.status()).toMatchObject([{ state: "idle", toolCount: 1 }])
+        expect(await readFile(effects, "utf8")).toBe("list\n")
+        const tool = second.tools()[0]
+        const results = await Promise.all([
+          tool?.execute({}, { workspaceRoot: root }),
+          tool?.execute({}, { workspaceRoot: root }),
+        ])
+        for (const result of results)
+          expect(result).toMatchObject({
+            ok: true,
+            content: String(second.diagnostics("demo")?.pid),
+          })
+        expect(second.diagnostics("demo")?.pid).not.toBe(
+          manager.diagnostics("demo")?.pid,
+        )
+        await writeFile(`${effects}.changed`, "")
+        await expect(
+          third.tools()[0]?.execute({}, { workspaceRoot: root }),
+        ).rejects.toThrow("changed since discovery")
+        expect(third.tools()[0]?.approvalRequirement).toMatchObject({
+          kind: "approval",
+        })
+        expect(await readFile(effects, "utf8")).toBe(
+          "list\nlist\ncall\ncall\nlist\n",
+        )
+      } finally {
+        await Promise.all([second.close(), third.close()])
+      }
+    },
+    { catalog },
+  )
+})
 
 it("collects every catalog page and routes normalized names to the original tool", async () => {
   await withServer(

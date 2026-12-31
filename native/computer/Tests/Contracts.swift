@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import ScreenCaptureKit
 
 // The macOS Command Line Tools ship no XCTest/Testing runtime. Compile these
 // process-failing contracts with the core sources so CI needs no full Xcode.
@@ -125,6 +126,10 @@ import Foundation
             serverOriginOffset: CGPoint(x: -1, y: -1), originalSpace: 5, parkedDisplay: 6, displayServicePID: 43)
         precondition(parked.originalServerOrigin == CGPoint(x: 139, y: 289))
         precondition(parked.parkedServerOrigin == CGPoint(x: 1499, y: 1099))
+        let rescued = CGRect(x: 560, y: 868, width: 640, height: 552)
+        precondition(parked.matchesDisplayRescue(rescued, on: display.frame))
+        precondition(!parked.matchesDisplayRescue(rescued.offsetBy(dx: -30, dy: 0), on: display.frame))
+        precondition(!parked.matchesDisplayRescue(parked.original, on: display.frame))
         let scroll = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 13, wheel2: -7, wheel3: 0)!
         scroll.location = CGPoint(x: -200, y: 100)
         let nativeScroll = NSEvent(cgEvent: try windowPointerEvent(scroll, window: window))!
@@ -166,6 +171,23 @@ import Foundation
     }
 
     @MainActor static func advancedContracts() async throws {
+        // A capture startup error can be retried once. A user stop, permission
+        // denial or unrelated framework error must never restart capture.
+        let capture = Computer(screenLocked: { false })
+        for (domain, code, expected) in [(SCStreamError.errorDomain, -3802, 2), (SCStreamError.errorDomain, -3811, 2),
+                                         (SCStreamError.errorDomain, -3817, 1), (SCStreamError.errorDomain, -3801, 1), ("other", -3811, 1)] {
+            var attempts = 0
+            do {
+                _ = try await capture.captureFrame { done in
+                    attempts += 1
+                    precondition(attempts <= expected)
+                    done(.failure(NSError(domain: domain, code: code)))
+                }
+                fatalError("A failed capture must not produce an image")
+            } catch let error as NSError {
+                precondition(error.code == code && attempts == expected)
+            }
+        }
         let range = try selectedRange(in: "a😀猫猫b", text: "猫", prefix: nil, suffix: "b", kind: .text)
         precondition(range.location == 4 && range.length == 1)
         let cursor = try selectedRange(in: "a😀猫猫b", text: "猫", prefix: "a😀", suffix: nil, kind: .cursorAfter)

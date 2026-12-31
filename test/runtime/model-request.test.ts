@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   type ModelFailure,
   type ModelRequest,
@@ -60,14 +60,83 @@ describe("model request runtime", () => {
     expect(events.at(-1)).toEqual(success)
   })
 
+  it("staggers early reconnects across Turns of the same backend without shortening Retry-After", async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const offline = failure("connection_failed")
+    const first = scriptedStream([[offline], [offline], [success]])
+    const second = scriptedStream([[offline], [success]])
+    const directed = scriptedStream([
+      [{ ...offline, failure: { ...offline.failure, retryAfterMs: 7_000 } }],
+      [success],
+    ])
+    const request = {
+      ...requestFixture(controller.signal),
+      continuationScope: "backend-account",
+      waitForConnection: true,
+    }
+    const start = (
+      provider: ReturnType<typeof scriptedStream>,
+      input: ModelRequest = request,
+    ) =>
+      collect(
+        createModelRequestStream(provider.stream, {
+          wireApi: "unknown",
+          random: () => 1,
+        }),
+        undefined,
+        input,
+      )
+    const waiting = [start(first), start(second), start(directed)]
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      await start(scriptedStream([[success]]), {
+        ...request,
+        continuationScope: "other-account",
+      })
+      await start(scriptedStream([[success]]), {
+        ...request,
+        target: { ...request.target, provider: "other-provider" },
+      })
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect([first.calls(), second.calls(), directed.calls()]).toEqual([
+        1, 1, 1,
+      ])
+
+      await start(scriptedStream([[success]]))
+      await vi.advanceTimersByTimeAsync(500)
+      expect([first.calls(), second.calls()]).toEqual([2, 1])
+      await vi.advanceTimersByTimeAsync(500)
+      expect([first.calls(), second.calls()]).toEqual([2, 2])
+      await vi.advanceTimersByTimeAsync(4_499)
+      expect(directed.calls()).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(directed.calls()).toBe(2)
+      // The first reconnect failed. Other successes cannot keep waking it.
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(first.calls()).toBe(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(first.calls()).toBe(3)
+      expect(
+        (await Promise.all(waiting)).map((events) => events.at(-1)),
+      ).toEqual([success, success, success])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      controller.abort()
+      await Promise.allSettled(waiting)
+      vi.useRealTimers()
+    }
+  })
+
   it("stops an interactive connectivity wait on caller cancellation", async () => {
     const controller = new AbortController()
     const provider = scriptedStream([[failure("connection_failed")], [success]])
+    let sleepSignal: AbortSignal | undefined
     const events = await collect(
       createModelRequestStream(provider.stream, {
         wireApi: "unknown",
         sleep: async (_delay, signal) => {
-          expect(signal).toBe(controller.signal)
+          sleepSignal = signal
           controller.abort()
         },
       }),
@@ -78,6 +147,7 @@ describe("model request runtime", () => {
         signal: controller.signal,
       },
     )
+    expect(sleepSignal?.aborted).toBe(true)
     expect(events.at(-1)).toMatchObject({ type: "cancelled" })
     expect(provider.calls()).toBe(1)
   })
@@ -315,6 +385,7 @@ describe("model request runtime", () => {
             attempt: _attempt,
             signal: _signal,
             onUsageSnapshot: _usage,
+            onRequestTiming: _timing,
             ...original
           }) => original,
         ),
@@ -537,15 +608,20 @@ describe("model request runtime", () => {
   it("settles a stalled attempt's read and teardown before starting its retry", async () => {
     let transportAborted = false
     let attempts = 0
+    let reportLateTiming: ModelRequest["onRequestTiming"]
+    const timings: unknown[] = []
     const closing = Promise.withResolvers<void>()
     const released = Promise.withResolvers<IteratorResult<ModelStreamEvent>>()
     const halfOpen: StreamFn = (request) => {
       if (++attempts === 2) {
         expect(transportAborted).toBe(true)
+        reportLateTiming?.("headers")
+        request.onRequestTiming?.("firstEvent")
         return (async function* () {
           yield success
         })()
       }
+      reportLateTiming = request.onRequestTiming
       const reading = Promise.withResolvers<IteratorResult<ModelStreamEvent>>()
       request.signal?.addEventListener(
         "abort",
@@ -574,7 +650,10 @@ describe("model request runtime", () => {
       sleep: async () => {},
     })
 
-    const collecting = collect(stream)
+    const collecting = collect(stream, undefined, {
+      ...requestFixture(),
+      onRequestTiming: (event) => timings.push(event),
+    })
     try {
       await closing.promise
       await new Promise<void>((resolve) => setImmediate(resolve))
@@ -594,6 +673,7 @@ describe("model request runtime", () => {
     ])
     expect(transportAborted).toBe(true)
     expect(attempts).toBe(2)
+    expect(timings).toEqual(["attemptStart", "attemptStart", "firstEvent"])
   })
 
   it("stops repeated idle timeouts at the request attempt budget", async () => {

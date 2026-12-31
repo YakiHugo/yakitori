@@ -223,7 +223,7 @@ it("keeps saved accounts with matching emails distinct and reconnects the chosen
   await screen.findByText("Personal")
   expect(screen.getByText("Work")).toBeDefined()
   expect(screen.getAllByText("same@example.test")).toHaveLength(2)
-  expect(screen.getByText("Signed in · plan usage not enabled")).toBeDefined()
+  expect(screen.getByText("Plan usage off")).toBeDefined()
   await user.click(
     screen.getByRole("button", { name: "Enable plan usage for Work" }),
   )
@@ -303,9 +303,9 @@ it("ignores an older read after a newer sign-out action", async () => {
   })
   await notify()
   await user.click(screen.getByRole("button", { name: "Sign out Personal" }))
-  await screen.findByText("Signed out on this device")
+  await screen.findByText("Signed out")
   await act(async () => staleRead?.(state))
-  expect(screen.getByText("Signed out on this device")).toBeDefined()
+  expect(screen.getByText("Signed out")).toBeDefined()
 })
 
 it("attempts cancellation after an unresolved launch unmounts and reports failure visibly", async () => {
@@ -544,6 +544,8 @@ it("reconciles a terminal sign-in after early dismissal without reopening the di
   }
   await notify()
   await act(async () => finish?.(state))
-  expect(await screen.findByText("ChatGPT plan usage enabled")).toBeDefined()
+  expect(await screen.findByText("Personal")).toBeDefined()
+  expect(screen.queryByText("Signed out")).toBeNull()
+  expect(screen.queryByText("Plan usage off")).toBeNull()
   expect(screen.queryByRole("dialog")).toBeNull()
 })

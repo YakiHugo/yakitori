@@ -63,8 +63,12 @@ it.each([
       value: { turnId: "initial", inputId: expect.any(String) },
     })
     await sampling.promise
+    const rolloutId = app.threadManager.getThread(sessionId)?.snapshot()
+      .metadata.rolloutId
+    if (!rolloutId) throw new Error("Missing live rollout")
     const submitted = await app.handlers[method]({
       sessionId,
+      questionOrigin: { rolloutId, turnId: "initial" },
       requestId: "direction",
       content: createUserInput("Use this direction"),
       modelSelection: { provider: "faux", model: "selected-model" },

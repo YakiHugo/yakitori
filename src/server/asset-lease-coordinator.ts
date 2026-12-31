@@ -12,7 +12,7 @@ import {
 import type { EngineRegistry } from "./engine-registry.ts"
 
 export async function createAssetLeaseCoordinator(
-  threadStore: RolloutAssetStore & Pick<ThreadStore, "readThread">,
+  threadStore: RolloutAssetStore & Pick<ThreadStore, "readThreadMetadata">,
   engineRegistry: EngineRegistry,
   sessionStoreRoot: string,
   allowedOrigins: readonly string[] | undefined,
@@ -46,7 +46,7 @@ export async function createAssetLeaseCoordinator(
       if (!Number.isSafeInteger(result.totalPages) || result.totalPages <= 0)
         throw new Error("PDF attachment must contain at least one page.")
     },
-    withMutationLease: async (rolloutId, mutate) => {
+    withMutationLease: async (rolloutId, mutate, toolDirectory) => {
       if (
         !engineAssetOwners.has(rolloutId) &&
         engineRegistry.hasSession(rolloutId)
@@ -62,7 +62,11 @@ export async function createAssetLeaseCoordinator(
           threadStore.retainEphemeralRolloutAssets(rolloutId),
         )
       }
-      return threadStore.withRolloutAssetMutation(rolloutId, mutate)
+      return threadStore.withRolloutAssetMutation(
+        rolloutId,
+        mutate,
+        toolDirectory,
+      )
     },
   })
   attachmentUploads = await createAttachmentUploads({
@@ -77,7 +81,7 @@ export async function createAssetLeaseCoordinator(
     attachmentUploads,
     async resolveSessionRolloutId(sessionId: string) {
       if (engineRegistry.hasSession(sessionId)) return sessionId
-      return (await threadStore.readThread(sessionId))?.metadata.rolloutId
+      return (await threadStore.readThreadMetadata(sessionId))?.rolloutId
     },
     async discardEngineAssets(id: string) {
       const release = engineAssetOwners.get(id)

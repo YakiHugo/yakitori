@@ -593,3 +593,233 @@ it("applies user and trusted project thread_defaults to list_models and create_t
     await rpc.request("engineSession/cancel", active)
   }
 })
+
+it("inherits approval intent across MCP create_thread, caches it per project, and steps down without escalating", async () => {
+  const modeOnly = {
+    id: "mode-only",
+    label: "Mode only",
+    command: process.execPath,
+    args: [resolve("test/fixtures/acp/agent.mjs"), "config-bypass"],
+    env: {
+      ACP_TEST_INCLUDE_MODEL: "1",
+      ACP_TEST_INITIAL_ACCESS_MODE: "full-access",
+    },
+  }
+  const { app, rpc, descriptors, rootDir } = await openEngine({
+    mode: "agy-permissions",
+    providers: {
+      acpEngines: [modeOnly],
+      stream: async function* (request) {
+        const last = request.messages.at(-1)
+        const called = last?.role === "tool"
+        yield {
+          type: "response",
+          response: called
+            ? {
+                stopReason: ModelStopReason.EndTurn,
+                content: [{ type: "text", text: "done" }],
+              }
+            : {
+                stopReason: ModelStopReason.ToolUse,
+                content: [
+                  {
+                    type: "tool_call",
+                    id: "native_create_agy",
+                    name: "create_thread",
+                    input: {
+                      engine: "fixture",
+                      model: "fixture-model",
+                      message: "Check with project cache",
+                      request_id: "from-native",
+                    },
+                  },
+                ],
+              },
+        }
+      },
+    },
+  })
+  const project = await rpc.request("project/create", {
+    name: "Approval test",
+    roots: [rootDir],
+  })
+  const projectId = project.project.id
+  const {
+    session: { id: bypassSourceId },
+  } = await rpc.request("engineSession/create", {
+    engineId: "fixture",
+    projectId,
+  })
+  const servers: AcpMcpServer[] = JSON.parse(
+    await readFile(descriptors, "utf8"),
+  )
+  const entry = servers.find(({ name }) => name === "yakitori")
+  if (!entry || "type" in entry) throw new Error("Missing session relay")
+  const client = new Client({ name: "caller", version: "1" })
+  onTestFinished(() => client.close())
+  await client.connect(
+    new StdioClientTransport({
+      command: entry.command,
+      args: [...entry.args],
+      env: Object.fromEntries(
+        entry.env.map(({ name, value }) => [name, value]),
+      ),
+      stderr: "ignore",
+    }),
+  )
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args })
+    if (result.isError) throw new Error(JSON.stringify(result.content))
+    const first = Array.isArray(result.content) ? result.content[0] : undefined
+    return JSON.parse(first.text)
+  }
+
+  // Inherit host-side yakitori:bypass into a new agy session.
+  expect(
+    await rpc.request("engineSession/configure", {
+      sessionId: bypassSourceId,
+      configId: "mode",
+      value: "yakitori:bypass",
+    }),
+  ).toBe(true)
+  const sendBypass = await rpc.request("engineSession/send", {
+    sessionId: bypassSourceId,
+    requestId: crypto.randomUUID(),
+    text: "cancel",
+  })
+  if (sendBypass.status !== "accepted") throw new Error("Expected active turn")
+  try {
+    const childBypass = await call("create_thread", {
+      engine: "fixture",
+      model: "fixture-model",
+      message: "Inspect bypass child",
+      request_id: "child-bypass",
+    })
+    const snapshot = await rpc.request("engineSession/read", {
+      sessionId: childBypass.threadId,
+    })
+    expect(snapshot.session.selectedPermissionMode).toBe("yakitori:bypass")
+  } finally {
+    await rpc.request("engineSession/cancel", {
+      sessionId: bypassSourceId,
+      turnId: sendBypass.turnId,
+    })
+  }
+  await expect
+    .poll(
+      async () =>
+        (await rpc.request("engineSession/read", { sessionId: bypassSourceId }))
+          .session.activity?.activeTurnId,
+    )
+    .toBeUndefined()
+
+  // Switching the source session to accept-edits updates the project cache,
+  // propagates accept-edits to same-engine children, and steps down to default
+  // (never up to full-access) on a target that only offers [default, full-access].
+  expect(
+    await rpc.request("engineSession/configure", {
+      sessionId: bypassSourceId,
+      configId: "mode",
+      value: "accept-edits",
+    }),
+  ).toBe(true)
+  const sendAccept = await rpc.request("engineSession/send", {
+    sessionId: bypassSourceId,
+    requestId: crypto.randomUUID(),
+    text: "cancel",
+  })
+  if (sendAccept.status !== "accepted") throw new Error("Expected active turn")
+  const approveNext = async (turnId: string) => {
+    const pending = async () =>
+      projectEngineSession(
+        await rpc.request("engineSession/read", { sessionId: bypassSourceId }),
+      ).permissions[0]
+    await expect.poll(pending).toMatchObject({ turnId })
+    const permission = await pending()
+    if (!permission) throw new Error("Missing approval request")
+    await rpc.request("engineSession/respondPermission", {
+      sessionId: bypassSourceId,
+      turnId,
+      requestId: permission.requestId,
+      optionId: "allow_once",
+    })
+  }
+  try {
+    const samePending = call("create_thread", {
+      engine: "fixture",
+      model: "fixture-model",
+      message: "Inspect accept-edits child",
+      request_id: "child-accept",
+    })
+    await approveNext(sendAccept.turnId)
+    const childAccept = await samePending
+    expect(
+      (
+        await rpc.request("engineSession/read", {
+          sessionId: childAccept.threadId,
+        })
+      ).session.selectedPermissionMode,
+    ).toBe("accept-edits")
+
+    const steppedPending = call("create_thread", {
+      engine: "mode-only",
+      model: "fixture-model",
+      message: "Inspect stepped-down child",
+      request_id: "child-stepped",
+    })
+    await approveNext(sendAccept.turnId)
+    const childStepped = await steppedPending
+    const steppedView = projectEngineSession(
+      await rpc.request("engineSession/read", {
+        sessionId: childStepped.threadId,
+      }),
+    )
+    expect(
+      steppedView.chrome.controls.find((control) => control.id === "access")
+        ?.value,
+    ).toBe("default")
+  } finally {
+    await rpc.request("engineSession/cancel", {
+      sessionId: bypassSourceId,
+      turnId: sendAccept.turnId,
+    })
+  }
+
+  // A native session in the same project reuses the cached accept-edits intent
+  // (without overwriting it during the step-down above or escalating to bypass).
+  const nativeCreated = await app.handlers.createSession({
+    projectId,
+    workingDirectory: rootDir,
+  })
+  if (!nativeCreated.ok) throw new Error(nativeCreated.error.message)
+  const nativeId = nativeCreated.value.session.id
+  const admitted = await app.handlers.admitInput({
+    sessionId: nativeId,
+    requestId: "native-start",
+    content: inputFixture([{ type: "text", text: "delegate" }]),
+  })
+  expect(admitted.ok).toBe(true)
+  await expect
+    .poll(() => app.threadManager.getThread(nativeId)?.snapshot().activeTurnId)
+    .toBeUndefined()
+  const workbench = await app.handlers.listWorkbench()
+  if (!workbench.ok) throw new Error(workbench.error.message)
+  const fixtureSessions = workbench.value.sessions.filter(
+    (session) =>
+      "engineId" in session &&
+      session.engineId === "fixture" &&
+      session.id !== bypassSourceId,
+  )
+  const fixtureModes = await Promise.all(
+    fixtureSessions.map(
+      async (session) =>
+        (await rpc.request("engineSession/read", { sessionId: session.id }))
+          .session.selectedPermissionMode,
+    ),
+  )
+  expect(fixtureModes.sort()).toEqual([
+    "accept-edits",
+    "accept-edits",
+    "yakitori:bypass",
+  ])
+})

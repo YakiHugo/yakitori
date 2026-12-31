@@ -25,7 +25,11 @@ import {
   type ToolExecutionGate,
   type ToolExecutionReservation,
 } from "./tool-execution-gate.ts"
-import { resolveToolPermissionRequest } from "./tool-permissions.ts"
+import type { NonInteractiveApprovalMode } from "../protocol/input-queue.ts"
+import {
+  evaluateNonInteractiveToolPermission,
+  resolveToolPermissionRequest,
+} from "./tool-permissions.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
 import {
   createContentProjector,
@@ -35,6 +39,7 @@ import {
 } from "./tools/result-output.ts"
 import type {
   ComposedToolResult,
+  ToolApprovalRequirement,
   ToolExecutionContext,
   ToolExecutionResult,
   ToolOutputBudget,
@@ -46,7 +51,7 @@ import {
 } from "./tools/visible-file-observations.ts"
 import { waitForTurnReadiness } from "./turn-readiness.ts"
 
-type ToolExecutionScope = Readonly<{
+export type ToolExecutionScope = Readonly<{
   historyOutputBudget: ToolOutputBudget
   documentReading: { nativePdf: boolean; images: boolean }
   threadId: string
@@ -66,6 +71,7 @@ type ToolExecutionScope = Readonly<{
   publishPermissionEvent: (event: SessionPermissionEvent) => void
   permissionTimeoutMs: number
   approvalPolicy: ApprovalPolicy
+  nonInteractiveApprovalMode?: NonInteractiveApprovalMode
   rolloutAssets: RolloutAssets | undefined
   visibleFileObservations: VisibleFileObservations
   toolExecutionGate: ToolExecutionGate
@@ -82,10 +88,21 @@ type PreparedToolCall = Readonly<{
     input: JsonValue
   }>
   item: ToolExecutionItem
+  approvalRequirement?: ToolApprovalRequirement
   permission?: ToolPermissionRequest
   preparationError?: unknown
   hookBlockedReason?: string
   hookContext?: readonly string[]
+}>
+
+type ToolDurations = { approvalMs: number; queueMs: number; executionMs: number }
+type SettledTiming = Readonly<ToolDurations & { readyAt: number }>
+
+export type ExecutedToolCall = Readonly<{
+  call: ModelToolCallBlock
+  item: ToolExecutionItem
+  result: ToolExecutionResult
+  timing: SettledTiming
 }>
 
 // Bound live display traffic independently of the stored command log and model result.
@@ -97,13 +114,7 @@ export async function* executeToolCalls(
       calls: readonly ModelToolCallBlock[]
       onScheduled?: () => void
     }>,
-): AsyncGenerator<
-  Readonly<{
-    call: ModelToolCallBlock
-    item: ToolExecutionItem
-    result: ToolExecutionResult
-  }>
-> {
+): AsyncGenerator<ExecutedToolCall> {
   const startSignal =
     input.startSignal === undefined
       ? input.signal
@@ -150,10 +161,10 @@ export async function* executeToolCalls(
             invocationKey: invocation,
           },
         )
-        const permission = resolveToolPermissionRequest(
-          requirement,
-          input.approvalPolicy,
-        )
+        const permission =
+          input.nonInteractiveApprovalMode !== undefined
+            ? undefined
+            : resolveToolPermissionRequest(requirement, input.approvalPolicy)
         return {
           call,
           invocation,
@@ -168,6 +179,7 @@ export async function* executeToolCalls(
             requiresPermission: permission !== undefined,
             ...descriptor,
           },
+          approvalRequirement: requirement,
           ...(permission === undefined ? {} : { permission }),
           ...(hookOutcome?.continue === false
             ? {
@@ -211,15 +223,21 @@ export async function* executeToolCalls(
   }))
   // Like Codex's ordered in-flight drain, commit each available result in call
   // order and drain past cancellation before propagating it to the Turn.
-  const inFlight = scheduled.map(({ item, reservation }) =>
-    executePreparedTool(input, item, reservation).then(
+  const inFlight = scheduled.map(({ item, reservation }) => {
+    const durations = { approvalMs: 0, queueMs: 0, executionMs: 0 }
+    return executePreparedTool(input, item, reservation, durations).then(
       (result) => ({
         status: "fulfilled" as const,
-        value: { call: item.call, item: item.item, result },
+        value: {
+          call: item.call,
+          item: item.item,
+          result,
+          timing: { ...durations, readyAt: performance.now() },
+        },
       }),
       (reason: unknown) => ({ status: "rejected" as const, reason }),
-    ),
-  )
+    )
+  })
   input.onScheduled?.()
   let failure: PromiseRejectedResult | undefined
   try {
@@ -268,6 +286,7 @@ async function executeComposedTool(
   const persist = async (
     item: ToolExecutionItem,
     result: ToolExecutionResult,
+    timing?: SettledTiming,
   ): Promise<ComposedToolResult> => {
     const projected = await finalizeToolOutput(
       result,
@@ -289,6 +308,7 @@ async function executeComposedTool(
         result,
         projected,
         input,
+        timing,
       ),
     )
     return {
@@ -324,7 +344,11 @@ async function executeComposedTool(
     }
     let started: ToolExecutionItem | undefined,
       completed:
-        | { item: ToolExecutionItem; result: ToolExecutionResult }
+        | {
+            item: ToolExecutionItem
+            result: ToolExecutionResult
+            timing: SettledTiming
+          }
         | undefined,
       failure: unknown
     try {
@@ -345,7 +369,11 @@ async function executeComposedTool(
       failure = cause
     }
     if (completed) {
-      const recorded = await persist(completed.item, completed.result)
+      const recorded = await persist(
+        completed.item,
+        completed.result,
+        completed.timing,
+      )
       if (failure !== undefined) throw failure
       return recorded
     }
@@ -422,6 +450,7 @@ export async function completeToolItem(
     ToolExecutionScope,
     "rolloutAssets" | "rolloutId" | "historyOutputBudget"
   >,
+  timing?: SettledTiming,
 ): Promise<Extract<CompletedExecutionItem, { toolCallId: string }>> {
   const completed = completeToolExecution(toolPlan, started, result)
   let output = result.output
@@ -458,6 +487,14 @@ export async function completeToolItem(
     ...completed,
     resultItemId,
     content: { kind: "tool_result", parts: modelContent.content },
+    ...(timing && {
+      timing: {
+        approvalMs: timing.approvalMs,
+        queueMs: timing.queueMs,
+        executionMs: timing.executionMs,
+        deliveryMs: Math.round(performance.now() - timing.readyAt),
+      },
+    }),
     ...(output === undefined ? {} : { output }),
     ...(receiptFile === undefined ? {} : { receiptFile }),
     ...(error === undefined ? {} : { error }),
@@ -468,12 +505,15 @@ async function executePreparedTool(
   input: ToolExecutionScope,
   prepared: PreparedToolCall,
   reservation: ToolExecutionReservation,
+  durations: ToolDurations,
 ): Promise<ToolExecutionResult> {
   const startSignal =
     input.startSignal === undefined
       ? input.signal
       : AbortSignal.any([input.signal, input.startSignal])
   let started = false
+  let queuedAt: number | undefined
+  let executingAt: number | undefined
   try {
     const hookContext = [...(prepared.hookContext ?? [])]
     if (prepared.preparationError !== undefined) {
@@ -498,6 +538,51 @@ async function executePreparedTool(
         code: "nested_composition_disabled",
         message: "A composed tool cannot invoke another composed tool.",
         content: "A composed tool cannot invoke another composed tool.",
+      }
+    }
+    if (
+      input.nonInteractiveApprovalMode !== undefined &&
+      prepared.approvalRequirement !== undefined &&
+      prepared.approvalRequirement.kind !== "none"
+    ) {
+      const permissionHook = await input.hookRunner?.run({
+        event: HookEvent.PermissionRequest,
+        matcher: prepared.invocation.name,
+        payload: {
+          session_id: input.threadId,
+          turn_id: input.turnId,
+          tool_name: prepared.invocation.name,
+          tool_use_id: prepared.call.id,
+          tool_input: prepared.invocation.input,
+          permission_mode: input.nonInteractiveApprovalMode,
+        },
+        cwd: input.workspaceRoot,
+        signal: startSignal,
+      })
+      hookContext.push(...(permissionHook?.additionalContext ?? []))
+      if (permissionHook?.continue === false) {
+        reservation.cancel()
+        const message =
+          permissionHook.reason ?? "PermissionRequest hook denied the tool."
+        return {
+          ok: false,
+          code: "permission_denied",
+          message,
+          content: message,
+        }
+      }
+      const decision = evaluateNonInteractiveToolPermission(
+        prepared.approvalRequirement,
+        input.nonInteractiveApprovalMode,
+      )
+      if (decision.decision === "deny") {
+        reservation.cancel()
+        return {
+          ok: false,
+          code: "permission_denied",
+          message: decision.reason,
+          content: decision.reason,
+        }
       }
     }
     if (prepared.permission !== undefined) {
@@ -527,6 +612,7 @@ async function executePreparedTool(
           content: message,
         }
       }
+      const requestedAt = performance.now()
       const outcome = await input.permissionGate.request({
         sessionId: input.threadId,
         turnId: input.turnId,
@@ -545,6 +631,15 @@ async function executePreparedTool(
         timeoutMs: input.permissionTimeoutMs,
         publish: input.publishPermissionEvent,
       })
+      durations.approvalMs = Math.round(performance.now() - requestedAt)
+      // The permission gate settles cancellation as an outcome. Route a
+      // pre-start steer through the same path as a cancelled reservation.
+      if (
+        outcome.kind === "aborted" &&
+        input.startSignal?.aborted &&
+        !input.signal.aborted
+      )
+        throw abortError()
       if (outcome.kind !== "allow") {
         reservation.cancel()
         const message =
@@ -557,6 +652,9 @@ async function executePreparedTool(
         }
       }
     }
+    // Queue time starts after permission and includes tool readiness and the gate.
+    const queueStart = performance.now()
+    queuedAt = queueStart
     await waitForTurnReadiness(
       input.toolPlan.waitUntilReady(prepared.invocation.name, {
         workspaceRoot: input.workspaceRoot,
@@ -567,6 +665,8 @@ async function executePreparedTool(
     return await reservation.run(async () => {
       // Steering cancels waiting calls, not already-started tool effects.
       if (startSignal.aborted) throw abortError()
+      durations.queueMs = Math.round(performance.now() - queueStart)
+      queuedAt = undefined
       started = true
       let streamedCharacters = 0
       const publish = input.publishToolOutput
@@ -608,6 +708,7 @@ async function executePreparedTool(
           ? {}
           : { threadCollaboration: input.threadCollaboration }),
       }
+      executingAt = performance.now()
       const result = input.toolPlan.get(prepared.invocation.name)?.composesTools
         ? await executeComposedTool(input, prepared, context)
         : await input.toolPlan.execute(
@@ -615,6 +716,8 @@ async function executePreparedTool(
             prepared.invocation.input,
             context,
           )
+      durations.executionMs = Math.round(performance.now() - executingAt)
+      executingAt = undefined
       let postHook: Awaited<ReturnType<HookRunner["run"]>> | undefined
       try {
         postHook = await input.hookRunner?.run({
@@ -726,6 +829,10 @@ async function executePreparedTool(
       }
     })
   } catch (error) {
+    if (queuedAt !== undefined)
+      durations.queueMs = Math.round(performance.now() - queuedAt)
+    if (executingAt !== undefined)
+      durations.executionMs = Math.round(performance.now() - executingAt)
     reservation.cancel()
     if (error instanceof TaskCleanupError) throw error
     if (

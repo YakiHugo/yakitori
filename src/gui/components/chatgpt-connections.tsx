@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import { ProviderLogo } from "./provider-logo.tsx"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
+import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { Field, FieldLabel, Input } from "./ui/field.tsx"
 import type { ChatGPTConnectionController } from "./use-chatgpt-connections.ts"
@@ -232,15 +233,24 @@ export function ChatGPTAccountRows({
             <span className="provider-connection-info">
               <strong>{account.label}</strong>
               {account.email ? <span>{account.email}</span> : null}
-              <span>
-                {account.state === "connected"
-                  ? t("ChatGPT plan usage enabled")
-                  : account.state === "identity_only"
-                    ? t("Signed in · plan usage not enabled")
-                    : t("Signed out on this device")}
-              </span>
             </span>
           </button>
+          {account.state !== "connected" ? (
+            <Badge
+              variant="secondary"
+              className="provider-credential"
+              data-missing="true"
+              title={
+                account.state === "identity_only"
+                  ? t("Signed in · plan usage not enabled")
+                  : t("Signed out on this device")
+              }
+            >
+              {account.state === "identity_only"
+                ? t("Plan usage off")
+                : t("Signed out")}
+            </Badge>
+          ) : null}
           <button
             type="button"
             className="provider-connection-open"

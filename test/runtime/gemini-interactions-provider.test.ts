@@ -24,6 +24,101 @@ const usage = {
 }
 
 describe("Gemini Interactions wire boundary", () => {
+  it("appends client search declarations after the signed call without changing the request prefix", async () => {
+    const search = {
+      ...call,
+      name: "tool_search",
+      arguments: { query: "inspect" },
+      signature: "sig",
+    }
+    const bodies: { tools: unknown[]; input: unknown[] }[] = []
+    const stream = createGeminiInteractionsProvider({
+      apiKey: "fixture",
+      baseURL: "https://example.test/v1beta",
+      model: "gemini-3.8-flash",
+      async fetchFn(_, init) {
+        bodies.push(JSON.parse(String(init?.body)))
+        return sse([
+          created,
+          ...closedStep(search),
+          complete("requires_action"),
+        ])
+      },
+    })
+    const inspect = {
+      name: "inspect",
+      description: "Inspect",
+      inputSchema: { type: "object" },
+      deferLoading: true,
+    }
+    const first = request({
+      target: {
+        provider: "gemini",
+        model: "gemini-3.8-flash",
+        instructionProfileId: "test",
+      },
+      messages: [
+        { role: "user", content: [{ type: "text", text: "Inspect" }] },
+      ],
+      tools: [
+        {
+          kind: "tool_search",
+          name: "tool_search",
+          description: "Search",
+          inputSchema: { type: "object" },
+        },
+        inspect,
+      ],
+      toolWireProtocol: "gemini_deferred",
+    })
+    const result = terminal(await collect(stream(first)))
+    expect(result.content).toMatchObject([
+      { type: "tool_call", toolKind: "tool_search", name: "tool_search" },
+    ])
+    terminal(
+      await collect(
+        stream({
+          ...first,
+          messages: [
+            ...first.messages,
+            {
+              role: "assistant",
+              content: result.content,
+              native: result.native ?? [],
+            },
+            {
+              role: "tool",
+              toolCallId: search.id,
+              content: [],
+              toolSearch: { tools: [inspect] },
+            },
+          ],
+        }),
+      ),
+    )
+    expect(bodies[0]?.tools).toMatchObject([
+      { type: "tool_search", execution: "client", name: "tool_search" },
+    ])
+    expect(bodies[1]?.tools).toEqual(bodies[0]?.tools)
+    expect(bodies[1]?.input).toEqual([
+      ...(bodies[0]?.input ?? []),
+      search,
+      {
+        type: "function_result",
+        name: "tool_search",
+        call_id: search.id,
+        result: [
+          {
+            type: "function",
+            name: "inspect",
+            description: "Inspect",
+            parameters: { type: "object" },
+          },
+        ],
+      },
+    ])
+  })
+
   it("sends stateless native controls and ordered multimodal input with header authentication", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       sse([created, complete("completed")]),

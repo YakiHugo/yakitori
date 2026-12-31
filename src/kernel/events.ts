@@ -94,8 +94,13 @@ import {
   type ImageDetail,
   isAssetSource,
   isImageAttachment,
+  isVideoAttachment,
 } from "../protocol/asset-types.ts"
 import { isContextExcerpts } from "../protocol/input-context.ts"
+import {
+  isVisualizationId,
+  isVisualizationTitle,
+} from "../protocol/visualization.ts"
 import { createEventId, isStorageKey } from "./ids.ts"
 import { jsonValuesEqual } from "./json-equality.ts"
 
@@ -476,6 +481,18 @@ function isCompletedExecutionItem(
     isToolExecutionItemWithLifecycle(value, true) &&
     isString(value.resultItemId) &&
     isItemContent(value.content) &&
+    (value.timing === undefined ||
+      (isRecord(value.timing) &&
+        onlyKeys(value.timing, [
+          "approvalMs",
+          "queueMs",
+          "executionMs",
+          "deliveryMs",
+        ]) &&
+        isNonNegativeInteger(value.timing.approvalMs) &&
+        isNonNegativeInteger(value.timing.queueMs) &&
+        isNonNegativeInteger(value.timing.executionMs) &&
+        isNonNegativeInteger(value.timing.deliveryMs))) &&
     (value.output === undefined || isJsonValue(value.output)) &&
     (value.receiptFile === undefined ||
       (isAssetSource(value.receiptFile) && "rolloutId" in value.receiptFile)) &&
@@ -492,7 +509,7 @@ function isToolExecutionItemWithLifecycle(
   completed: boolean,
 ): value is ToolExecutionItem & Record<string, unknown> {
   const lifecycleKeys = completed
-    ? ["resultItemId", "content", "output", "receiptFile", "error"]
+    ? ["resultItemId", "content", "output", "receiptFile", "error", "timing"]
     : []
   const commonKeys = [
     "type",
@@ -573,6 +590,19 @@ function isToolExecutionItemWithLifecycle(
         isString(value.query) &&
         (value.result === undefined || isWebSearchResult(value.result))
       )
+    case "visualization":
+      // Display projections omit the HTML. Only a successful direct call
+      // carries the host-issued identity used to read the original receipt.
+      return (
+        onlyKeys(value, [...commonKeys, "title", "visualizationId"]) &&
+        value.name === "create_visualization" &&
+        (value.title === "" || isVisualizationTitle(value.title)) &&
+        (completed && value.error === undefined
+          ? value.parentToolCallId === undefined &&
+            value.title !== "" &&
+            isVisualizationId(value.visualizationId)
+          : value.visualizationId === undefined)
+      )
     case "collaboration_tool_call":
       return (
         onlyKeys(value, [
@@ -616,7 +646,9 @@ function isFileChangeRequest(value: unknown): boolean {
     onlyKeys(value, ["operation", "paths"]) &&
     (value.operation === "edit" ||
       value.operation === "write" ||
-      value.operation === "apply_patch") &&
+      value.operation === "apply_patch" ||
+      value.operation === "delete" ||
+      value.operation === "move") &&
     Array.isArray(value.paths) &&
     value.paths.every(isString)
   )
@@ -895,6 +927,7 @@ export function isModelMessage(value: unknown): value is ModelMessage {
             isJsonObject(block.providerMetadata))) ||
         (value.role === "user" &&
           (isModelImageBlock(block) ||
+            isModelVideoBlock(block) ||
             (isModelDocumentBlock(block) && block.data === undefined))),
     ) &&
     (value.context === undefined || isModelHistoryContext(value.context))
@@ -1154,6 +1187,12 @@ function isModelToolInputFormat(value: unknown): boolean {
     (value.syntax === "lark" || value.syntax === "regex") &&
     isString(value.definition)
   )
+}
+
+function isModelVideoBlock(value: unknown): boolean {
+  if (!isRecord(value) || value.type !== "video") return false
+  const { type: _, ...video } = value
+  return isVideoAttachment(video)
 }
 
 function isModelImageBlock(value: unknown): boolean {

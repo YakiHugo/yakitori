@@ -1,12 +1,43 @@
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import type { FileTarget, UrlTarget } from "../tool-presentation.ts"
 import { writeClipboardText } from "./clipboard.ts"
 
-export function fileActionLabel(): "Open in editor" | "Copy path" {
-  return window.yakitoriDesktop === undefined ? "Copy path" : "Open in editor"
+type FileLocation = Omit<FileTarget, "kind"> & { endLine?: number }
+
+export function fileActionLabel(path: string, workspaceRoot?: string) {
+  return path.startsWith("/") || workspaceRoot ? "Open file" : "Copy path"
 }
 
 export async function openFileTarget(
-  target: FileTarget,
+  target: FileLocation,
+  workspaceRoot?: string,
+  event?: Pick<MouseEvent, "metaKey" | "ctrlKey">,
+): Promise<void> {
+  if (event?.metaKey || event?.ctrlKey)
+    return openFileExternally(target, workspaceRoot)
+
+  const { path, line, endLine } = target
+  const range =
+    line === undefined
+      ? undefined
+      : { startLine: line, ...(endLine === undefined ? {} : { endLine }) }
+  const workspace = useWorkspaceStore.getState()
+  if (path.startsWith("/")) {
+    const separator = path.lastIndexOf("/")
+    workspace.openFile(
+      path.slice(separator + 1),
+      path.slice(0, separator) || "/",
+      range,
+    )
+  } else if (workspaceRoot) {
+    workspace.openFile(path, workspaceRoot, range)
+  } else {
+    await copyFilePath(target)
+  }
+}
+
+export async function openFileExternally(
+  target: FileLocation,
   workspaceRoot?: string,
 ): Promise<void> {
   if (window.yakitoriDesktop !== undefined) {
@@ -17,10 +48,7 @@ export async function openFileTarget(
     })
     return
   }
-  const path = absoluteDisplayPath(workspaceRoot, target.path)
-  await writeClipboardText(
-    target.line === undefined ? path : `${path}:${target.line}`,
-  )
+  await copyFilePath(target, workspaceRoot)
 }
 
 export async function openUrlTarget(target: UrlTarget): Promise<void> {
@@ -31,10 +59,12 @@ export async function openUrlTarget(target: UrlTarget): Promise<void> {
   window.open(target.url, "_blank", "noopener,noreferrer")
 }
 
-function absoluteDisplayPath(
-  workspaceRoot: string | undefined,
-  path: string,
-): string {
-  if (path.startsWith("/") || workspaceRoot === undefined) return path
-  return `${workspaceRoot.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`
+function copyFilePath({ path, line }: FileLocation, workspaceRoot?: string) {
+  const absolute =
+    path.startsWith("/") || !workspaceRoot
+      ? path
+      : `${workspaceRoot.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`
+  return writeClipboardText(
+    line === undefined ? absolute : `${absolute}:${line}`,
+  )
 }

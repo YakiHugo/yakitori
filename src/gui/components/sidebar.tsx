@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  Clock3,
   ChevronRight,
   Folder,
   FolderOpen,
@@ -12,7 +13,7 @@ import {
   SquarePen,
   X,
 } from "lucide-react"
-import { useContext, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { hasActiveSessions } from "../lib/sidebar-activity.ts"
@@ -23,6 +24,7 @@ import {
   allSessionsListKey,
   needsInitialSessionPage,
   sessionListKey,
+  sidebarLists,
 } from "../store/sidebar-store.ts"
 import { EngineIcon } from "./engine-icon.tsx"
 import { SidebarActivityView } from "./sidebar-activity-view.tsx"
@@ -36,35 +38,37 @@ import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
+const Automations = lazy(() => import("./automations.tsx"))
+
 export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
+  const [automations, setAutomations] = useState(false)
   const { t } = useTranslation()
   const navRef = useSidebarMotion()
   const dragging = useContext(SidebarDragKind)
   const emptyPinned = useSidebarStore((state) => {
     const list =
-      state.sessionsByProject[
-        sessionListKey(undefined, { sectionId: "pinned" })
-      ]
+      state.sessionPages[sessionListKey(undefined, { sectionId: "pinned" })]
     return (
       list !== undefined &&
       !list.initialPagePending &&
       !list.error &&
-      list.sessions.length === 0 &&
+      list.ids.length === 0 &&
       !state.projects.some((project) => project.pinned)
     )
   })
+  const activityView = useSidebarStore((state) => state.activityView)
   const showPinTarget =
-    !useSidebarStore((state) => state.activityView) &&
+    !activityView &&
     emptyPinned &&
     (dragging === "session" || dragging === "project")
-  const activityView = useSidebarStore((state) => state.activityView)
   const toggleActivityView = useSidebarStore(
     (state) => state.toggleActivityView,
   )
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
-  const deletingIds = useSidebarStore((state) => state.deletingSessionIds)
-  const hasActive =
-    !activityView && hasActiveSessions(sessionsByProject, deletingIds)
+  const hasActive = useSidebarStore(
+    (state) =>
+      !state.activityView &&
+      hasActiveSessions(sidebarLists(state), state.deletingSessionIds),
+  )
   const activityButtonLabel = activityView
     ? t("Turn off activity view")
     : hasActive
@@ -73,7 +77,9 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   const projects = useSidebarStore((state) => state.projects)
   const [showAll, setShowAll] = useState(false)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
-  const allList = sessionsByProject[allSessionsListKey]
+  const allList = useSidebarStore(
+    (state) => state.sessionPages[allSessionsListKey],
+  )
   // Boot chooses the first list after projects load. An explicit expansion
   // or an interrupted/seeded default list can request the global page here.
   const needsAllPage =
@@ -122,15 +128,24 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
               </span>
             </TooltipContent>
           </Tooltip>
-          <button
-            type="button"
-            aria-label={t("Search sessions")}
-            title={t("Search sessions")}
-            className="sidebar-icon"
-            onClick={onSearch}
-          >
-            <Search size={16} />
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={t("Search sessions")}
+                className="sidebar-icon"
+                onClick={onSearch}
+              >
+                <Search size={16} />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={6}>
+              <span className="sidebar-tooltip-content">
+                <span>{t("Search sessions")}</span>
+                <kbd className="sidebar-tooltip-kbd">⌘K</kbd>
+              </span>
+            </TooltipContent>
+          </Tooltip>
         </div>
       </div>
       <div className="px-2 pb-2"></div>
@@ -145,6 +160,19 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
           <span className="flex-1 text-left">{t("New session")}</span>
           <span className="text-xs text-muted-foreground">⌘ N</span>
         </button>
+        <button
+          type="button"
+          className="sidebar-row w-full"
+          onClick={() => setAutomations(true)}
+        >
+          <Clock3 size={16} />
+          <span>{t("Automations")}</span>
+        </button>
+        {automations && (
+          <Suspense fallback={null}>
+            <Automations onClose={() => setAutomations(false)} />
+          </Suspense>
+        )}
         {showPinTarget && (
           <div
             className="sidebar-row absolute inset-x-2 top-0"
@@ -244,9 +272,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
     (state) => state.collapsedProjects[project.id] === true,
   )
   const needsPage = useSidebarStore((state) =>
-    needsInitialSessionPage(
-      state.sessionsByProject[sessionListKey(project.id)],
-    ),
+    needsInitialSessionPage(state.sessionPages[sessionListKey(project.id)]),
   )
   const projects = useSidebarStore((state) => state.projects)
   const moveProject = useSidebarStore((state) => state.moveProject)
@@ -257,7 +283,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
     (state) => state.toggleProjectPinned,
   )
   const engines = useEngineStore((state) => state.engines).filter(
-    (engine) => engine.available,
+    (engine) => engine.available && !engine.preferredEngineId,
   )
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [editing, setEditing] = useState(false)
@@ -321,7 +347,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
             {
               label: t("New session"),
               icon: <SquarePen size={15} />,
-              ...(engines.some((engine) => engine.kind === "acp")
+              ...(engines.some((engine) => engine.kind !== "native")
                 ? {
                     items: engines.map((engine) => ({
                       id: engine.id,

@@ -9,7 +9,9 @@ import type {
 import {
   catalogModelCapabilities,
   type ModelCapabilities,
+  type ResolvedModel,
 } from "./model-catalog.ts"
+import { videoFrameDescription } from "../../shared/video-frames.ts"
 
 export type ModelImageAdaptation = Readonly<{
   messages: readonly ModelMessage[]
@@ -24,12 +26,15 @@ export function adaptImagesForModel(
     ModelCapabilities,
     "imageDetailModes" | "inputModalities"
   > = catalogModelCapabilities(target),
+  nativeVideo?: ResolvedModel["nativeVideo"],
 ): ModelImageAdaptation {
   const supportsImages = capabilities.inputModalities.includes("image")
   const supportsOriginal = capabilities.imageDetailModes.includes("original")
   const shouldDowngradeOriginal = supportsImages && !supportsOriginal
   let omittedImageCount = 0
   let downgradedOriginalCount = 0
+  let remainingVideoBytes =
+    nativeVideo?.mode === "inline" ? nativeVideo.maxRequestBytes : Infinity
   // Adapt each image independently. New results must not move a cutoff
   // through the already sampled prefix or hide part of their own batch.
   const adaptContent = <
@@ -66,14 +71,52 @@ export function adaptImagesForModel(
         ]
       : content
   }
-  const adapted = messages.map((message): ModelMessage => {
-    if (message.role === "user" || message.role === "tool") {
+  const adaptMessage = (message: ModelMessage): ModelMessage => {
+    if (message.role === "user") {
+      const blocks = message.content.some((part) => part.type === "video")
+        ? message.content.flatMap((part): ModelUserContentBlock[] => {
+            if (part.type !== "video") return [part]
+            if (!supportsImages) {
+              omittedImageCount++
+              return [
+                {
+                  type: "text",
+                  text: `[Video ${JSON.stringify(part.name)} omitted. This model does not accept images.]`,
+                },
+              ]
+            }
+            const encodedBytes = 4 * Math.ceil(part.sizeBytes / 3)
+            if (
+              nativeVideo &&
+              part.originalFor === target.provider &&
+              encodedBytes < remainingVideoBytes
+            ) {
+              remainingVideoBytes -= encodedBytes
+              return [part]
+            }
+            return [
+              { type: "text", text: videoFrameDescription(part) },
+              { type: "image", ...part.storyboard },
+            ]
+          })
+        : message.content
+      const content = adaptContent(blocks)
+      return content === message.content ? message : { ...message, content }
+    }
+    if (message.role === "tool") {
       const content = adaptContent(message.content)
       return content === message.content ? message : { ...message, content }
     }
     return message
-  })
+  }
 
+  // Reserve inline space for the current prompt before older videos, while
+  // keeping messages and parts in their original order on the wire.
+  const adapted = [...messages]
+  for (let index = adapted.length - 1; index >= 0; index--) {
+    const message = adapted[index]
+    if (message) adapted[index] = adaptMessage(message)
+  }
   return {
     messages: adapted,
     omittedImageCount,

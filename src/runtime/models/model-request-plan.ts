@@ -36,18 +36,39 @@ export type ModelRequestPlan = Readonly<{
   inputBudgetExceeded: boolean
 }>
 
+type RequestPolicyInput = Readonly<{
+  model: ResolvedModel
+  wireApi: ModelWireApi
+  toolCapabilities?: ProviderToolCapabilities
+}>
+
 // Prepare once per logical model call, after media/tool projection. A physical
 // retry reuses this plan; only its committed history and credential may change.
 export function prepareModelRequestPlan(
   request: ModelRequest,
-  input: Readonly<{
-    model: ResolvedModel
-    imageTokenEstimator?: ImageTokenEstimator | undefined
-    wireApi: ModelWireApi
-    toolCapabilities?: ProviderToolCapabilities
-    inputLimitTokens?: number
-  }>,
+  input: RequestPolicyInput &
+    Readonly<{
+      imageTokenEstimator?: ImageTokenEstimator | undefined
+      inputLimitTokens?: number
+    }>,
 ): ModelRequestPlan {
+  const prepared = prepareProviderRequest(request, input)
+  const budget = estimateModelRequestBudget(prepared, input.imageTokenEstimator)
+  return {
+    request: prepared,
+    budget,
+    inputBudgetExceeded:
+      input.inputLimitTokens !== undefined &&
+      budget.estimatedInputTokens >= input.inputLimitTokens,
+  }
+}
+
+// The provider boundary rechecks the captured model policy. Only the turn
+// loop needs the full-history token estimate to decide on compaction.
+export function prepareProviderRequest(
+  request: ModelRequest,
+  input: RequestPolicyInput,
+): ModelRequest {
   const model = input.model
   const toolPolicy = model.toolPolicy ?? request.toolPolicy
   const rebuildMessagesAfterOutput = request.rebuildMessagesAfterOutput
@@ -138,6 +159,9 @@ export function prepareModelRequestPlan(
         nativeProtocol === "openai" &&
         input.wireApi !== "openai_responses") ||
       (knownWireApi &&
+        nativeProtocol === "gemini" &&
+        input.wireApi !== "gemini_interactions") ||
+      (knownWireApi &&
         nativeProtocol === "anthropic" &&
         input.wireApi !== "anthropic_messages"))
   )
@@ -205,14 +229,7 @@ export function prepareModelRequestPlan(
         `Tool choice ${name} is absent from the captured tool plan.`,
       )
   }
-  const budget = estimateModelRequestBudget(prepared, input.imageTokenEstimator)
-  return {
-    request: prepared,
-    budget,
-    inputBudgetExceeded:
-      input.inputLimitTokens !== undefined &&
-      budget.estimatedInputTokens >= input.inputLimitTokens,
-  }
+  return prepared
 }
 
 // Foundation only: do not convert historical tool/native state into ordinary

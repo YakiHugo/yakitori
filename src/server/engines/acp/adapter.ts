@@ -3,8 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { answerPermission, HostPermissions, type HostPermission } from "../host-permission.ts"
 import { isJsonObject } from "../../../protocol/json.ts"
 import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
+import { formatInputContext } from "../../../shared/input-context.ts"
+import { videoFrameDescription } from "../../../shared/video-frames.ts"
 import { formatPromptMentionContext } from "../../../shared/prompt-mentions.ts"
 import type {
   EngineAdapter,
@@ -19,13 +22,18 @@ import type {
   EnginePermissionResponse,
   EngineSendResult,
 } from "../engine.ts"
-import { EngineNotReadyError, EngineSessionStateError } from "../engine.ts"
+import {
+  EngineNotReadyError,
+  EngineSessionStateError,
+  EngineTimeoutError,
+} from "../engine.ts"
 import {
   acpElicitationParams,
   antigravityChoiceForm,
   type AcpElicitor,
 } from "./elicitation.ts"
 import { readAcpHistoryPage } from "./history.ts"
+import type { ComputerApproval } from "./computer.ts"
 import { initializeAcp } from "./initialize.ts"
 import { acpPromptUsage } from "./prompt-usage.ts"
 import type { AcpMcpInteraction, AcpSessionMcp } from "./session-mcp.ts"
@@ -47,11 +55,6 @@ type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
   engineSessionId?: string
 }
 
-type Permission = {
-  turnId: string
-  options: Set<string>
-  resolve: (optionId?: string) => void
-}
 type PromptOutcome = {
   status: "completed" | "failed" | "cancelled"
   stopReason?: string
@@ -80,11 +83,12 @@ type Session = {
   listeners: Set<(event: EngineEvent) => void>
   backlog: EngineEvent[]
   requests: Map<string, EngineSendResult>
-  permissions: Map<string, Permission>
+  permissions: Map<string, HostPermission>
   elicitations: Map<AbortController, string>
   antigravity: boolean
   parentHistoryAvailable?: boolean
   collaboration?: AcpSessionMcp["collaboration"]
+  computer?: AcpSessionMcp["computer"]
   active?: ActiveTurn
   connected: boolean
   bindUpdates?: Record<string, unknown>[]
@@ -99,6 +103,8 @@ type Session = {
 
 export type AcpEngineOptions = AcpCommand & {
   id: string
+  computer?: "auto" | "always" | "off"
+  automaticComputer?: boolean
   elicit?: AcpElicitor
   resolveEnvironment?: (cwd: string) => Promise<NodeJS.ProcessEnv>
   openSessionMcp?: (
@@ -112,6 +118,7 @@ export type AcpEngineOptions = AcpCommand & {
       includeCollaboration: boolean
       readParentHistory?: EngineParentHistory | undefined
       supportsHttpMcp?: boolean
+      computer?: { images: boolean }
     }>,
   ) => Promise<AcpSessionMcp | undefined>
   authenticationRequiredHint?: string
@@ -122,7 +129,20 @@ export type AcpEngineOptions = AcpCommand & {
   ) => (catalog: EngineCatalogObservation) => void
   onAuthenticationRequired?: () => void
   initializeTimeoutMs?: number
+  sessionTimeoutMs?: number
+  configureTimeoutMs?: number
   readAttachment?: (source: AssetSource) => Promise<Buffer>
+}
+
+// Bound session startup and configuration so a wedged external engine fails
+// and reaps its child instead of stalling creation indefinitely. 30s matches
+// history.ts's discovery ceiling while covering 10s MCP startup + remote boot;
+// 15s gives live option changes margin above the 5s catalog probe budget.
+const defaultSessionTimeoutMs = 30_000
+const defaultConfigureTimeoutMs = 15_000
+
+function isTimeoutError(error: unknown): error is DOMException {
+  return error instanceof DOMException && error.name === "TimeoutError"
 }
 
 /** Full-agent ACP v1 boundary; never used as a ModelProvider. */
@@ -145,6 +165,7 @@ export class AcpEngine implements EngineAdapter {
   private closed = false
   private sessions = new Map<string, Session>()
   private bindingRequests = new Map<string, Promise<EngineBinding>>()
+  private readonly hostPermissions = new HostPermissions()
   private negotiated: EngineCapabilities = {
     resume: false,
     load: false,
@@ -592,6 +613,11 @@ export class AcpEngine implements EngineAdapter {
         !engineSessionId && capabilities.fork ? input.forkSource?.() : undefined
       const readParentHistory = input.openParentHistory?.(source !== undefined)
       if (this.options.openSessionMcp) {
+        const offerComputer =
+          this.options.computer === "always" ||
+          (this.options.computer !== "off" &&
+            this.options.automaticComputer &&
+            session.antigravity)
         resources.mcp = this.options.openSessionMcp(
           input.cwd,
           input.projectId,
@@ -599,15 +625,19 @@ export class AcpEngine implements EngineAdapter {
           resources.lifetime.signal,
           this.mcpInteraction(session),
           {
-            includeConfigured: session.antigravity,
+            includeConfigured: true,
             includeCollaboration: !input.openParentHistory,
             readParentHistory,
             supportsHttpMcp,
+            ...(offerComputer && {
+              computer: { images: capabilities.prompt?.image === true },
+            }),
           },
         )
       }
       const mcp = await resources.mcp
       session.collaboration = mcp?.collaboration
+      session.computer = mcp?.computer
       session.parentHistoryAvailable =
         mcp?.servers.some(({ name }) => name === parentHistoryTool) ?? false
       resources.lifetime.signal.throwIfAborted()
@@ -629,10 +659,14 @@ export class AcpEngine implements EngineAdapter {
             : "session/resume"
         isLoad = method === "session/load"
         result = object(
-          await connection.request(method, {
-            ...params,
-            sessionId: engineSessionId,
-          }),
+          await connection.request(
+            method,
+            {
+              ...params,
+              sessionId: engineSessionId,
+            },
+            this.options.sessionTimeoutMs ?? defaultSessionTimeoutMs,
+          ),
         )
         if (
           result.sessionId !== undefined &&
@@ -643,13 +677,19 @@ export class AcpEngine implements EngineAdapter {
           )
       } else {
         input.recordIntent?.()
+        const sessionTimeoutMs =
+          this.options.sessionTimeoutMs ?? defaultSessionTimeoutMs
         result = object(
           source === undefined
-            ? await connection.request("session/new", params)
-            : await connection.request("session/fork", {
-                ...params,
-                sessionId: source,
-              }),
+            ? await connection.request("session/new", params, sessionTimeoutMs)
+            : await connection.request(
+                "session/fork",
+                {
+                  ...params,
+                  sessionId: source,
+                },
+                sessionTimeoutMs,
+              ),
         )
         if (typeof result.sessionId !== "string" || !result.sessionId)
           throw new Error("ACP session/new returned no session ID")
@@ -813,6 +853,8 @@ export class AcpEngine implements EngineAdapter {
         this.options.onAuthenticationRequired?.()
       if (connection) await this.closeConnection(connection)
       if (!old) this.sessions.delete(input.appSessionId)
+      if (isTimeoutError(error))
+        throw new EngineTimeoutError(error.message, { cause: error })
       throw error
     } finally {
       delete session.bindUpdates
@@ -866,18 +908,22 @@ export class AcpEngine implements EngineAdapter {
       return true
     }
     if (control.value === engineValue) return confirm()
+    const connection = this.requireConnection(session)
+    const configureTimeoutMs =
+      this.options.configureTimeoutMs ?? defaultConfigureTimeoutMs
     session.configuring = true
     const protocolParams = { sessionId: binding.engineSessionId }
     try {
       if (control.kind === "config") {
         const result = object(
-          await this.requireConnection(session).request(
+          await connection.request(
             "session/set_config_option",
             {
               ...protocolParams,
               configId,
               value: engineValue,
             },
+            configureTimeoutMs,
           ),
         )
         const update = {
@@ -893,9 +939,10 @@ export class AcpEngine implements EngineAdapter {
           await delay(80)
       } else {
         const mode = control.kind === "mode"
-        await this.requireConnection(session).request(
+        await connection.request(
           mode ? "session/set_mode" : "session/set_model",
           { ...protocolParams, [mode ? "modeId" : "modelId"]: engineValue },
+          configureTimeoutMs,
         )
         const update = mode
           ? { sessionUpdate: "current_mode_update", currentModeId: engineValue }
@@ -907,6 +954,10 @@ export class AcpEngine implements EngineAdapter {
       }
       return confirm()
     } catch (error) {
+      if (isTimeoutError(error)) {
+        await this.closeConnection(connection)
+        throw new EngineTimeoutError(error.message, { cause: error })
+      }
       if (error instanceof AcpRpcError && error.code === -32000)
         this.options.onAuthenticationRequired?.()
       throw error
@@ -919,8 +970,17 @@ export class AcpEngine implements EngineAdapter {
     return this.requireSession(binding).controls
   }
 
+  supportsClientBypass(binding: EngineBinding): boolean {
+    return this.requireSession(binding).antigravity
+  }
+
   isConnected(binding: EngineBinding): boolean {
     return this.sessions.get(binding.appSessionId)?.connected === true
+  }
+
+  computerOffered(appSessionId: string): boolean {
+    const session = this.sessions.get(appSessionId)
+    return !!session?.connected && session.computer?.available === true
   }
 
   async requestExtension(
@@ -1046,7 +1106,19 @@ export class AcpEngine implements EngineAdapter {
         sessionId: binding.appSessionId,
         turnId,
         approve: (subject, signal) =>
-          this.approveCollaboration(session, turn, subject, signal),
+          this.approveHostTool(session, turn, subject, signal),
+      })
+      session.computer?.beginTurn({
+        sessionId: binding.appSessionId,
+        turnId,
+        interrupt: async (reason) => {
+          if (session.active !== turn) return
+          if (reason && turn.outcome?.status !== "failed")
+            turn.outcome = { status: "cancelled", message: reason }
+          await this.cancel(binding, turnId)
+        },
+        approve: (subject, signal, computer) =>
+          this.approveHostTool(session, turn, subject, signal, computer),
       })
       this.emit(session, { type: "turn.status", turnId, status: "accepted" })
       this.emit(session, { type: "turn.status", turnId, status: "running" })
@@ -1109,9 +1181,19 @@ export class AcpEngine implements EngineAdapter {
       turn.outcome = outcome
     turn.inFlightPrompts -= 1
     if (turn.inFlightPrompts > 0) return
-    if (session.collaboration) {
+    if (session.collaboration || session.computer) {
       turn.cancelling = true
-      await session.collaboration.finishTurn()
+      try {
+        await Promise.all([
+          session.collaboration?.finishTurn(),
+          session.computer?.finishTurn(),
+        ])
+      } catch {
+        turn.outcome = {
+          status: "failed",
+          message: "Computer cleanup was not confirmed. Reconnect this session.",
+        }
+      }
       if (session.active !== turn) return
     }
     this.cancelTurnRequests(session, turn.turnId)
@@ -1134,7 +1216,9 @@ export class AcpEngine implements EngineAdapter {
         : [{ type: "text", text: input.text }]
     const prompt: Record<string, unknown>[] = []
     const appendAttachment = async (index: number) => {
-      const attachment = content.attachments[index]
+      const item = content.attachments[index]
+      const video = item && "storyboard" in item ? item : undefined
+      const attachment = video?.storyboard ?? item
       if (
         attachment === undefined ||
         "url" in attachment.file ||
@@ -1143,6 +1227,8 @@ export class AcpEngine implements EngineAdapter {
         throw new Error(
           "The attached file is unavailable to the external engine.",
         )
+      if (video)
+        prompt.push({ type: "text", text: videoFrameDescription(video) })
       const document = attachment.mediaType === "application/pdf"
       if (document ? !capabilities?.embeddedContext : !capabilities?.image)
         throw new Error(
@@ -1181,20 +1267,11 @@ export class AcpEngine implements EngineAdapter {
     const mentionContext = formatPromptMentionContext(content.text)
     if (mentionContext !== undefined)
       prompt.push({ type: "text", text: mentionContext })
-    for (const reference of content.references ?? []) {
-      if (!capabilities?.embeddedContext)
-        throw new Error("This engine does not accept embedded context.")
+    if (content.references?.length)
       prompt.push({
-        type: "resource",
-        resource: {
-          uri: `yakitori://excerpt/${encodeURIComponent(reference.id)}`,
-          mimeType: "text/plain",
-          text: [reference.comment, reference.text]
-            .filter(Boolean)
-            .join("\n\n"),
-        },
+        type: "text",
+        text: formatInputContext(content.references),
       })
-    }
     if (prompt.length === 0 && !input.sidePromptPrefix)
       throw new Error("The engine prompt is empty.")
     return prompt
@@ -1208,7 +1285,10 @@ export class AcpEngine implements EngineAdapter {
     if (session.active?.turnId !== turnId) return { status: "not_running" }
     if (session.active.cancelling) return { status: "requested" }
     session.active.cancelling = true
-    const cleanup = session.collaboration?.finishTurn()
+    const cleanup = Promise.all([
+      session.collaboration?.finishTurn(),
+      session.computer?.finishTurn(),
+    ])
     this.cancelTurnRequests(session, turnId)
     try {
       this.requireConnection(session).notify("session/cancel", {
@@ -1227,15 +1307,7 @@ export class AcpEngine implements EngineAdapter {
     response: EnginePermissionResponse,
   ): Promise<boolean> {
     const session = this.requireSession(binding)
-    const pending = session.permissions.get(response.requestId)
-    if (
-      !pending?.options.has(response.optionId) ||
-      (response.turnId !== undefined && response.turnId !== pending.turnId)
-    )
-      return false
-    session.permissions.delete(response.requestId)
-    pending.resolve(response.optionId)
-    return true
+    return answerPermission(session.permissions, response)
   }
 
   subscribe(
@@ -1573,11 +1645,12 @@ export class AcpEngine implements EngineAdapter {
   }
 
   // An engine can call a host MCP tool without asking session/request_permission.
-  private approveCollaboration(
+  private approveHostTool(
     session: Session,
     turn: ActiveTurn,
     subject: string,
     signal: AbortSignal,
+    computer?: ComputerApproval,
   ): Promise<boolean> {
     if (
       signal.aborted ||
@@ -1586,53 +1659,20 @@ export class AcpEngine implements EngineAdapter {
       turn.cancelling
     )
       return Promise.resolve(false)
-    if (
-      session.bypassToolApproval ||
-      session.controls.some(
-        (control) =>
-          isAcpModeControl(control) && isAcpBypassOption(control.value),
-      )
+    // An engine-reported mode cannot authorize access to the user's desktop.
+    return this.hostPermissions.request(
+      {
+        permissions: session.permissions,
+        turnId: turn.turnId,
+        emit: (event) => this.emit(session, event),
+        bypass: session.bypassToolApproval || (!computer && session.controls.some(
+          (control) => isAcpModeControl(control) && isAcpBypassOption(control.value),
+        )),
+      },
+      subject,
+      signal,
+      computer,
     )
-      return Promise.resolve(true)
-    const requestId = `acp_permission_${randomUUID()}`
-    const options = [
-      { id: "allow_once", kind: "allow_once", label: "Allow once" },
-      { id: "reject_once", kind: "reject_once", label: "Reject once" },
-    ]
-    const { turnId } = turn
-    return new Promise((resolve) => {
-      const cancel = () => {
-        if (!session.permissions.delete(requestId)) return
-        resolve(false)
-        this.emit(session, {
-          type: "permission.resolved",
-          requestId,
-          turnId,
-          optionId: "reject_once",
-        })
-      }
-      signal.addEventListener("abort", cancel, { once: true })
-      session.permissions.set(requestId, {
-        turnId,
-        options: new Set(options.map((option) => option.id)),
-        resolve: (optionId) => {
-          signal.removeEventListener("abort", cancel)
-          resolve(
-            optionId === "allow_once" &&
-              !signal.aborted &&
-              session.active === turn &&
-              !turn.cancelling,
-          )
-        },
-      })
-      this.emit(session, {
-        type: "permission.requested",
-        turnId,
-        requestId,
-        options,
-        description: subject,
-      })
-    })
   }
 
   private mcpInteraction(session: Session): AcpMcpInteraction | undefined {

@@ -5,7 +5,11 @@ import {
   MediaBudgetError,
   prepareProviderMedia,
 } from "../models/asset-media.ts"
-import { toGeminiInteractionInput } from "./gemini-interactions-input.ts"
+import {
+  interactionFunction,
+  toGeminiInteractionInput,
+} from "./gemini-interactions-input.ts"
+import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import {
   createGeminiInteractionOutput,
   GeminiInteractionFailedError,
@@ -84,6 +88,10 @@ async function* streamInteractions(
     const media = await prepareProviderMedia(request, {
       inlineImageUrls: true,
       inlineDocumentUrls: true,
+      ...(URL.parse(options.baseURL)?.origin ===
+      "https://generativelanguage.googleapis.com"
+        ? { inlineVideoLimit: GEMINI_INLINE_REQUEST_MAX_BYTES }
+        : {}),
     })
     const generation: Record<string, JsonValue> = { thinking_summaries: "auto" }
     if (request.target.effort !== undefined) {
@@ -102,18 +110,19 @@ async function* streamInteractions(
           : request.toolChoice === "required"
             ? "any"
             : request.toolChoice
-    const tools = request.tools.map((tool) => {
-      if (tool.kind === "custom" && tool.customInputFallbackKey === undefined)
-        throw new ModelRequestControlsError(
-          "Interactions custom tools require a JSON fallback.",
-        )
-      return {
-        type: "function",
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.inputSchema,
-      }
-    })
+    // https://aistudio.google.com/docs/tool-retrieval#client-side
+    const clientSearch = nativeDeferredToolProtocol(request) === "gemini"
+    const tools = request.tools
+      .filter((tool) => !clientSearch || !tool.deferLoading)
+      .map((tool) =>
+        clientSearch && tool.kind === "tool_search"
+          ? {
+              ...interactionFunction(tool),
+              type: "tool_search",
+              execution: "client",
+            }
+          : interactionFunction(tool),
+      )
     const body = applyModelRequestControls(request, "gemini_interactions", {
       model,
       input: toGeminiInteractionInput(
@@ -121,6 +130,7 @@ async function* streamInteractions(
         request.target.provider,
         request.continuationScope,
         request.target.model || options.model,
+        clientSearch,
       ),
       system_instruction: flattenModelSystem(request.system),
       tools,
@@ -143,7 +153,9 @@ async function* streamInteractions(
       request.messages.some(
         (message) =>
           (message.role === "user" || message.role === "tool") &&
-          message.content.some((block) => block.type === "document"),
+          message.content.some(
+            (block) => block.type === "document" || block.type === "video",
+          ),
       ) &&
       Buffer.byteLength(serialized, "utf8") > GEMINI_INLINE_REQUEST_MAX_BYTES
     )

@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  realpath,
   rename,
   rm,
   symlink,
@@ -137,6 +138,63 @@ it("issues opaque URLs and streams verified workspace and external conversation 
       "sandbox; default-src 'none'",
     )
     expect(await svgResponse.text()).toBe(svgBytes.toString("utf8"))
+  } finally {
+    await fixture.close()
+  }
+})
+
+it("limits internal chat images to the session's current files at grant and read time", async () => {
+  const store = await realpath(internalStore)
+  const files = join(store, "sessions", "files")
+  const own = join(files, "rollout_one")
+  const other = join(files, "rollout_one_more")
+  const image = join(own, "demo.png")
+  await Promise.all(
+    [own, other].map((path) => mkdir(path, { recursive: true })),
+  )
+  await Promise.all([
+    writeFile(image, pngBytes),
+    writeFile(join(other, "demo.png"), pngBytes),
+    writeFile(join(store, "provider-keys", "demo.png"), pngBytes),
+    symlink(other, join(own, "redirect")),
+  ])
+
+  let current = own
+  const fixture = await startHttpFixture({
+    internalRoots: [store, join(store, "sessions")],
+    resolveSessionFilesRoot: async (id) =>
+      id === "session_test" ? current : undefined,
+  })
+  try {
+    const resource = {
+      kind: "conversation-image",
+      cwd: workspace,
+      sessionId: "session_test",
+      path: image,
+    } as const
+    const grant = await fixture.assetAccess.createUrl(resource)
+    const url = `${fixture.baseUrl}${grant.url}`
+    const response = await fetch(url)
+    expect(response.status).toBe(200)
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(pngBytes)
+
+    for (const blocked of [
+      { kind: "conversation-image", path: image },
+      { ...resource, sessionId: "rollout_one" },
+      { ...resource, path: join(other, "demo.png") },
+      { ...resource, path: join(own, "redirect", "demo.png") },
+      { ...resource, path: join(store, "provider-keys", "demo.png") },
+      { kind: "workspace-image", cwd: own, path: "demo.png" },
+    ] as const) {
+      await expect(
+        fixture.assetAccess.createUrl(blocked),
+      ).rejects.toMatchObject({
+        code: "forbidden",
+      })
+    }
+
+    current = other
+    expect((await fetch(url)).status).toBe(404)
   } finally {
     await fixture.close()
   }

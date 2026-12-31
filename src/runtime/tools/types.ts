@@ -28,6 +28,8 @@ export type ToolApprovalAction =
   | "browser_action"
   | "browser_file_upload"
   | "model_source_change"
+  | "create_thread"
+  | "send_message_to_thread"
   | "computer_control"
   | "mcp_tool"
 
@@ -154,6 +156,8 @@ export type RuntimeTool = Readonly<{
   composesTools?: boolean
   description: string
   inputSchema: JsonObject
+  // Narrow the definition and search terms while keeping execution and permissions.
+  textOnlyDefinition?(): Pick<RuntimeTool, "description" | "inputSchema" | "search">
   customInputFormat?: ModelToolInputFormat
   customInputFallbackKey?: string
   effect: ToolEffect

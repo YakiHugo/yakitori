@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto"
+import {
+  compareRecentSessions,
+  compareSectionSessions,
+  type SessionOrderKey,
+  sidebarTime,
+} from "../shared/session-order.ts"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import type {
   SessionPresentation,
@@ -97,10 +103,7 @@ export function parseSidebarChange(value: unknown): SidebarChange {
 export function changeSessionSidebar(
   current: SessionSidebar,
   change: SidebarChange,
-  sessions: readonly Readonly<{
-    id: string
-    updatedAt: string
-  }>[],
+  sessions: readonly SessionOrderKey[],
 ): SessionSidebar {
   const state = structuredClone(current)
   const entries = { ...state.entries }
@@ -272,62 +275,55 @@ export function sessionInView(
   filter: Readonly<{ archived?: boolean; sectionId?: string | null }>,
 ): boolean {
   return (
-    (session.archived === true) === (filter.archived === true) &&
+    (filter.archived === undefined ||
+      (session.archived === true) === filter.archived) &&
     (filter.sectionId === undefined ||
       (session.sectionId ?? null) === filter.sectionId)
   )
 }
 
-type OrderedSession = Readonly<{
-  id: string
-  updatedAt: string
-  sectionPosition?: number
-}>
-export function compareSectionSessions(
-  left: OrderedSession,
-  right: OrderedSession,
-): number {
-  const position =
-    (left.sectionPosition ?? Number.MAX_SAFE_INTEGER) -
-    (right.sectionPosition ?? Number.MAX_SAFE_INTEGER)
-  if (position) return position
-  if (left.sectionPosition !== undefined && right.sectionPosition !== undefined)
-    return left.id.localeCompare(right.id)
-  return (
-    right.updatedAt.localeCompare(left.updatedAt) ||
-    right.id.localeCompare(left.id)
-  )
-}
-export function sectionSessionCursor(session: OrderedSession): string {
+export function sidebarCursor(session: SessionOrderKey): string {
   return JSON.stringify({
     id: session.id,
-    updatedAt: session.updatedAt,
+    sidebarAt: sidebarTime(session),
     ...(session.sectionPosition === undefined
       ? {}
       : { sectionPosition: session.sectionPosition }),
   })
 }
-export function startAfterSectionCursor(
-  sessions: readonly OrderedSession[],
-  cursor: string | undefined,
-): number {
-  if (cursor === undefined) return 0
+export function parseSidebarCursor(cursor: string): SessionOrderKey {
   const value: unknown = JSON.parse(cursor)
   if (
     typeof value !== "object" ||
     value === null ||
     !("id" in value) ||
     typeof value.id !== "string" ||
-    !("updatedAt" in value) ||
-    typeof value.updatedAt !== "string" ||
-    ("sectionPosition" in value &&
-      (typeof value.sectionPosition !== "number" ||
-        !Number.isSafeInteger(value.sectionPosition)))
+    !("sidebarAt" in value) ||
+    typeof value.sidebarAt !== "string" ||
+    !Number.isFinite(Date.parse(value.sidebarAt))
   )
-    invalid("Invalid section cursor.")
-  const anchor = value as OrderedSession
-  const index = sessions.findIndex(
-    (session) => compareSectionSessions(session, anchor) > 0,
+    invalid("Invalid session cursor.")
+  const position =
+    "sectionPosition" in value ? value.sectionPosition : undefined
+  if (
+    position !== undefined &&
+    (typeof position !== "number" || !Number.isSafeInteger(position))
   )
+    invalid("Invalid session cursor.")
+  return {
+    id: value.id,
+    createdAt: value.sidebarAt,
+    ...(position === undefined ? {} : { sectionPosition: position }),
+  }
+}
+export function startAfterSidebarCursor(
+  sessions: readonly SessionOrderKey[],
+  cursor: string | undefined,
+  ordered: boolean,
+): number {
+  if (cursor === undefined) return 0
+  const anchor = parseSidebarCursor(cursor)
+  const compare = ordered ? compareSectionSessions : compareRecentSessions
+  const index = sessions.findIndex((session) => compare(session, anchor) > 0)
   return index < 0 ? sessions.length : index
 }

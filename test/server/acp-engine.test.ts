@@ -7,12 +7,14 @@ import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { UserAttachment } from "../../src/protocol/asset-types.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
+import { formatInputContext } from "../../src/shared/input-context.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
-import type {
-  EngineAdapter,
-  EngineCatalogObservation,
-  EngineEvent,
+import {
+  type EngineAdapter,
+  type EngineCatalogObservation,
+  type EngineEvent,
+  EngineTimeoutError,
 } from "../../src/server/engines/engine.ts"
 import {
   jpegImageBase64,
@@ -181,7 +183,7 @@ describe("external ACP v1 process boundary", () => {
     const files = new Map<string, Buffer>()
     function attachment(
       name: string,
-      mediaType: UserAttachment["mediaType"],
+      mediaType: Exclude<UserAttachment["mediaType"], `video/${string}`>,
       base64: string,
     ): UserAttachment {
       const bytes = Buffer.from(base64, "base64")
@@ -221,6 +223,24 @@ describe("external ACP v1 process boundary", () => {
         content: createUserInput("", [red]),
         prompt: [
           { type: "image", mimeType: "image/png", data: pngImageBase64 },
+        ],
+      },
+      {
+        draft: "video with only its sampled sheet exposed to the engine",
+        text: "",
+        content: createUserInput("", [
+          {
+            name: "clip.mov",
+            mediaType: "video/quicktime",
+            sizeBytes: 8000,
+            file: { rolloutId: "app", path: "clip.mov" },
+            durationMs: 4000,
+            storyboard: { ...inline, mediaType: "image/jpeg" },
+          },
+        ]),
+        prompt: [
+          { type: "text", text: expect.stringMatching(/clip\.mov.*4s.*timestamps/) },
+          { type: "image", mimeType: "image/jpeg", data: jpegImageBase64 },
         ],
       },
       {
@@ -279,6 +299,39 @@ describe("external ACP v1 process boundary", () => {
       expect(request).toHaveBeenCalledWith("session/prompt", {
         sessionId: binding.engineSessionId,
         prompt,
+      })
+      await expect
+        .poll(() => events)
+        .toContainEqual(
+          expect.objectContaining({ type: "turn.status", status: "completed" }),
+        )
+    })
+
+    it("sends quoted excerpts and annotations as structured text blocks even without embeddedContext", async () => {
+      const { adapter, binding } = await bind("resume")
+      const request = vi.spyOn(AcpStdioConnection.prototype, "request")
+      const events: EngineEvent[] = []
+      adapter.subscribe(binding, (event) => events.push(event))
+      const references = [
+        {
+          id: "excerpt_1",
+          text: "quoted snippet",
+          comment: "Is this necessary?",
+          source: { kind: "file" as const, label: "README.md", path: "README.md" },
+        },
+      ]
+      const sent = await adapter.send(binding, {
+        requestId: "quoted",
+        text: "Check this",
+        content: createUserInput("Check this", [], [], references),
+      })
+      expect(sent.status).toBe("accepted")
+      expect(request).toHaveBeenCalledWith("session/prompt", {
+        sessionId: binding.engineSessionId,
+        prompt: [
+          { type: "text", text: "Check this" },
+          { type: "text", text: formatInputContext(references) },
+        ],
       })
       await expect
         .poll(() => events)
@@ -598,6 +651,65 @@ describe("external ACP v1 process boundary", () => {
       appSessionId: "retry",
       engineSessionId: "existing",
     })
+  })
+
+  it("times out a stalled session/new, reaps its child process, and releases the binding", async () => {
+    let stderr = ""
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "stall-new"],
+      sessionTimeoutMs: 100,
+      onStderr: (chunk) => {
+        stderr += chunk
+      },
+    })
+    engines.push(adapter)
+    await expect(
+      adapter.bind({ appSessionId: "stalled-new", cwd: "/tmp" }),
+    ).rejects.toThrow(EngineTimeoutError)
+    const child = /child (\d+)\n/.exec(stderr)
+    if (!child) throw new Error("Missing stalled process ID")
+    expect(() => process.kill(Number(child[1]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    await expect(
+      adapter.bind({
+        appSessionId: "stalled-new",
+        engineSessionId: "existing",
+        cwd: "/tmp",
+      }),
+    ).resolves.toMatchObject({
+      appSessionId: "stalled-new",
+      engineSessionId: "existing",
+    })
+  })
+
+  it("times out a stalled configure request and closes the wedged connection", async () => {
+    let stderr = ""
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "stall-config"],
+      configureTimeoutMs: 100,
+      onStderr: (chunk) => {
+        stderr += chunk
+      },
+    })
+    engines.push(adapter)
+    const binding = await adapter.bind({
+      appSessionId: "stalled-config",
+      cwd: "/tmp",
+    })
+    await expect(
+      adapter.configure(binding, "thought_level", "deep"),
+    ).rejects.toThrow(EngineTimeoutError)
+    const child = /child (\d+)\n/.exec(stderr)
+    if (!child) throw new Error("Missing stalled configure process ID")
+    expect(() => process.kill(Number(child[1]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    expect(adapter.isConnected(binding)).toBe(false)
   })
 
   it("closes pending background permissions when their connection disappears", async () => {

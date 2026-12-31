@@ -1,13 +1,17 @@
 import { DatabaseSync } from "node:sqlite"
 import { SessionDatabase } from "../../src/core/session-database.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
+import { externalWorkbenchSession } from "../../src/protocol/workbench.ts"
+import { threadMessageSubmissionId } from "../../src/runtime/thread-message-identity.ts"
+import { externalSessionCatalog } from "../../src/server/external-session-catalog.ts"
 import { createSessionStorage } from "../../src/server/session-sidebar-store.ts"
 import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
+import { formatInputContext } from "../../src/shared/input-context.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type {
   EngineHistoryAccess,
@@ -17,12 +21,13 @@ import { initializeExternalSessionTables } from "../../src/server/external-sessi
 import { refreshExternalSearch } from "../../src/server/external-session-search.ts"
 import { EngineHistory } from "../../src/server/engine-history.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
-import { afterEach, describe, expect, it } from "vitest"
-import type {
-  EngineAdapter,
-  EngineBinding,
-  EngineEvent,
-  EngineInput,
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  type EngineAdapter,
+  type EngineBinding,
+  type EngineEvent,
+  type EngineInput,
+  EngineTimeoutError,
 } from "../../src/server/engines/engine.ts"
 import {
   createExternalSessionService,
@@ -560,6 +565,69 @@ describe("external app session persistence", () => {
     }
   })
 
+  it("keeps sidebar recency at the last local user send through replay and restart", async () => {
+    const path = await databasePath()
+    const root = dirname(path)
+    using db = new DatabaseSync(path)
+    initializeAppStateDatabase(db, { rootDir: root, sessionStoreRoot: root })
+    const fixture = testEngine()
+    const live: EngineSessionChange[] = []
+    let service = createExternalSessionService({
+      engine: fixture.engine,
+      database: db,
+      publish: (change) => live.push(change),
+    })
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      clock.mockReturnValue(2000)
+      fixture.emit({
+        type: "input.submitted",
+        requestId: "imported",
+        turnId: "past",
+        text: "Historical prompt",
+      })
+      expect(service.summary(id).sidebarAt).toBe(1000)
+      clock.mockReturnValue(3000)
+      await service.send(id, { requestId: "one", text: "hello" })
+      expect(live.at(-1)?.session?.sidebarAt).toBe(3000)
+      clock.mockReturnValue(4000)
+      const message = await service.send(id, {
+        requestId: threadMessageSubmissionId("other", id, "two"),
+        text: "From another session",
+      })
+      expect(message.status).toBe("accepted")
+      fixture.emit({
+        type: "session.update",
+        update: { sessionUpdate: "session_info_update", title: "New title" },
+      })
+      expect(live.at(-1)?.session).toMatchObject({
+        sidebarAt: 3000,
+        updatedAt: 4000,
+      })
+      clock.mockReturnValue(4500)
+      const newer = await service.create({ cwd: "/project" })
+      await service.close()
+      clock.mockReturnValue(5000)
+      service = createExternalSessionService({
+        engine: testEngine().engine,
+        database: path,
+      })
+      const catalog = externalSessionCatalog(db)
+      expect(catalog.map((row) => row.id)).toEqual([newer.id, id])
+      const row = catalog[1]
+      if (!row) throw new Error("Missing external session")
+      expect(externalWorkbenchSession(row)).toMatchObject({
+        sidebarAt: "1970-01-01T00:00:03.000Z",
+        updatedAt: "1970-01-01T00:00:05.000Z",
+        revision: service.cursor(id),
+      })
+    } finally {
+      clock.mockRestore()
+      await service.close()
+    }
+  })
+
   it("persists engine title patches and keeps an explicit local title", async () => {
     const path = await databasePath()
     const external = testEngine()
@@ -890,6 +958,71 @@ describe("external app session persistence", () => {
         turnId: "turn-one",
         replayed: true,
       })
+    } finally {
+      await service.close()
+    }
+  })
+
+  it("notifies only the live final reply and expires unanswered approvals when a turn fails", async () => {
+    const external = testEngine()
+    const notices: unknown[] = []
+    const service = createExternalSessionService({
+      engine: external.engine,
+      database: ":memory:",
+      completed: (event) => notices.push(event),
+      attention: (event) => notices.push(event),
+    })
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      const target = { engineId: external.engine.id, sessionId: id }
+      const emit = external.emit
+      const turnId = "first"
+      emit({ type: "turn.status", turnId, status: "running" })
+      const delta = { type: "message.delta", turnId } as const
+      emit({ ...delta, channel: "assistant", text: "Checking…" })
+      emit({ ...delta, channel: "reasoning", text: "Private" })
+      emit({ ...delta, channel: "assistant", text: "Result" })
+      emit({
+        type: "session.update",
+        replayed: true,
+        turnId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Old answer" },
+        },
+      })
+      emit({
+        type: "turn.status",
+        turnId,
+        status: "completed",
+        stopReason: "max_tokens",
+      })
+      emit({ type: "turn.status", turnId, status: "completed" })
+      emit({ type: "turn.status", turnId: "next", status: "running" })
+      const request = { turnId: "next", requestId: "pending" }
+      emit({
+        ...request,
+        type: "permission.requested",
+        description: "Command: echo secret",
+        options: [{ id: "deny", label: "Deny" }],
+      })
+      emit({
+        type: "turn.status",
+        turnId: "next",
+        status: "failed",
+        message: "Timeout",
+      })
+      expect(notices).toEqual([
+        { ...target, turnId, reason: "truncated", preview: "Result" },
+        {
+          ...target,
+          ...request,
+          kind: "approval",
+          action: "command_execution",
+        },
+        { ...target, ...request, kind: "resolved" },
+        { ...target, turnId: "next", kind: "failed", preview: "Timeout" },
+      ])
     } finally {
       await service.close()
     }
@@ -1228,8 +1361,10 @@ it("shows the authored prompt once in the transcript and search after a promoted
     await service.queue(child.id, { action: "start", queueId: queued.queueId })
     const prefix = external.sends.at(-1)?.sidePromptPrefix
     if (!prefix) throw new Error("Expected side chat context on the wire")
-    expect(prefix).toContain("quoted-context-only")
-    expect(external.sends.at(-1)?.content?.references).toBeUndefined()
+    expect(prefix).not.toContain("quoted-context-only")
+    expect(external.sends.at(-1)?.content?.references).toEqual(
+      content.references,
+    )
     external.emit({
       type: "message.delta",
       turnId: "turn-quoted",
@@ -1254,10 +1389,12 @@ it("shows the authored prompt once in the transcript and search after a promoted
     service.promote(child.id)
     // An ACP load response need not provide stable remote message IDs and may
     // split our context and the authored text across multiple update frames.
+    const serializedContext = formatInputContext(content.references ?? [])
     for (const [channel, text] of [
       ["user_message_chunk", prefix.slice(0, 28)],
       ["user_message_chunk", prefix.slice(28)],
       ["user_message_chunk", content.text],
+      ["user_message_chunk", serializedContext],
       ["agent_message_chunk", "An answer"],
     ]) {
       external.emit({
@@ -1269,7 +1406,7 @@ it("shows the authored prompt once in the transcript and search after a promoted
     }
     external.emit({
       type: "session.update",
-      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 4 },
+      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 5 },
     })
     const indexed = database
       .prepare(`SELECT text FROM external_search_messages
@@ -1305,6 +1442,98 @@ it("shows the authored prompt once in the transcript and search after a promoted
         .filter((entry) => entry.kind === "assistant")
         .map((entry) => entry.text),
     ).toEqual(["An answer"])
+  } finally {
+    await service.close()
+    database.close()
+  }
+})
+
+it("reconciles main-session excerpt replay without duplicating turns or polluting search", async () => {
+  const database = new DatabaseSync(":memory:")
+  initializeExternalSessionTables(database)
+  const external = testEngine()
+  const service = createExternalSessionService({
+    engine: external.engine,
+    database,
+  })
+  try {
+    const session = await service.create({ cwd: "/project" })
+    const content = createUserInput(
+      "Explain this",
+      [],
+      [],
+      [
+        {
+          id: "quote-main",
+          text: "quoted-main-only",
+          comment: "Check edge cases",
+          source: { kind: "file", label: "README.md", path: "README.md" },
+        },
+      ],
+    )
+    const sent = await service.send(session.id, {
+      requestId: "main-quoted",
+      text: content.text,
+      content,
+    })
+    if (sent.status !== "accepted") throw new Error("Expected accepted input")
+    external.emit({
+      type: "message.delta",
+      turnId: sent.turnId,
+      channel: "assistant",
+      text: "Main answer",
+    })
+    external.emit({
+      type: "turn.status",
+      turnId: sent.turnId,
+      status: "completed",
+    })
+    const serializedContext = formatInputContext(content.references ?? [])
+    for (const [channel, text] of [
+      ["user_message_chunk", content.text],
+      ["user_message_chunk", serializedContext],
+      ["agent_message_chunk", "Main answer"],
+    ]) {
+      external.emit({
+        type: "session.update",
+        replayed: true,
+        update: { sessionUpdate: channel, content: { type: "text", text } },
+      })
+      refreshExternalSearch(database)
+    }
+    external.emit({
+      type: "session.update",
+      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 3 },
+    })
+    const indexed = database
+      .prepare(`SELECT text FROM external_search_messages
+      WHERE session_id=? AND role LIKE 'user:%'`)
+      .all(session.id)
+    expect(indexed.map((row) => row.text)).toEqual([
+      "Explain this",
+      "Explain this",
+    ])
+    const saved = service.read(session.id)
+    if (!saved) throw new Error("Missing saved main session")
+    const entries = projectEngineSession({
+      ...saved,
+      session: { ...service.summary(session.id), ...saved.session },
+    }).executionView.entries
+    expect(
+      entries
+        .filter((entry) => entry.kind === "user_input")
+        .map((entry) => ({
+          text: entry.text,
+          content: entry.content,
+          contextAttachments: entry.contextAttachments,
+        })),
+    ).toEqual([
+      {
+        text: "Explain this",
+        content,
+        contextAttachments: content.references,
+      },
+    ])
   } finally {
     await service.close()
     database.close()
@@ -1455,5 +1684,75 @@ it("acknowledges unknown receipts explicitly and auto-acknowledges interrupted t
     ).toBe(true)
   } finally {
     await verified.close()
+  }
+})
+
+it("clears uncommitted creation intent so a timed-out bind or initial configure can be retried with the same requestId", async () => {
+  const database = await databasePath()
+  const fixture = testEngine()
+  let bindAttempts = 0
+  let configureAttempts = 0
+  const released: Array<{ appSessionId: string; destroy: boolean }> = []
+  fixture.engine.bind = async (input) => {
+    bindAttempts += 1
+    if (!input.engineSessionId) input.recordIntent?.()
+    if (bindAttempts === 1)
+      throw new EngineTimeoutError(
+        "ACP session/new timed out. Its outcome is unknown.",
+      )
+    return {
+      appSessionId: input.appSessionId,
+      cwd: input.cwd,
+      engineId: fixture.engine.id,
+      engineSessionId: `external-${bindAttempts}`,
+    }
+  }
+  fixture.engine.configure = async () => {
+    configureAttempts += 1
+    if (configureAttempts === 1)
+      throw new EngineTimeoutError(
+        "ACP session/set_config_option timed out. Its outcome is unknown.",
+      )
+    return true
+  }
+  fixture.engine.releaseBinding = async (binding, destroy = false) => {
+    released.push({ appSessionId: binding.appSessionId, destroy })
+  }
+  const service = createExternalSessionService({
+    database,
+    engine: fixture.engine,
+  })
+  try {
+    await expect(
+      service.create({ cwd: "/project", requestId: "req-bind-timeout" }),
+    ).rejects.toThrow(EngineTimeoutError)
+    expect(service.list()).toEqual([])
+
+    const afterBindRetry = await service.create({
+      cwd: "/project",
+      requestId: "req-bind-timeout",
+    })
+    expect(afterBindRetry.binding.engineSessionId).toBe("external-2")
+
+    await expect(
+      service.create({
+        cwd: "/project",
+        requestId: "req-config-timeout",
+        config: [{ configId: "thought_level", value: "deep", explicit: true }],
+      }),
+    ).rejects.toThrow(EngineTimeoutError)
+    expect(released).toEqual([
+      expect.objectContaining({ destroy: false }),
+    ])
+    expect(service.list().map((entry) => entry.id)).toEqual([afterBindRetry.id])
+
+    const afterConfigRetry = await service.create({
+      cwd: "/project",
+      requestId: "req-config-timeout",
+      config: [{ configId: "thought_level", value: "deep", explicit: true }],
+    })
+    expect(afterConfigRetry.binding.engineSessionId).toBe("external-4")
+  } finally {
+    await service.close()
   }
 })

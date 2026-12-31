@@ -9,6 +9,12 @@ type YakitoriDesktopBridge = {
     resolvedDark: boolean,
   ): void
   dock?: import("../protocol/completion-notifications.ts").DockAttentionBridge
+  computer?: {
+    openPrivacySettings(
+      permission: "accessibility" | "screenRecording",
+    ): Promise<void>
+    revealHelper(): Promise<void>
+  }
   voice?: import("../protocol/voice-dictation.ts").VoiceDictationBridge
   updates: import("../protocol/desktop-update.ts").DesktopUpdateBridge
   focusWindow(): Promise<void>
@@ -16,6 +22,7 @@ type YakitoriDesktopBridge = {
   writeClipboardText(text: string): Promise<void>
   writeClipboardImage?(data: Uint8Array): Promise<void>
   browser: import("../protocol/workspace-browser.ts").WorkspaceBrowserBridge
+  visualization?: import("../protocol/visualization.ts").VisualizationBridge
   pickProjectFolder(): Promise<string | null>
   pickAttachments(): Promise<Readonly<{ selectionId: string }> | undefined>
   importPickedAttachments(
@@ -23,7 +30,7 @@ type YakitoriDesktopBridge = {
       sessionId?: string
       selectionId: string
     }>,
-  ): Promise<readonly import("../protocol/asset-types.ts").UserAttachment[]>
+  ): Promise<readonly import("../protocol/asset-types.ts").AttachmentFile[]>
   discardPickedAttachments(
     input: Readonly<{
       selectionId: string
@@ -34,9 +41,9 @@ type YakitoriDesktopBridge = {
       sessionId?: string
       files: readonly File[]
     }>,
-  ): Promise<readonly import("../protocol/asset-types.ts").UserAttachment[]>
+  ): Promise<readonly import("../protocol/asset-types.ts").AttachmentFile[]>
   discardDraftAttachments(
-    input: readonly import("../protocol/asset-types.ts").UserAttachment[],
+    input: readonly import("../protocol/asset-types.ts").AttachmentFile[],
   ): Promise<void>
   openFile(input: {
     readonly path: string
@@ -47,6 +54,13 @@ type YakitoriDesktopBridge = {
 }
 
 interface Window {
+  readonly documentPictureInPicture?: {
+    requestWindow(options: {
+      width: number
+      height: number
+      preferInitialWindowPlacement: boolean
+    }): Promise<Window>
+  }
   readonly yakitoriDesktop?: YakitoriDesktopBridge
   readonly __YAKITORI_INITIAL_PREFERENCES__?: unknown
 }

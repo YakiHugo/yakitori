@@ -17,6 +17,7 @@ export type ChatGPTConnectionState = Readonly<{
 }>
 
 export const computerUseServerName = "computer"
+export const computerGrantLabel = "Allow and remember this engine"
 
 export type ComputerUseStatus = Readonly<{
   available: boolean
@@ -30,14 +31,25 @@ export type ComputerUseStatus = Readonly<{
   message?: string
 }>
 
-export type McpToolSummary = Readonly<{ name: string; description?: string }>
+export type McpToolSummary = Readonly<{
+  name: string
+  description?: string
+  estimatedTokens?: number
+}>
 
 export type McpServerSummary = Readonly<{
   name: string
   transport: "stdio" | "http"
   enabled: boolean
-  state: "ready" | "stopped" | "failed" | "unconnected" | "connecting"
+  state: "ready" | "stopped" | "failed" | "idle" | "connecting"
+  runningInstances: number
+  startupMs?: number
+  residentBytes?: number
+  protocolVersion?: string
+  lastCheck?: Readonly<{ at: number; error?: string; protocolVersion?: string }>
+  needsLogin?: boolean
   toolCount: number
+  estimatedTokens?: number
   catalog?: readonly McpToolSummary[]
   required: boolean
   authenticated: boolean

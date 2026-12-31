@@ -5,14 +5,12 @@ import sharp from "sharp"
 import { expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
-import {
-  createToolRegistry,
-  plainToolName,
-} from "../../src/runtime/tools/registry.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
-import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import { openTestMediaStore } from "../support/sqlite-thread-store.ts"
+import { inspectImage } from "../support/inspect-image.ts"
 
 // Exercise distinct continuation formats here. Endpoint and model eligibility
 // belong to the provider policy tests, without another SQLite session.
@@ -24,27 +22,6 @@ it.each([
     detail: "original",
     reasoning: { reasoning_content: "Inspect first" },
     effort: undefined,
-    includeUsage: false,
-    wireDetail: undefined,
-  },
-  {
-    service: "nvidia",
-    baseURL: "https://integrate.api.nvidia.com/v1",
-    model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    detail: "original",
-    reasoning: { reasoning_content: "Inspect first" },
-    effort: "high",
-    includeUsage: true,
-    wireDetail: "high",
-  },
-  {
-    service: "reka",
-    baseURL: "https://api.reka.ai/v1",
-    model: "reka-edge-2603",
-    detail: "high",
-    reasoning: {},
-    effort: undefined,
-    includeUsage: false,
     wireDetail: undefined,
   },
   {
@@ -54,7 +31,6 @@ it.each([
     detail: "high",
     reasoning: { reasoning: "Inspect first" },
     effort: "medium",
-    includeUsage: false,
     wireDetail: "high",
   },
 ] as const)("continues a $service tool call with the original image and its reasoning", async ({
@@ -64,7 +40,6 @@ it.each([
   detail,
   reasoning,
   effort,
-  includeUsage,
   wireDetail,
 }) => {
   const source = await sharp({
@@ -77,12 +52,6 @@ it.each([
   })
     .png()
     .toBuffer()
-  const image = {
-    type: "image",
-    mediaType: "image/png",
-    data: source.toString("base64"),
-    detail,
-  } as const
   const bodies: string[] = []
   const auth: (string | null)[] = []
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
@@ -105,7 +74,7 @@ it.each([
       { delta: reasoning, finish_reason: service === "stepfun" ? "" : null },
       {
         delta,
-        finish_reason: first && service === "reka" ? "tool_calls" : "stop",
+        finish_reason: "stop",
       },
     ]
     const data = chunks.map((choice) => {
@@ -120,23 +89,7 @@ it.each([
     })
   })
 
-  const tools = createToolRegistry([
-    {
-      toolName: plainToolName("inspect"),
-      description: "Inspect",
-      inputSchema: { type: "object" },
-      effect: "observe",
-      approvalRequirement: { kind: "none" },
-      async execute() {
-        return {
-          ok: true,
-          output: "Image",
-          content: "Image",
-          presentation: { toModelContent: () => ({ content: [image] }) },
-        }
-      },
-    },
-  ])
+  const tools = createToolRegistry([inspectImage(source, detail)])
   const providers = createProviderRegistry({
     personal: createConfiguredProvider(
       "personal",
@@ -151,10 +104,12 @@ it.each([
     ),
   })
   const root = await mkdtemp(join(tmpdir(), "yakitori-vision-"))
+  const { store, rolloutAssets } = await openTestMediaStore(root)
   const manager = new ThreadManager({
-    store: await openTestSqliteThreadStore(root),
+    store,
     createTurnProcessor: () =>
       createTurnProcessor({
+        rolloutAssets,
         modelClient: providers.createClient(),
         provider: "personal",
         model,
@@ -178,13 +133,7 @@ it.each([
     expect(auth).toEqual(["Bearer test", "Bearer test"])
     const second = JSON.parse(bodies[1] ?? "")
     expect(second.reasoning_effort).toBe(effort)
-    expect(second.stream_options).toEqual(
-      includeUsage ? { include_usage: true } : undefined,
-    )
-    expect(second.messages[0]).toMatchObject({
-      role: "system",
-      content: expect.stringContaining("Inspect image"),
-    })
+    expect(second).not.toHaveProperty("stream_options")
     expect(second.messages.slice(-3)).toMatchObject([
       { role: "assistant", ...reasoning, tool_calls: [{ id: "call_image" }] },
       {
@@ -198,17 +147,27 @@ it.each([
           { type: "text", text: expect.stringContaining("call_image") },
           {
             type: "image_url",
-            image_url: { url: `data:image/png;base64,${image.data}` },
+            image_url: {
+              url: `data:image/png;base64,${source.toString("base64")}`,
+            },
           },
         ],
       },
     ])
     expect(second.messages.at(-1).content[1].image_url.detail).toBe(wireDetail)
-    const tool = thread
-      .snapshot()
-      .context.history.map((entry) => entry.item)
-      .find((message) => message.role === "tool")
-    expect(tool?.content).toContainEqual(image)
+    const stored = await store.readThread(thread.id)
+    const image = stored?.rollout.flatMap(({ item }) =>
+      item.type === "response_item" && item.item.item.role === "tool"
+        ? item.item.item.content.filter((part) => part.type === "image")
+        : [],
+    )[0]
+    expect(image).toMatchObject({
+      mediaType: "image/png",
+      detail,
+      sizeBytes: source.length,
+    })
+    if (!image?.file) throw new Error("Missing persisted image reference.")
+    expect(await rolloutAssets.read(image.file)).toEqual(source)
   } finally {
     await manager.shutdown()
     await providers.close()

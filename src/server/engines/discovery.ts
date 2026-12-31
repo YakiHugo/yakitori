@@ -2,6 +2,7 @@ import { access, constants, realpath, stat } from "node:fs/promises"
 import { basename, delimiter, isAbsolute, join } from "node:path"
 import type {
   AcpEngineSettings,
+  DirectEngineProtocol,
   EngineDiscovery,
   InstalledEngine,
   LocalEngineCandidate,
@@ -12,7 +13,15 @@ export type EngineTemplate = Pick<
   LocalEngineCandidate,
   "templateId" | "label" | "command" | "args" | "guideUrl"
 > &
-  Readonly<{ cli?: string; registryId: string; npm?: string }>
+  Readonly<{
+    registryId: string
+    npm?: string
+    direct?: Readonly<{
+      protocol: DirectEngineProtocol
+      command: string
+      args: readonly string[]
+    }>
+  }>
 
 // Local entry points only, not the ACP Registry's package runner commands.
 // An adapter can be installed independently of the corresponding CLI.
@@ -56,6 +65,11 @@ export const engineTemplates: readonly EngineTemplate[] = [
     label: "OpenCode",
     command: "opencode",
     args: ["acp"],
+    direct: {
+      protocol: "opencode-http",
+      command: "opencode",
+      args: ["serve", "--hostname", "127.0.0.1", "--port", "0", "--mdns=false"],
+    },
     guideUrl: "https://opencode.ai/docs/",
   },
   {
@@ -63,32 +77,68 @@ export const engineTemplates: readonly EngineTemplate[] = [
     registryId: "claude-acp",
     npm: "@agentclientprotocol/claude-agent-acp",
     label: "Claude Code",
-    cli: "claude",
+    direct: {
+      protocol: "claude-stream-json",
+      command: "claude",
+      args: [
+        "-p",
+        "--verbose",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+      ],
+    },
     command: "claude-agent-acp",
     args: [],
-    guideUrl: "https://github.com/agentclientprotocol/claude-agent-acp",
+    guideUrl: "https://code.claude.com/docs/en/setup",
   },
   {
     templateId: "codex",
     registryId: "codex-acp",
     npm: "@agentclientprotocol/codex-acp",
     label: "Codex",
-    cli: "codex",
+    direct: {
+      protocol: "codex-app-server",
+      command: "codex",
+      args: ["app-server"],
+    },
     command: "codex-acp",
     args: [],
-    guideUrl: "https://github.com/agentclientprotocol/codex-acp",
+    guideUrl: "https://developers.openai.com/codex/app-server/",
   },
   {
     templateId: "pi",
     registryId: "pi-acp",
     npm: "pi-acp",
     label: "Pi",
-    cli: "pi",
+    direct: { protocol: "pi-rpc", command: "pi", args: ["--mode", "rpc"] },
     command: "pi-acp",
     args: [],
-    guideUrl: "https://github.com/svkozak/pi-acp",
+    guideUrl: "https://pi.dev/",
   },
 ]
+
+// Only pair stock launchers. Extra arguments or an environment can select a
+// different account, profile or tool policy and must stay independently usable.
+export function standardTemplate(settings: AcpEngineSettings) {
+  if (Object.keys(settings.env ?? {}).length) return
+  return engineTemplates.find((template) => {
+    if (!template.direct) return false
+    if (settings.protocol && settings.protocol !== template.direct.protocol)
+      return false
+    const { command, args } = settings.protocol ? template.direct : template
+    const actual = settings.args ?? (settings.protocol ? args : [])
+    return (
+      basename(settings.command) === command &&
+      actual.length === args.length &&
+      args.every((arg, index) => actual[index] === arg)
+    )
+  })
+}
 
 export async function findExecutable(
   directories: readonly string[],
@@ -134,28 +184,20 @@ export async function scanLocalEngines(
   // a user is offered. Preserve the selected absolute path, including shims.
   const directories = [...new Set(path.split(delimiter).filter(isAbsolute))]
   const found = await Promise.all(
-    engineTemplates.map(
-      async ({ cli, templateId, label, command, args, guideUrl }) => {
-        const executable =
-          (await findExecutable(directories, command)) ??
-          (templateId === "cursor"
-            ? await findExecutable(directories, "agent")
-            : undefined)
-        const cliPath =
-          !executable && cli
-            ? await findExecutable(directories, cli)
-            : undefined
-        return {
-          templateId,
-          label,
-          command,
-          args,
-          guideUrl,
-          ...(executable ? { executable } : {}),
-          ...(cliPath ? { cliPath } : {}),
-        }
-      },
-    ),
+    engineTemplates.map(async (template) => {
+      const { command, direct, templateId } = template
+      const executable =
+        (await findExecutable(directories, command)) ??
+        (templateId === "cursor"
+          ? await findExecutable(directories, "agent")
+          : undefined)
+      const cli =
+        direct &&
+        (direct.command === command
+          ? executable
+          : await findExecutable(directories, direct.command))
+      return { template, executable, cli }
+    }),
   )
 
   // Reconcile against live entries, not the configuration at scan time. Even
@@ -164,35 +206,63 @@ export async function scanLocalEngines(
     entries: ReadonlyMap<string, { settings: AcpEngineSettings | undefined }>,
     installed: readonly InstalledEngine[],
   ): EngineDiscovery => {
-    const configured = Array.from(entries.values(), (entry) => entry.settings)
-    const candidates = found.flatMap((template) => {
-      const managed = installed.find(
-        (item) => item.templateId === template.templateId,
-      )
-      // An explicitly installed copy can coexist with a system command. Don't
-      // hide its Connect action just because the system command has the same name.
+    const configured = [...entries].flatMap(([id, { settings }]) =>
+      settings ? [{ id, settings }] : [],
+    )
+    const candidates: LocalEngineCandidate[] = []
+    for (const { template, executable, cli } of found) {
+      const { templateId, label, command, args, guideUrl, direct } = template
+      const managed = installed.find((item) => item.templateId === templateId)
+      const acp = managed?.executable ?? executable
+      const native = direct?.command === command ? acp : cli
+      let suggestedId = templateId
+      for (let suffix = 2; entries.has(suggestedId); suffix++)
+        suggestedId = `${templateId}-${suffix}`
+      const product = { templateId, suggestedId, label, guideUrl }
+      if (direct) {
+        if (
+          configured.some(
+            ({ settings }) =>
+              settings.protocol && standardTemplate(settings) === template,
+          )
+        )
+          continue
+        const existing = configured.find(
+          ({ settings }) =>
+            !settings.protocol && standardTemplate(settings) === template,
+        )
+        if (existing?.settings.enabled === false) continue
+        if (native) {
+          candidates.push({
+            ...product,
+            ...direct,
+            executable: native,
+            ...(existing
+              ? { upgradeFrom: existing.id }
+              : acp && { fallback: { executable: acp, args } }),
+          })
+          continue
+        }
+        if (existing) continue
+      }
       if (
         managed
           ? managed.usage
           : configured.some(
-              (settings) =>
-                settings &&
-                basename(settings.command) === template.command &&
-                template.args.every((arg) => settings.args?.includes(arg)),
+              ({ settings }) =>
+                !settings.protocol &&
+                basename(settings.command) === command &&
+                args.every((arg) => settings.args?.includes(arg)),
             )
       )
-        return []
-      let suggestedId = template.templateId
-      for (let suffix = 2; entries.has(suggestedId); suffix++)
-        suggestedId = `${template.templateId}-${suffix}`
-      return [
-        {
-          ...template,
-          suggestedId,
-          ...(managed && { executable: managed.executable }),
-        },
-      ]
-    })
+        continue
+      candidates.push({
+        ...product,
+        command,
+        args,
+        ...(acp && { executable: acp }),
+      })
+    }
     return { candidates, shellUnavailable, installed }
   }
 }

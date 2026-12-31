@@ -1,11 +1,6 @@
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import type { ContextTokens } from "../../protocol/execution-view.ts"
-import type { LiveSessionSnapshot } from "../../protocol/rpc-methods.ts"
-import type {
-  SessionTurnSummary,
-  SessionTurnsResponse,
-} from "../../protocol/session-turns.ts"
+import type { SessionTurnSummary } from "../../protocol/session-turns.ts"
 
 import {
   archiveExecutionTurn,
@@ -15,33 +10,66 @@ import {
   prependExecutionState,
   reduceExecutionView,
 } from "../../shared/execution-view.ts"
+import { isSidebarInput } from "../../shared/session-order.ts"
+import {
+  ApiRequestError,
+  type AppRpcClient,
+  type SessionStreamSnapshot,
+} from "../../shared/rpc-client.ts"
 
-export type SessionStreamSnapshot = Readonly<{
-  session: ApiSessionDetail
-  completedTurns: readonly SessionTurnSummary[]
-  activeTurn?: NonNullable<LiveSessionSnapshot["activeTurn"]>
-  historyBefore?: number
-  contextTokens?: ContextTokens
+export type { SessionStreamSnapshot }
+
+type StreamAction = Extract<
+  ExecutionViewAction,
+  { type: "durable" | "transient" }
+>
+type SessionView = Readonly<{
+  session: ApiSessionDetail | undefined
+  execution: ExecutionViewState
 }>
 
-export function applyDurableSessionDetail(
+// The live terminal can precede a durable completion or be the only terminal
+// delivered after a storage failure. Retire only the turn that actually ended.
+export function reduceSessionStream(
+  session: ApiSessionDetail,
+  execution: ExecutionViewState,
+  action: StreamAction,
+): SessionView & { session: ApiSessionDetail }
+export function reduceSessionStream(
+  session: ApiSessionDetail | undefined,
+  execution: ExecutionViewState,
+  action: StreamAction,
+): SessionView
+export function reduceSessionStream(
+  session: ApiSessionDetail | undefined,
+  execution: ExecutionViewState,
+  action: StreamAction,
+): SessionView {
+  if (
+    (session && action.event.sessionId !== session.id) ||
+    (action.type === "durable" && action.event.seq <= execution.lastSeq)
+  )
+    return { session, execution }
+  const next = reduceSessionExecution(execution, action)
+  if (session === undefined) return { session, execution: next }
+  if (action.type === "durable")
+    return {
+      session: applyDurableSessionDetail(session, action.event),
+      execution: next,
+    }
+  const { event } = action
+  if (event.type === "turn.finished" && event.turnId === session.activeTurnId) {
+    const { activeTurnId: _, ...withoutActiveTurn } = session
+    return { session: { ...withoutActiveTurn, active: false }, execution: next }
+  }
+  return { session, execution: next }
+}
+
+function applyDurableSessionDetail(
   session: ApiSessionDetail,
   event: AppSessionEventEnvelope,
-): ApiSessionDetail
-export function applyDurableSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: AppSessionEventEnvelope,
-): ApiSessionDetail | undefined
-export function applyDurableSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: AppSessionEventEnvelope,
-): ApiSessionDetail | undefined {
-  if (
-    session === undefined ||
-    event.sessionId !== session.id ||
-    event.seq <= session.seq ||
-    event.type === "session.cursor"
-  ) {
+): ApiSessionDetail {
+  if (event.seq <= session.seq || event.type === "session.cursor") {
     return session
   }
 
@@ -54,6 +82,10 @@ export function applyDurableSessionDetail(
     case "input.admitted":
       return {
         ...next,
+        ...(event.data.role === "user" &&
+        isSidebarInput(event.data.inputId, event.data)
+          ? { sidebarAt: event.createdAt }
+          : {}),
         counts: { ...session.counts, inputs: session.counts.inputs + 1 },
       }
     case "turn.started":
@@ -201,12 +233,40 @@ export function hydrateSessionExecution(
   }
 }
 
-export function turnHistoryPage(
-  response: Extract<SessionTurnsResponse, { view: "summary" }>,
+type HistoryTarget = Readonly<{ sessionId: string; rolloutId: string }>
+
+export async function readEarlierTurns(
+  client: AppRpcClient,
+  target: HistoryTarget & { before: number },
 ) {
+  const response = await client.request("session/turns/list", {
+    ...target,
+    view: "summary",
+  })
+  if (response.view !== "summary")
+    throw new ApiRequestError("Expected a Turn summary page.")
+  if (response.nextBefore !== undefined && response.nextBefore >= target.before)
+    throw new ApiRequestError("Earlier history did not advance.")
   return {
     turns: response.turns,
     historyBefore: response.nextBefore,
-    historyAfter: response.nextAfter,
   }
+}
+
+export async function readTurnActivity(
+  client: AppRpcClient,
+  target: HistoryTarget & { turnId: string; before: number | "unloaded" },
+) {
+  const { before, ...identity } = target
+  const page = await client.request("session/turn/activity", {
+    ...identity,
+    ...(before === "unloaded" ? {} : { before }),
+  })
+  if (
+    before !== "unloaded" &&
+    page.nextBefore !== undefined &&
+    page.nextBefore >= before
+  )
+    throw new ApiRequestError("Earlier activity did not advance.")
+  return page
 }

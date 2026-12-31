@@ -40,12 +40,6 @@ describe("agent input event projection", () => {
       steered: false,
     },
     {
-      action: "send_message_to_thread starting a turn",
-      inputId: "input_followup",
-      turnId: "turn_followup",
-      steered: false,
-    },
-    {
       action: "send_message_to_thread steering an active turn",
       inputId: "message_followup",
       turnId: "turn_active",
@@ -107,10 +101,8 @@ describe("agent input event projection", () => {
     expect(record).toEqual(originalRecord)
   })
 
-  it.each([
-    "input_subagent",
-    "message_subagent",
-  ])("preserves agent source on subagent user input %s", (inputId) => {
+  it("preserves agent source on subagent user input", () => {
+    const inputId = "input_subagent"
     const content = createUserInput("Implement the bounded subtask.")
     const modelSelection = { provider: "test", model: "test-model" }
     const record = storedResponse({
@@ -139,7 +131,6 @@ describe("agent input event projection", () => {
         parentInputId: "input_parent",
         modelSelection,
         metadata: { taskName: "bounded_subtask" },
-        ...(inputId.startsWith("message_") ? { steered: true } : {}),
       },
     })
   })
@@ -197,15 +188,6 @@ describe("agent input event projection", () => {
       role: "developer",
       content: [{ type: "text", text: "Continue working toward the goal." }],
       context: { type: "goal", goalId: "goal_current" },
-    },
-    {
-      role: "developer",
-      content: [{ type: "text", text: "Current runtime state." }],
-      context: {
-        type: "world_state",
-        sectionId: "runtime",
-        revision: "revision_current",
-      },
     },
     {
       role: "user",

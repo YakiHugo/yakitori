@@ -1,0 +1,58 @@
+<style>
+  :root { color-scheme:light; --ink:#222630; --muted:#656e7b; --paper:#fff; --line:#dfe4e9; --tint:#f3f6f9; --accent:#136c61 }
+  :root.dark { color-scheme:dark; --ink:#edf0f6; --muted:#adb4bf; --paper:#252628; --line:#404348; --tint:#333639; --accent:#79d6bb }
+  body { font:14px/1.6 system-ui,sans-serif; background:var(--paper); color:var(--ink) }
+  article { padding:14px; border:1px solid var(--line); border-radius:12px }
+  header { display:grid; grid-template-columns:minmax(0,2fr) minmax(102px,1fr); gap:10px }
+  label,footer,small { font-size:12px; color:var(--muted) }
+  select { margin-top:4px; width:100%; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:6px; font:13px system-ui }
+  output { display:grid; gap:10px; margin:16px 0 }
+  b { justify-self:end; background:var(--tint); padding:6px 12px; border-radius:12px; font-weight:450 }
+  summary { cursor:pointer; color:var(--accent); font-weight:500 }
+  small { display:block; margin:5px 0 0 6px; padding-inline-start:12px; border-left:2px solid var(--line) }
+  [data-scroll] { max-height:40px; overflow-y:auto }
+  svg { width:100%; height:46px; color:var(--accent); background:var(--tint); border-radius:8px }
+  footer { border-top:1px solid var(--line); padding-top:9px }
+  @media(max-width:345px) { header { grid-template-columns:1fr } }
+</style>
+<article>
+  <header>
+    <label>会话样例<select id="sample" data-selection="会话样例">
+      <option value="responses">Responses · 进度与答复</option>
+      <option value="messages">Messages · 摘要与工具</option>
+      <option value="chat">Chat · 无阶段标记</option>
+      <option value="image">Gemini · 图文交错</option>
+      <option value="engine">ACP · 追问与截断</option>
+    </select></label>
+    <label>查看时机<select id="phase" data-selection="查看时机">
+      <option value="stream">生成中</option>
+      <option value="done">刚结束</option>
+      <option value="reload">重新打开</option>
+    </select></label>
+  </header>
+  <output id="preview" aria-live="polite"></output>
+  <footer>模拟对话 · 展开活动可查看中间步骤</footer>
+</article>
+<script>
+  const samples = {
+    responses: ["今天的构建怎么样？","正在核对任务状态","读取了 3 条构建记录","三次构建均已通过，可以开始验收。"],
+    messages: ["汇总测试结果。","正在整理测试摘要","读取报告，按模块合并结果","共 28 项通过，另有 2 项跳过。"],
+    chat: ["告诉我最近一次改动。","正在读取提交记录","查看最近一次提交","调整了侧聊的输入框间距。"],
+    image: ["把本周趋势画出来。","正在整理七天的数据","生成了趋势图","周五达到本周峰值。"],
+    engine: ["比较两个工作区。","正在等待确认","已追问要比较的目录","仅完成第一个目录的检查，答复已截断。"]
+  }
+  const sample = document.querySelector("#sample")
+  const phase = document.querySelector("#phase")
+  function render() {
+    const [question, progress, activity, answer] = samples[sample.value]
+    const running = phase.value === "stream"
+    const chart = sample.value === "image" ? '<svg viewBox="0 0 180 46"><path d="M8 37L35 24L62 32L89 16L116 6L143 21L170 18" fill="none" stroke="currentColor" stroke-width="3"/></svg>' : ""
+    const status = running ? `${progress}…` : phase.value === "done" ? "刚刚结束 · 4 秒" : "历史记录 · 4 秒"
+    const steps = sample.value === "image" ? "读取最近七天的记录<br>按日期汇总<br>核对每日数据<br>标记最高点<br>" : ""
+    document.querySelector("#preview").innerHTML =
+      `<b>${question}</b><details id="activity" ${running?"open":""}><summary id="toggle">${status}</summary><small id="steps" data-scroll>${steps}${activity}</small></details>`+
+      (running ? "" : `${chart}<span>${answer}</span>`)
+  }
+  sample.onchange = phase.onchange = render
+  render()
+</script>

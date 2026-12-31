@@ -684,8 +684,38 @@
   border-bottom: 1px solid var(--border);
 }
 .usage-sources-panel li > span {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.usage-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.usage-source-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  opacity: 0.45;
+}
+.usage-source-dot[data-status="ready"] {
+  background: var(--usage-green);
+  opacity: 1;
+}
+.usage-source-dot[data-status="error"] {
+  background: var(--destructive);
+  opacity: 1;
+}
+.usage-source-count {
+  margin-left: auto;
+  padding-right: 8px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
 }
 .usage-sources-panel li strong,
 .usage-sources-panel li small {

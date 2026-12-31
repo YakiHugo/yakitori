@@ -193,11 +193,26 @@ it("keeps names, section membership and archive state across reverts, restarts a
   expect(
     (
       await restarted.sidebar.searchSessions({
+        archived: false,
         searchTerm: "Renamed",
         limit: 1,
       })
     ).matches,
   ).toEqual([])
+  const unified = await restarted.sidebar.searchSessions({
+    searchTerm: "Renamed",
+    limit: 1,
+  })
+  expect(unified.matches).toMatchObject([
+    {
+      summary: {
+        id: "session_original",
+        title: "Renamed conversation",
+        archived: true,
+      },
+      snippet: "Renamed conversation",
+    },
+  ])
   const found = await restarted.sidebar.searchSessions({
     archived: true,
     searchTerm: "Renamed",

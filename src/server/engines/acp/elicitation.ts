@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util"
 import {
-  ElicitRequestFormParamsSchema,
+  specTypeSchemas,
   type ElicitRequest,
   type ElicitResult,
-} from "@modelcontextprotocol/sdk/types.js"
+} from "@modelcontextprotocol/client"
 import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import type { PendingElicitation } from "../../../protocol/interactions.ts"
 import { AcpRpcError, object } from "./stdio.ts"
@@ -81,7 +81,7 @@ export function acpElicitationParams(
     ...schema,
   }
   if (requestedSchema.required === null) delete requestedSchema.required
-  const result = ElicitRequestFormParamsSchema.safeParse({
+  const result = specTypeSchemas.ElicitRequestFormParams["~standard"].validate({
     mode,
     message,
     requestedSchema,
@@ -89,9 +89,9 @@ export function acpElicitationParams(
   // The MCP schema parser strips unknown constraints. Decline a form that
   // would change meaning if converted into the renderer's supported subset.
   if (
-    !result.success ||
-    !isDeepStrictEqual(requestedSchema, result.data.requestedSchema)
+    result.issues ||
+    !isDeepStrictEqual(requestedSchema, result.value.requestedSchema)
   )
     return undefined
-  return result.data
+  return result.value
 }

@@ -55,15 +55,20 @@ import type {
   ApiUserModelPreference,
 } from "./application.ts"
 import type {
+  ComputerFollowResult,
   ComputerPreviewCatalog,
   ComputerPreviewFrame,
   ComputerPreviewTarget,
+  ComputerPreviewTurn,
 } from "./computer-preview.ts"
-import type { ConfigurationSnapshot } from "./configuration.ts"
+import type {
+  ConfigFileSnapshot,
+  ConfigurationSnapshot,
+} from "./configuration.ts"
 import type { ComputerUseStatus } from "./connections.ts"
 import type { BrowserOwner } from "./desktop-browser.ts"
 import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
-import type { AppSessionEventEnvelope } from "./events.ts"
+import type { AppSessionEventEnvelope, TurnCompletion } from "./events.ts"
 import type { ThreadGoal } from "./goal.ts"
 import type { QueuedInput } from "./input-queue.ts"
 import type {
@@ -72,22 +77,35 @@ import type {
 } from "./model-routing.ts"
 import type { AssetRpcParams, AssetRpcResponses } from "./asset-access.ts"
 import type { ChatGPTRpcParams, ChatGPTRpcResponses } from "./rpc-chatgpt.ts"
+import type { WeixinRpcParams, WeixinRpcResponses } from "./weixin.ts"
+import type { AutomationCommand, AutomationState } from "./automation.ts"
 import type {
   InteractionRpcParams,
   InteractionRpcResponses,
 } from "./rpc-interaction.ts"
+import type {
+  ExtensionsRpcParams,
+  ExtensionsRpcResponses,
+} from "./extensions.ts"
 import type { McpRpcParams, McpRpcResponses } from "./rpc-mcp.ts"
 import type { ProviderRpcParams, ProviderRpcResponses } from "./rpc-provider.ts"
 import type {
   WorkspaceRpcParams,
   WorkspaceRpcResponses,
 } from "./rpc-workspace.ts"
+import type { NonInteractiveApprovalMode } from "./input-queue.ts"
 import type { SessionSidebar, SidebarChange } from "./sidebar.ts"
 import type {
   SessionActiveTurn,
   SessionTurnsParams,
   SessionTurnsResponse,
 } from "./session-turns.ts"
+import type {
+  VisualizationAddress,
+  VisualizationDocument,
+  VisualizationState,
+  VisualizationUpdateResult,
+} from "./visualization.ts"
 import type { WorkspaceReadResponse } from "./workspace.ts"
 export type InitializeParams = Readonly<{
   clientInfo: Readonly<{ name: string; version: string }>
@@ -97,10 +115,21 @@ export type InitializeParams = Readonly<{
   }>
 }>
 
+export const CURRENT_RPC_PROTOCOL_VERSION = 1
+
+export type ServerCapabilities = Readonly<{
+  sessionExec?: boolean
+  desktopBrowser?: boolean
+  computerUse?: boolean
+}>
+
 export type InitializeResponse = Readonly<{
   userAgent: string
   platformFamily: string
   platformOs: string
+  protocolVersion?: number
+  instanceId?: string
+  capabilities?: ServerCapabilities
 }>
 
 export type SessionListParams = Readonly<{
@@ -126,6 +155,22 @@ export type OpenSessionSnapshot = LiveSessionSnapshot &
 export type SessionInputStatusParams = Readonly<{
   sessionId: string
   requestIds: readonly string[]
+}>
+
+export type SessionExecParams = Readonly<{
+  sessionId: string
+  requestId: string
+  content: ApiAdmitInputRequest["content"]
+  modelSelection?: ApiAdmitInputRequest["modelSelection"]
+  approvalMode: NonInteractiveApprovalMode
+  timeoutMs?: number
+}>
+
+export type SessionExecResponse = Readonly<{
+  sessionId: string
+  rolloutId: string
+  turnId: string
+  requestId: string
 }>
 
 export type SessionInputStatusResponse = Readonly<{
@@ -154,11 +199,12 @@ export type ProjectListParams = Readonly<{
   limit?: number
 }>
 
-export type ProjectCreateParams = Readonly<{
-  name?: string
-  roots: readonly string[]
-  idempotencyKey?: string
-}>
+// A name alone allocates a fresh folder. Idempotency keys apply to registration
+// of caller-supplied roots in the project store.
+export type ProjectCreateParams = Readonly<
+  | { name: string; roots?: never; idempotencyKey?: never }
+  | { name?: string; roots: readonly string[]; idempotencyKey?: string }
+>
 
 export type ProjectUpdateParams = Readonly<{
   projectId: string
@@ -193,13 +239,31 @@ export type SessionEventNotification = Readonly<{
   event: AppSessionEventEnvelope
 }>
 
-export type SessionCompletedNotification = Readonly<{
+type SessionNotice = Readonly<{
   parentSessionId?: string
   engineId?: string
   sessionId: string
-  turnId: string
   title?: string
+  preview?: string
 }>
+
+export type SessionCompletedNotification = SessionNotice &
+  Readonly<{
+    turnId: string
+    reason?: NonNullable<TurnCompletion["reason"]>
+    automationStatus?: "completed" | "failed" | "interrupted"
+  }>
+
+export type SessionAttentionNotification = SessionNotice &
+  (
+    | Readonly<{ kind: "failed"; turnId: string }>
+    | Readonly<{
+        kind: "approval" | "question" | "resolved"
+        requestId: string
+        turnId?: string
+        action?: string
+      }>
+  )
 
 export type BrowserOwnerChangedNotification = Readonly<{
   tabId: string
@@ -244,10 +308,14 @@ export type RpcMethodParams = Readonly<
   AssetRpcParams &
     EngineRpcParams &
     ChatGPTRpcParams &
+    WeixinRpcParams &
     ProviderRpcParams &
     WorkspaceRpcParams &
     InteractionRpcParams &
-    McpRpcParams & {
+    McpRpcParams &
+    ExtensionsRpcParams & {
+      "automation/list": Record<string, never>
+      "automation/change": AutomationCommand
       "computer/status": Readonly<Record<string, never>>
       "computer/connect": Readonly<Record<string, never>>
       "computer/disconnect": Readonly<Record<string, never>>
@@ -257,6 +325,8 @@ export type RpcMethodParams = Readonly<
         expectedOwner: BrowserOwner
       }>
       "computer/preview/catalog": Readonly<{ viewerId: string }>
+      "computer/preview/follow": ComputerPreviewTurn &
+        Readonly<{ viewerId: string }>
       "computer/preview/capture": Readonly<{
         viewerId: string
         target: ComputerPreviewTarget
@@ -297,6 +367,7 @@ export type RpcMethodParams = Readonly<
         Readonly<{ sessionId: string }>
       "session/compact": Readonly<{ sessionId: string; requestId?: string }>
       "session/input": ApiAdmitInputRequest
+      "session/exec": SessionExecParams
       "session/input/status": SessionInputStatusParams
       "session/input/queue": ApiAdmitInputRequest
       "session/queue/list": ApiReadSessionRequest
@@ -314,6 +385,8 @@ export type RpcMethodParams = Readonly<
       "session/open": SessionOpenParams
       "session/turns/list": SessionTurnsParams
       "session/turn/activity": SessionActivityParams
+      "session/visualization/read": VisualizationAddress
+      "session/visualization/update": VisualizationAddress & VisualizationState
       "session/unsubscribe": SessionUnsubscribeParams
       "project/list": ProjectListParams
       "project/open": Readonly<{ path: string; name?: string }>
@@ -326,6 +399,14 @@ export type RpcMethodParams = Readonly<
       "subscription/read": ApiReadSubscriptionRequest
       "config/read": ConfigReadParams
       "config/write": ConfigWriteParams
+      "config/readFile": Readonly<{ cwd?: string }>
+      "config/writeFile": Readonly<{
+        content: string
+        expectedVersion: string
+        cwd?: string
+        projectId?: string
+        expectedUserVersion?: string
+      }>
       "clientState/read": ClientStateReadParams
       "clientState/write": ClientStateWriteParams
       "userPreference/write": ApiUserModelPreference
@@ -336,16 +417,21 @@ export type RpcMethodResponses = Readonly<
   AssetRpcResponses &
     EngineRpcResponses &
     ChatGPTRpcResponses &
+    WeixinRpcResponses &
     ProviderRpcResponses &
     WorkspaceRpcResponses &
     InteractionRpcResponses &
-    McpRpcResponses & {
+    McpRpcResponses &
+    ExtensionsRpcResponses & {
+      "automation/list": AutomationState
+      "automation/change": AutomationState
       "computer/status": ComputerUseStatus
       "computer/connect": ComputerUseStatus
       "computer/disconnect": ComputerUseStatus
       "computer/takeover": ComputerUseStatus
       "browser/takeover": Readonly<Record<string, never>>
       "computer/preview/catalog": ComputerPreviewCatalog
+      "computer/preview/follow": ComputerFollowResult
       "computer/preview/capture": ComputerPreviewFrame
       "computer/preview/stop": Readonly<Record<string, never>>
       initialize: InitializeResponse
@@ -378,6 +464,7 @@ export type RpcMethodResponses = Readonly<
       "session/revert": ApiRevertSessionResponse
       "session/compact": ApiCompactSessionResponse
       "session/input": ApiAdmitInputResponse | ApiSteerInputResponse
+      "session/exec": SessionExecResponse
       "session/input/status": SessionInputStatusResponse
       "session/input/queue": ApiAdmitInputResponse
       "session/queue/list": Readonly<{ items: readonly QueuedInput[] }>
@@ -391,6 +478,8 @@ export type RpcMethodResponses = Readonly<
       "session/open": OpenSessionSnapshot
       "session/turns/list": SessionTurnsResponse
       "session/turn/activity": SessionActivityResponse
+      "session/visualization/read": VisualizationDocument
+      "session/visualization/update": VisualizationUpdateResult
       "session/unsubscribe": Readonly<Record<string, never>>
       "project/list": ApiListProjectsResponse
       "project/open": ApiCreateProjectResponse
@@ -403,6 +492,8 @@ export type RpcMethodResponses = Readonly<
       "subscription/read": ApiReadSubscriptionResponse
       "config/read": ConfigurationSnapshot
       "config/write": ConfigurationSnapshot
+      "config/readFile": ConfigFileSnapshot
+      "config/writeFile": Readonly<{ version: string }>
       "clientState/read": ClientStateReadResponse
       "clientState/write": ClientStateWriteResponse
       "userPreference/write": ApiUpdateUserModelPreferenceResponse

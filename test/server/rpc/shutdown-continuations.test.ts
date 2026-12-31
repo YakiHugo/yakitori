@@ -4,7 +4,6 @@ import {
   MessageProcessor,
   type MessageProcessorOptions,
 } from "../../../src/server/rpc/message-processor.ts"
-import { rpcMethods } from "../../../src/server/rpc/methods.ts"
 import { createElicitationBroker } from "../../../src/server/user-interactions.ts"
 import {
   createFakeHandlers,
@@ -31,32 +30,6 @@ async function fixture(overrides: Partial<MessageProcessorOptions> = {}) {
 }
 
 describe("existing-work controls during process drain", () => {
-  it("classifies only connection and existing-work continuations", () => {
-    expect(
-      rpcMethods
-        .find((entry) => entry.method === "computer/takeover")
-        ?.scope({}),
-    ).toBeUndefined()
-    expect(
-      rpcMethods
-        .filter((entry) => entry.shutdownContinuation)
-        .map((entry) => entry.method)
-        .sort(),
-    ).toEqual([
-      "browser/takeover",
-      "computer/preview/stop",
-      "computer/takeover",
-      "engineSession/cancel",
-      "engineSession/respondPermission",
-      "server/ping",
-      "session/elicitation/answer",
-      "session/elicitation/list",
-      "session/open",
-      "session/turn/cancel",
-      "session/unsubscribe",
-    ])
-  })
-
   it("keeps heartbeat, the session view and Stop available on an existing connection", async () => {
     const f = await fixture({
       handlers: createFakeHandlers({

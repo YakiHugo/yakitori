@@ -184,12 +184,14 @@ it("logs in with SDK discovery and PKCE, persists credentials, refreshes once, a
     const tokens = await Promise.all([provider?.tokens(), provider?.tokens()])
     expect(tokens).toEqual([
       {
+        issuer: base,
         access_token: "access-refreshed",
         refresh_token: "refresh-rotated",
         token_type: "Bearer",
         expires_in: 3600,
       },
       {
+        issuer: base,
         access_token: "access-refreshed",
         refresh_token: "refresh-rotated",
         token_type: "Bearer",

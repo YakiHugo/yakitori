@@ -34,6 +34,10 @@ export const DiffView = memo(function DiffView({
         <span>{showRaw ? t("Patch") : t("Unified diff")}</span>
         {diff.truncated ? (
           <span className="review-diff-notice">{t("Partial diff")}</span>
+        ) : model.kind === "raw" &&
+          diff.text !== "" &&
+          model.reason === "incomplete" ? (
+          <span className="review-diff-notice">{t("Incomplete patch")}</span>
         ) : null}
         <div className="review-diff-controls">
           {model.kind === "unified" ? (
@@ -56,13 +60,6 @@ export const DiffView = memo(function DiffView({
           </button>
         </div>
       </div>
-      {model.kind === "raw" && diff.text !== "" ? (
-        <p className="review-diff-explanation">
-          {model.reason === "incomplete"
-            ? t("Incomplete patch · original text shown")
-            : t("Original patch")}
-        </p>
-      ) : null}
       {showRaw ? (
         <pre className="review-diff-raw">
           {diff.text || t("No diff content.")}

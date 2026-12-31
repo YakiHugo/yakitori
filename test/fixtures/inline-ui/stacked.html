@@ -1,0 +1,88 @@
+<style>
+  :root { --ink:#202734; --quiet:#576171; --line:#dde2eb; --surface:#fff }
+  :root.dark { --ink:#f3f4f7; --quiet:#b0b8c6; --line:#414753; --surface:#242528 }
+  body { background:var(--surface); color:var(--ink); font:13px/1.5 system-ui,sans-serif }
+  article { padding:8px 14px 12px; font-variant-numeric:tabular-nums }
+  header,aside,footer { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px }
+  header { justify-content:space-between }
+  strong { font-size:15px }
+  select { padding:4px 7px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--ink) }
+  p,aside { font-size:12px; color:var(--quiet); margin:6px 0 }
+  i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px }
+  figure { position:relative; margin:0; height:150px }
+  footer { border-top:1px solid var(--line); padding-top:9px; color:var(--quiet) }
+  output { display:flex; gap:12px; flex-wrap:wrap; color:var(--ink) }
+  b { font-weight:600 }
+</style>
+<article>
+  <header>
+    <strong id="heading"></strong>
+    <select id="metric" data-selection="指标" aria-label="转录指标">
+      <option value="time">阶段耗时</option>
+      <option value="range">补跑范围</option>
+    </select>
+  </header>
+  <p>模拟数据 · 单位为秒，悬停查看每一段的数值</p>
+  <aside></aside>
+  <figure><canvas id="allocation" data-chartjs role="img" aria-labelledby="heading"></canvas></figure>
+  <footer><span></span><output id="preview" aria-live="polite"></output></footer>
+</article>
+<script>
+  const scenarios = {
+    time: {
+      heading: "本地转录总耗时",
+      summary: "补跑耗时占比",
+      parts: [
+        ["准备与分人", "#65b8a0", 41.39, 15.09],
+        ["首轮识别", "#5684dc", 91.26, 47.48],
+        ["首轮对齐", "#a187d8", 18.15, 7.70],
+        ["补识别与对齐", "#ec9757", 78.43, 49.02],
+        ["收尾保存", "#97a6b6", 6.36, 0.33]
+      ],
+      retry: ([,,,seconds]) => seconds
+    },
+    range: {
+      heading: "原始音频补跑范围",
+      summary: "补跑音频占比",
+      parts: [
+        ["仅首轮", "#5684dc", 367.15, 0],
+        ["随空隙补跑", "#ec9757", 1323.62, 674.18],
+        ["有声空隙", "#65b8a0", 135.54, 55.82]
+      ],
+      retry: ([,context,gap]) => context + gap
+    }
+  }
+  const control = document.querySelector("#metric")
+  const labels = ["中文会议", "英文播客"]
+  const chart = new Chart(document.querySelector("canvas"), {
+    type: "bar", data: { labels, datasets: [] },
+    options: {
+      animation: false, maintainAspectRatio: false, indexAxis: "y",
+      scales: {
+        x: { stacked: true, ticks: { maxTicksLimit: 6 } },
+        y: { stacked: true, grid: { display: false } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: item => ` ${item.dataset.label} · ${item.raw.toFixed(2)} 秒` } }
+      }
+    }
+  })
+  function draw() {
+    const { heading, summary, parts, retry } = scenarios[control.value]
+    document.querySelector("#heading").textContent = heading
+    document.querySelector("footer span").textContent = summary
+    document.querySelector("aside").innerHTML = parts.map(([label,color]) =>
+      `<span><i style="background:${color}"></i>${label}</span>`).join("")
+    chart.data.datasets = parts.map(([label,backgroundColor,...data]) =>
+      ({ label, backgroundColor, data, barThickness: 25 }))
+    chart.update()
+    document.querySelector("output").innerHTML = labels.map((sample,index) => {
+      const durations = chart.data.datasets.map(series => series.data[index])
+      const percent = 100 * retry(durations) / durations.reduce((a,b) => a+b)
+      return `<span>${sample} <b>${percent.toFixed(1)}%</b></span>`
+    }).join("")
+  }
+  control.addEventListener("change", draw)
+  draw()
+</script>

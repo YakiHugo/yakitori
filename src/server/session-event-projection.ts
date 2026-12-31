@@ -1,4 +1,8 @@
 import type { StoredRolloutItem } from "../core/rollout.ts"
+import {
+  displayStartedItem,
+  displayCompletedItem,
+} from "../core/display-window.ts"
 import { inputContentFromModelMessage } from "../core/user-input.ts"
 import type { ModelUserMessage } from "../kernel/events.ts"
 import {
@@ -127,7 +131,12 @@ export function mapRolloutEvent(
       item.outcome === "completed"
         ? ({ status: "completed", ...item.completion } as const)
         : item.outcome === "interrupted"
-          ? ({ status: "interrupted" } as const)
+          ? ({
+              status: "interrupted",
+              ...(item.interruptionReason !== undefined && {
+                reason: item.interruptionReason,
+              }),
+            } as const)
           : ({
               status: "failed",
               error: item.error ?? { message: "Turn execution failed." },
@@ -150,7 +159,7 @@ export function mapRolloutEvent(
       ...base,
       event: {
         type: "item.started",
-        data: { turnId: item.turnId, item: item.item },
+        data: { turnId: item.turnId, item: displayStartedItem(item.item) },
       },
     })
   }
@@ -185,7 +194,7 @@ export function mapRolloutEvent(
                   ...completed,
                   content: completed.content.map(readAssistantCitations),
                 }
-              : completed,
+              : displayCompletedItem(completed),
         },
       },
     })

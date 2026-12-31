@@ -16,6 +16,7 @@ export function SidebarDialog({
   children,
   dismissible = true,
   dismissImmediately = false,
+  showHeader = true,
   className,
 }: Readonly<{
   title: string
@@ -23,6 +24,7 @@ export function SidebarDialog({
   children: ReactNode
   dismissible?: boolean
   dismissImmediately?: boolean
+  showHeader?: boolean
   className?: string
 }>) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -93,18 +95,20 @@ export function SidebarDialog({
           close()
       }}
     >
-      <div className="mb-4 flex items-center justify-between gap-4">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <button
-          type="button"
-          aria-label="Close"
-          disabled={!dismissible}
-          className="sidebar-icon"
-          onClick={close}
-        >
-          <X size={16} />
-        </button>
-      </div>
+      {showHeader ? (
+        <div className="mb-4 flex items-center justify-between gap-4">
+          <h2 className="text-sm font-semibold">{title}</h2>
+          <button
+            type="button"
+            aria-label="Close"
+            disabled={!dismissible}
+            className="sidebar-icon"
+            onClick={close}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      ) : null}
       {children}
     </dialog>,
     document.body,

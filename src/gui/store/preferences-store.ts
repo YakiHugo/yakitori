@@ -124,6 +124,10 @@ function extractPreferences(state: Preferences): Preferences {
     sendShortcut: state.sendShortcut,
     developerTools: state.developerTools,
     notificationMode: state.notificationMode,
+    notificationReplies: state.notificationReplies,
+    notificationRequests: state.notificationRequests,
+    notificationFailures: state.notificationFailures,
+    notificationPreviews: state.notificationPreviews,
     notificationSound: state.notificationSound,
     dockBadge: state.dockBadge,
     dockBounce: state.dockBounce,
@@ -132,6 +136,8 @@ function extractPreferences(state: Preferences): Preferences {
     quitShortcut: state.quitShortcut,
     confirmDelete: state.confirmDelete,
     confirmArchive: state.confirmArchive,
+    computerPictureSize: state.computerPictureSize,
+    computerRecordingPointer: state.computerRecordingPointer,
   }
 }
 

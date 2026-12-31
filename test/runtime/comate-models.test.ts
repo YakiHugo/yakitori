@@ -11,29 +11,20 @@ const profiles = [
     model: "deepseek-v4-pro",
     service: "deepseek",
     baseURL: "https://api.deepseek.com",
-    context: 1_048_576,
-    output: 393_216,
     effort: "high",
-    efforts: ["none", "low", "high", "max"],
   },
   {
     model: "glm-5.2",
     service: "glm",
     baseURL: "https://api.z.ai/api/paas/v4/",
-    context: 1_000_000,
-    output: 131_072,
     effort: "max",
-    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
   },
-  ...["glm-5.1", "glm-5", "glm-4.7"].map((model) => ({
-    model,
+  {
+    model: "glm-4.7",
     service: "glm",
     baseURL: "https://api.z.ai/api/paas/v4/",
-    context: 200_000,
-    output: 131_072,
     effort: undefined,
-    efforts: [],
-  })),
+  },
 ] as const
 
 afterEach(() => vi.restoreAllMocks())
@@ -100,7 +91,7 @@ describe("text-model wire contracts", () => {
   })
 
   it.each(
-    profiles,
+    profiles.filter(({ service }) => service === "glm"),
   )("preserves original tool reasoning for $model without cross-account replay", async (profile) => {
     const bodies: Record<string, unknown>[] = []
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {

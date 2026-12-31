@@ -9,6 +9,7 @@ import {
 } from "../execution-view.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { inputRecoveryMemory } from "../input-recovery-memory.ts"
+import { revertNativeInput } from "../lib/conversation-actions.ts"
 import {
   ApiRequestError,
   type AppRpcClient,
@@ -39,10 +40,7 @@ import {
   unsentProjectKey,
 } from "./session-state.ts"
 import { executionViewKey } from "./session-stream-cache.ts"
-import {
-  createSessionStream,
-  replaceSessionSummaryInLists,
-} from "./session-stream-slice.ts"
+import { createSessionStream } from "./session-stream-slice.ts"
 import { createSessionTurnActions } from "./session-turn-actions-slice.ts"
 import {
   type createSidebarStore,
@@ -50,9 +48,10 @@ import {
   findSessionSummary,
   persistCollapsedProjects,
   sessionListKey,
+  sidebarLists,
   withGoal,
 } from "./sidebar-store.ts"
-import { removeThreadScope } from "./thread-scope-store.ts"
+import { removeConversationScopes } from "./thread-scope-store.ts"
 import type { createUiOverlayStore } from "./ui-overlay-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 export function createSessionStores(
@@ -91,11 +90,9 @@ export function createSessionStores(
       releaseUnsentSession,
       revisions,
       runTask,
-      sessionListRevisions,
       set,
       sidebarStore,
       summaryReadRevisions,
-      summarySnapshots,
       unpublishedSessionIds,
     } = context
     sidebar = sidebarStore
@@ -127,7 +124,6 @@ export function createSessionStores(
             void providersStore.getState().loadProviders()
           })
           goalSnapshots.clear()
-          summarySnapshots.clear()
           summaryReadRevisions.clear()
           client.subscribeToGoalChanges((notification) => {
             if (getAppRpcClient(get().apiBase) !== client) return
@@ -184,33 +180,7 @@ export function createSessionStores(
                   view.execution.activeTurnId !== undefined,
               )
             }
-            sidebarStore.setState((sidebar) => {
-              let changed = false
-              const sessionsByProject = Object.fromEntries(
-                Object.entries(sidebar.sessionsByProject).map(([key, list]) => {
-                  let listChanged = false
-                  const sessions = list.sessions.map((session) => {
-                    if ("engineId" in session) return session
-                    const nextActive = active.has(session.id)
-                    if ((session.active ?? false) === nextActive) return session
-                    listChanged = true
-                    return {
-                      ...session,
-                      active: nextActive,
-                      ...(nextActive && session.status !== "waiting"
-                        ? { status: "working" as const }
-                        : session.status === "working"
-                          ? { status: "idle" as const }
-                          : {}),
-                    }
-                  })
-                  if (!listChanged) return [key, list]
-                  changed = true
-                  return [key, { ...list, sessions }]
-                }),
-              )
-              return changed ? { sessionsByProject } : {}
-            })
+            sidebarStore.getState().applySessionActivity(active)
             for (const sessionId of active)
               if (
                 findCachedSession(
@@ -304,9 +274,9 @@ export function createSessionStores(
         }
         const rememberedSession = readActiveSessionRecord()
         if (rememberedSession?.kind === "engine") {
-          const fallback = sidebarStore
-            .getState()
-            .sessionsByProject[sessionListKey(currentProject)]?.sessions.at(0)
+          const fallback = sidebarLists(sidebarStore.getState())[
+            sessionListKey(currentProject)
+          ]?.sessions.at(0)
           return fallback && "engineId" in fallback ? fallback : undefined
         }
         if (rememberedSession?.kind === "native") {
@@ -329,9 +299,9 @@ export function createSessionStores(
           }
           writeActiveSessionRecord(undefined)
         }
-        const session = sidebarStore
-          .getState()
-          .sessionsByProject[sessionListKey(currentProject)]?.sessions.at(0)
+        const session = sidebarLists(sidebarStore.getState())[
+          sessionListKey(currentProject)
+        ]?.sessions.at(0)
         if (session) {
           if ("engineId" in session) return session
           await get().selectSession(session.id)
@@ -533,37 +503,9 @@ export function createSessionStores(
               set({ modelSelections })
               persistModelSelections(modelSelections)
             }
-            // Reads started before creation must not replace the new local row
-            // with an earlier snapshot that cannot contain this session.
-            const listKeys = new Set([
-              sessionListKey(response.session.projectId),
-              sessionListKey(undefined),
-            ])
-            for (const key of listKeys)
-              sessionListRevisions[key] = (sessionListRevisions[key] ?? 0) + 1
+            sidebarStore.getState().revealSession(response.session, true)
             set((state) => {
               const projectKey = unsentProjectKey(response.session.projectId)
-              const listKey = sessionListKey(response.session.projectId)
-              const sessionsByProject = {
-                ...sidebarStore.getState().sessionsByProject,
-              }
-              for (const key of listKeys) {
-                const list = sessionsByProject[key]
-                if (list === undefined && key !== listKey) continue
-                const sessions = list?.sessions ?? []
-                sessionsByProject[key] = {
-                  ...(list ?? { initialPagePending: true }),
-                  loading: false,
-                  sessions: sessions.some(
-                    (entry) => entry.id === response.session.id,
-                  )
-                    ? sessions
-                    : [response.session, ...sessions],
-                }
-              }
-              sidebarStore.setState({
-                sessionsByProject,
-              })
               return {
                 newSessionPrompt: undefined,
                 newSessionExcerpts: [],
@@ -627,13 +569,9 @@ export function createSessionStores(
             ...Object.keys(state.sessionThreadIds),
             ...Object.keys(state.sessionDrafts),
             ...Object.keys(state.pendingSteers),
-            ...Object.values(sidebarStore.getState().sessionsByProject).flatMap(
-              (list) =>
-                list.sessions.flatMap((session) =>
-                  "engineId" in session ? [] : [session.id],
-                ),
-            ),
-            ...summarySnapshots.keys(),
+            ...Array.from(
+              sidebarStore.getState().sessionsById.values(),
+            ).flatMap((session) => ("engineId" in session ? [] : [session.id])),
             ...summaryReadRevisions.keys(),
             ...[
               ...get().streamCache.executionViews.keys(),
@@ -706,13 +644,7 @@ export function createSessionStores(
               const goal = goalSnapshots.get(sessionId)
               const summary =
                 goal === undefined ? response : withGoal(response, goal.goal)
-              summarySnapshots.set(sessionId, summary)
-              sidebarStore.setState((sidebar) => ({
-                sessionsByProject: replaceSessionSummaryInLists(
-                  sidebar.sessionsByProject,
-                  summary,
-                ),
-              }))
+              sidebarStore.getState().applySessionSummary(summary)
             },
             isCurrent,
             false,
@@ -763,36 +695,22 @@ export function createSessionStores(
 
         const completed = await runTask(
           async () => {
-            const response = await getAppRpcClient(current.apiBase).request(
-              "session/revert",
+            const revised = await revertNativeInput(
+              getAppRpcClient(current.apiBase),
               {
                 sessionId: sourceSelection.sessionId,
                 atInputId,
                 reason,
-                ...(content === undefined
-                  ? {}
-                  : {
-                      content,
-                    }),
-                ...(reason !== "edit" || sourceModelSelection === undefined
-                  ? {}
-                  : { modelSelection: sourceModelSelection }),
+                content,
+                modelSelection: sourceModelSelection,
               },
             )
             if (get().apiBase !== current.apiBase) return
             invalidateSessionHistory(current.apiBase, current.sessionId)
             const goal = goalSnapshots.get(current.sessionId)
             const session =
-              goal === undefined
-                ? response.session
-                : withGoal(response.session, goal.goal)
-            summarySnapshots.set(current.sessionId, session)
-            sidebarStore.setState((sidebar) => ({
-              sessionsByProject: replaceSessionSummaryInLists(
-                sidebar.sessionsByProject,
-                session,
-              ),
-            }))
+              goal === undefined ? revised : withGoal(revised, goal.goal)
+            sidebarStore.getState().applySessionSummary(session)
             // Navigation may have parked the old transcript while the server
             // rewrote it. Invalidate it even when another session is now open.
             if (get().selection.sessionId !== current.sessionId) return
@@ -848,8 +766,7 @@ export function createSessionStores(
               const removedThreadId =
                 get().sessionThreadIds[sessionId] ?? sessionId
               useWorkspaceStore.getState().removeSession(removedThreadId)
-              removeThreadScope(removedThreadId)
-              removeThreadScope(`${get().apiBase}:${removedThreadId}`)
+              removeConversationScopes(get().apiBase, removedThreadId)
               const viewKey = executionViewKey(get().apiBase, sessionId)
               get().streamCache.backgroundStreams.drop(viewKey)
               get().streamCache.executionViews.delete(viewKey)
@@ -918,34 +835,12 @@ export function createSessionStores(
           commandPanel: undefined,
         })
         const summary =
-          suppliedSummary ??
-          findSessionSummary(sidebarStore.getState(), sessionId)
+          findSessionSummary(sidebarStore.getState(), sessionId) ??
+          suppliedSummary
+        if (summary) sidebarStore.getState().revealSession(summary)
         if (suppliedSummary !== undefined) {
-          const key = sessionListKey(suppliedSummary.projectId, {
-            ...(suppliedSummary.sectionId === undefined
-              ? {}
-              : { sectionId: suppliedSummary.sectionId }),
-            ...(suppliedSummary.archived ? { archived: true } : {}),
-          })
           sidebarStore.setState((sidebar) => {
-            const list = sidebar.sessionsByProject[key]
-            const sessions = list?.sessions ?? []
             return {
-              sessionsByProject: {
-                ...sidebar.sessionsByProject,
-                [key]: {
-                  ...(list ?? { initialPagePending: true }),
-                  sessions: sessions.some(
-                    (entry) => entry.id === suppliedSummary.id,
-                  )
-                    ? sessions.map((entry) =>
-                        entry.id === suppliedSummary.id
-                          ? suppliedSummary
-                          : entry,
-                      )
-                    : [suppliedSummary, ...sessions],
-                },
-              },
               collapsedProjects: Object.fromEntries(
                 Object.entries(sidebar.collapsedProjects).filter(
                   ([id]) => id !== suppliedSummary.projectId,

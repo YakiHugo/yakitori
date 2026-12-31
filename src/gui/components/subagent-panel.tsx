@@ -11,6 +11,7 @@ import {
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import { answerTextParts } from "../../protocol/model-output.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
+import { contextSourceAttributes } from "../conversation-context.ts"
 import {
   appendTurnActivityPage,
   createExecutionViewState,
@@ -25,11 +26,14 @@ import {
   hydrateSessionExecution,
   prependSessionTurns,
   reduceSessionExecution,
-  turnHistoryPage,
+  readEarlierTurns,
+  readTurnActivity,
 } from "../lib/session-turn-history.ts"
+import { answerNativePermission } from "../lib/conversation-actions.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { type AppRpcClient, createAppRpcClient } from "../lib/rpc-client.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
+import { ConversationFind } from "./conversation-find.tsx"
 import { AgentMessageCell } from "./cells/agent-message-cell.tsx"
 import { AssistantMessageCell } from "./cells/assistant-message-cell.tsx"
 import { HostedToolCell } from "./cells/hosted-tool-cell.tsx"
@@ -40,6 +44,7 @@ import { CompactionCell, PlanCell } from "./cells/session-progress-cell.tsx"
 import { ToolCell } from "./cells/tool-cell.tsx"
 import { TurnTerminalCell } from "./cells/turn-terminal-cell.tsx"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
+import { VideoAttachmentCard } from "./video-attachment.tsx"
 import {
   Collapsible,
   CollapsibleContent,
@@ -88,7 +93,8 @@ function ChildTrace({
   // A snapshot watermark can precede undelivered history. Only received
   // durable events advance the cursor used when replacing the connection.
   const lastReceivedEventSeq = useRef(0)
-  const scroll = usePinnedScroll(sessionId, historyRevision)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const scroll = usePinnedScroll(sessionId, historyRevision, { active })
   const view = useMemo(() => projectExecutionView(execution), [execution])
   const dispatch = useCallback((action: ExecutionViewAction) => {
     executionRef.current = reduceSessionExecution(executionRef.current, action)
@@ -187,16 +193,12 @@ function ChildTrace({
     setLoadingEarlier(true)
     setHistoryError(undefined)
     try {
-      const history = await client.request("session/turns/list", {
+      const page = await readEarlierTurns(client, {
         sessionId,
         rolloutId,
         before: historyBefore,
-        view: "summary",
       })
       if (!isCurrent()) return
-      if (history.view !== "summary")
-        throw new Error("Expected a Turn summary page.")
-      const page = turnHistoryPage(history)
       executionRef.current = prependSessionTurns(
         executionRef.current,
         page.turns,
@@ -225,13 +227,17 @@ function ChildTrace({
       clientRef.current === client && historyEpoch.current === epoch
     setHistoryError(undefined)
     try {
-      const page = await client.request("session/turn/activity", {
+      const page = await readTurnActivity(client, {
         sessionId,
         rolloutId,
         turnId,
-        ...(typeof before === "number" ? { before } : {}),
+        before,
       })
-      if (!isCurrent()) return
+      if (
+        !isCurrent() ||
+        executionRef.current.deferredTurnActivity[turnId] !== before
+      )
+        return
       executionRef.current = appendTurnActivityPage(
         executionRef.current,
         turnId,
@@ -451,7 +457,36 @@ function ChildTrace({
           {t(statusLabel[status])}
         </span>
       </header>
-      <div className="subagent-trace-surface">
+      <div
+        ref={containerRef}
+        className="subagent-trace-surface"
+        data-conversation-pane=""
+      >
+        {!loading ? (
+          <ConversationFind
+            key={sessionId}
+            sessionId={sessionId}
+            apiBase={apiBase}
+            scopeId={`subagent:${apiBase}:${sessionId}`}
+            side
+            enabled={active}
+            containerRef={containerRef}
+            contentRef={scroll.contentRef}
+            onJump={scroll.jumpToFindMatch}
+            entries={view.entries}
+            history={{
+              rolloutId: session?.rolloutId,
+              inputCount: session?.counts.inputs,
+              activeTurnId: view.activeTurnId,
+              completionSeq: session?.latestCompletionSeq,
+              before: historyBefore,
+              loading: loadingEarlier,
+              onHistoricalMatch: () => {
+                if (historyBefore !== undefined) void loadEarlier()
+              },
+            }}
+          />
+        ) : null}
         <ScrollArea
           className="min-h-0 min-w-0 flex-1"
           viewportRef={scroll.viewportRef}
@@ -598,12 +633,7 @@ function ChildTrace({
           })
           setPermissionError(undefined)
           try {
-            client.answerPermission(permissionRequestId, {
-              behavior,
-              reason: {
-                kind: behavior === "allow" ? "user_allowed" : "user_denied",
-              },
-            })
+            answerNativePermission(client, permissionRequestId, behavior)
           } catch (cause) {
             dispatch({
               type: "permission_retry",
@@ -640,8 +670,16 @@ function TraceEntry({
       return <AgentMessageCell entry={entry} sessionId={sessionId} />
     case "user_input":
       return (
-        <article className="subagent-task">
-          <h3>{t("Task")}</h3>
+        <article
+          className="subagent-task"
+          {...contextSourceAttributes({
+            kind: "message",
+            label: t("Task"),
+            sessionId,
+            messageId: entry.inputId,
+          })}
+        >
+          <h3 data-find-ignore="">{t("Task")}</h3>
           {inputDisplayParts(entry.content).map((part, index) =>
             part.type === "text" ? (
               <p // biome-ignore lint/suspicious/noArrayIndexKey: Admitted user parts are immutable within this input ID.
@@ -649,6 +687,13 @@ function TraceEntry({
               >
                 {part.text}
               </p>
+            ) : part.type === "video" ? (
+              <VideoAttachmentCard
+                // biome-ignore lint/suspicious/noArrayIndexKey: Repeated immutable attachment slots.
+                key={`${entry.inputId}:${index}`}
+                attachment={part}
+                apiBase={apiBase}
+              />
             ) : part.type === "document" ? (
               <PdfAttachmentCard
                 // biome-ignore lint/suspicious/noArrayIndexKey: Part slots distinguish repeated references to the same asset.
@@ -686,9 +731,13 @@ function TraceEntry({
               </a>
             ),
           )}
-          {openError === undefined ? null : <p role="alert">{openError}</p>}
+          {openError === undefined ? null : (
+            <p role="alert" data-find-ignore="">
+              {openError}
+            </p>
+          )}
           {entry.contextAttachments?.map((excerpt) => (
-            <blockquote key={excerpt.id}>
+            <blockquote key={excerpt.id} data-find-ignore="">
               <cite>{excerpt.source.label}</cite>
               <p>{excerpt.text}</p>
               {excerpt.comment ? <p>{excerpt.comment}</p> : null}

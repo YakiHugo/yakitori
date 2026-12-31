@@ -30,14 +30,43 @@ export function parseAcpEngineSettings(
   if (!record(value))
     throw new ConfigurationError(`${keyPath} must be a table.`, { keyPath })
   for (const key of Object.keys(value)) {
-    if (!["label", "command", "args", "env", "enabled"].includes(key)) {
+    if (
+      ![
+        "label",
+        "command",
+        "args",
+        "env",
+        "enabled",
+        "protocol",
+        "computer",
+      ].includes(key)
+    ) {
       throw new ConfigurationError(
         `Unknown ACP engine configuration field: ${key}`,
         { keyPath: `${keyPath}.${key}` },
       )
     }
   }
-  const { label, command, args, env, enabled } = value
+  const { label, command, args, env, enabled, protocol, computer } = value
+  if (
+    computer !== undefined &&
+    computer !== "auto" &&
+    computer !== "always" &&
+    computer !== "off"
+  )
+    throw new ConfigurationError("Computer use must be auto, always or off.", {
+      keyPath: `${keyPath}.computer`,
+    })
+  if (
+    protocol !== undefined &&
+    protocol !== "codex-app-server" &&
+    protocol !== "claude-stream-json" &&
+    protocol !== "opencode-http" &&
+    protocol !== "pi-rpc"
+  )
+    throw new ConfigurationError(`Unsupported engine protocol at ${keyPath}.`, {
+      keyPath: `${keyPath}.protocol`,
+    })
   if (typeof label !== "string" || !label.trim())
     throw new ConfigurationError(
       `${keyPath}.label must be a nonempty string.`,
@@ -82,6 +111,8 @@ export function parseAcpEngineSettings(
   return {
     label,
     command,
+    ...(computer === undefined ? {} : { computer }),
+    ...(protocol === undefined ? {} : { protocol }),
     ...(args === undefined ? {} : { args }),
     ...(enabled === undefined ? {} : { enabled }),
     ...(env === undefined ? {} : { env: env as Record<string, string> }),

@@ -1,130 +1,15 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import type {
-  ModelRequest,
-  ModelStreamEvent,
-} from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
-import {
-  createSessionTitleGenerator,
-  resolveTitleTarget,
-} from "../../src/server/session-title.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
 import { waitForValue } from "../support/wait-for-value.ts"
-
-const cleanups: Array<() => Promise<void>> = []
-
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
-})
-
-function titleStream(title: string | (() => string)) {
-  return vi.fn((_request: ModelRequest): AsyncIterable<ModelStreamEvent> => {
-    const body = typeof title === "function" ? title() : title
-    const events: ModelStreamEvent[] = [
-      { type: "delta", text: body },
-      {
-        type: "response",
-        response: {
-          stopReason: "end_turn",
-          content: [{ type: "text", text: body }],
-        },
-      },
-    ]
-    return (async function* () {
-      yield* events
-    })()
-  })
-}
-
-describe("resolveTitleTarget", () => {
-  it("never targets the faux provider", () => {
-    expect(
-      resolveTitleTarget({ provider: "faux", model: "scripted" }),
-    ).toBeUndefined()
-    expect(resolveTitleTarget(undefined)).toBeUndefined()
-  })
-})
-
-async function sidebarTitle(
-  store: MemoryThreadStore,
-  sessionId: string,
-): Promise<string | undefined> {
-  const presentation = (await store.sidebar.presentation(sessionId)) as {
-    title?: string
-  }
-  return presentation.title
-}
-
-describe("session title generator", () => {
-  let store: MemoryThreadStore
-  let sessionId: string
-
-  beforeEach(async () => {
-    store = new MemoryThreadStore()
-    const created = await store.createThread({
-      id: "thread_title_test",
-      conversationId: "thread_title_test",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    sessionId = created.metadata.id
-  })
-
-  it("keeps a metadata title and never generates twice", async () => {
-    const stream = titleStream('{"title":"Second title"}')
-    const generator = createSessionTitleGenerator({
-      sidebar: store.sidebar,
-      stream,
-      store,
-    })
-    generator.openSession(sessionId)
-    await generator.generate({
-      modelSelection: { provider: "kimi-code", model: "title-model" },
-      sessionId,
-      text: "first request",
-    })
-    expect(stream).toHaveBeenCalledOnce()
-    generator.openSession(sessionId)
-    await generator.generate({
-      modelSelection: { provider: "kimi-code", model: "title-model" },
-      sessionId,
-      text: "second request",
-    })
-    expect(stream).toHaveBeenCalledOnce()
-    expect(await sidebarTitle(store, sessionId)).toBe("Second title")
-  })
-
-  it("never overwrites a title the user set while generation was in flight", async () => {
-    const stream = titleStream(() => {
-      void store.sidebar.update({
-        type: "session",
-        sessionId,
-        title: "User chosen name",
-      })
-      return '{"title":"Generated title"}'
-    })
-    const generator = createSessionTitleGenerator({
-      sidebar: store.sidebar,
-      stream,
-      store,
-    })
-    generator.openSession(sessionId)
-    await generator.generate({
-      modelSelection: { provider: "kimi-code", model: "title-model" },
-      sessionId,
-      text: "some request",
-    })
-    expect(await sidebarTitle(store, sessionId)).toBe("User chosen name")
-  })
-})
 
 describe("admitInput title trigger", () => {
   it("names only the first user input of an untitled session", async () => {
@@ -162,7 +47,7 @@ describe("admitInput title trigger", () => {
         },
       },
     })
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       await manager.shutdown()
       await handlers.close()
       await rm(workspace, { recursive: true, force: true })
@@ -191,7 +76,9 @@ describe("admitInput title trigger", () => {
     await vi.waitFor(() => {
       expect(generated).toEqual(["first request"])
     })
-    expect(await sidebarTitle(store, sessionId)).toBe("Named once")
+    expect(await store.sidebar.presentation(sessionId)).toMatchObject({
+      title: "Named once",
+    })
     await vi.waitFor(() =>
       expect(manager.getThread(sessionId)?.status).toBe("idle"),
     )
@@ -216,6 +103,7 @@ describe("admitInput title trigger", () => {
         turnId: "side-turn",
         parentSessionId: sessionId,
         title: "Named once",
+        preview: "done",
       }),
     )
     expect(generated).toEqual(["first request", "child question"])

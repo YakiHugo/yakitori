@@ -31,6 +31,7 @@ import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { formatContextTokens } from "../usage-format.ts"
 import { scrollToContextSource } from "./excerpt-source.tsx"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
+import { VideoAttachmentCard } from "./video-attachment.tsx"
 import { TelemetryRail } from "./telemetry-rail.tsx"
 import { useDeveloperPlugins } from "./workspace-views.ts"
 import "./session-summary.css"
@@ -417,17 +418,25 @@ function SummaryPopover({
           : "warm"
   const cacheStatusLabel =
     expiresAt === undefined
-      ? t("Provider-managed cache")
+      ? t("Provider cache")
       : latestCacheExpiry?.status === "minimum"
         ? expired
-          ? t("Retention uncertain")
-          : t("Within estimated retention window")
+          ? t("Cache uncertain")
+          : t("Cache warm")
         : expired
           ? t("Likely expired")
           : t("Possibly cached")
+  const compactTtl = latestCacheExpiry
+    ? /at least 30 minutes/i.test(latestCacheExpiry.ttlDescription)
+      ? t("≥30 min")
+      : /~5 minutes/i.test(latestCacheExpiry.ttlDescription)
+        ? t("~5 min")
+        : latestCacheExpiry.ttlDescription
+    : undefined
   const cacheTooltip = latestCacheExpiry
     ? [
         `${t("Last turn:")} ${latestCacheExpiry.provider} · ${new Date(latestCacheExpiry.lastTurnCompletedAt).toLocaleString(locale)}`,
+        latestCacheExpiry.ttlDescription,
         latestCacheExpiry.lastRequestStartedAt
           ? `${t("Last model request started:")} ${new Date(latestCacheExpiry.lastRequestStartedAt).toLocaleString(locale)}`
           : undefined,
@@ -520,29 +529,28 @@ function SummaryPopover({
                           {t("Could not refresh cache status.")}
                         </p>
                       ) : latestCacheExpiry ? (
-                        <>
-                          <div className="session-summary-cache-line">
-                            <span
-                              className="session-summary-cache-dot"
-                              data-tone={cacheTone}
-                              aria-hidden="true"
-                            />
-                            <span className="session-summary-row-label">
-                              <span className="session-summary-row-primary">
-                                {cacheStatusLabel}
-                              </span>
+                        <div className="session-summary-cache-line">
+                          <span
+                            className="session-summary-cache-dot"
+                            data-tone={cacheTone}
+                            aria-hidden="true"
+                          />
+                          <span className="session-summary-row-label">
+                            <span className="session-summary-row-primary">
+                              {cacheStatusLabel}
                             </span>
-                            {expiresAt !== undefined ? (
-                              <span className="session-summary-row-trail session-summary-mono">
-                                {formatExpiryClock(expiresAt, now, locale)}
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="session-summary-cache-sub">
-                            {latestCacheExpiry.provider} ·{" "}
-                            {latestCacheExpiry.ttlDescription}
-                          </p>
-                        </>
+                            <span className="session-summary-row-muted">
+                              {" · "}
+                              {latestCacheExpiry.provider}
+                              {compactTtl ? ` · ${compactTtl}` : ""}
+                            </span>
+                          </span>
+                          {expiresAt !== undefined ? (
+                            <span className="session-summary-row-trail session-summary-mono">
+                              {formatExpiryClock(expiresAt, now, locale)}
+                            </span>
+                          ) : null}
+                        </div>
                       ) : null}
                     </div>
                   ) : null}
@@ -576,9 +584,6 @@ function SummaryPopover({
 
               {sessionId && agents.agents.length > 0 ? (
                 <section className="session-summary-group">
-                  <div className="session-summary-group-head">
-                    <h3>{t("Subagents")}</h3>
-                  </div>
                   <button
                     type="button"
                     className="session-summary-row"
@@ -595,12 +600,14 @@ function SummaryPopover({
                     />
                     <span className="session-summary-row-label">
                       <span className="session-summary-row-primary">
-                        {`${agents.agents.length} ${agents.agents.length === 1 ? "subagent" : "subagents"}`}
+                        {agents.agents.length === 1
+                          ? t("1 subagent")
+                          : t("{0} subagents", agents.agents.length)}
                       </span>
                       <span className="session-summary-row-muted">
                         {" · "}
-                        {runningAgents} {t("working ·")} {completedAgents}{" "}
-                        {t("completed")}
+                        {t("{0} working", runningAgents)} ·{" "}
+                        {t("{0} completed", completedAgents)}
                       </span>
                     </span>
                     <ChevronRight
@@ -689,7 +696,12 @@ function SummaryPopover({
                           />
                         </summary>
                         <div className="session-summary-source-body">
-                          {attachment.mediaType === "application/pdf" ? (
+                          {"storyboard" in attachment ? (
+                            <VideoAttachmentCard
+                              attachment={attachment}
+                              apiBase={apiBase}
+                            />
+                          ) : attachment.mediaType === "application/pdf" ? (
                             <PdfAttachmentCard
                               attachment={attachment}
                               apiBase={apiBase}

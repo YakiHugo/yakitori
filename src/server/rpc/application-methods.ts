@@ -1,5 +1,6 @@
-import { realpath, stat } from "node:fs/promises"
-import { basename, dirname, isAbsolute, normalize } from "node:path"
+import { lstat, mkdir, realpath, rmdir, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, normalize } from "node:path"
 import { isYakitoriError, YakitoriErrorCode } from "../../kernel/index.ts"
 import type {
   ProjectChangedNotification,
@@ -9,6 +10,7 @@ import type {
   ProjectMoveParams,
   ProjectUpdateParams,
   SessionActivityResponse,
+  SessionExecResponse,
   SessionInputStatusResponse,
   SessionOpenParams,
   SessionUnsubscribeParams,
@@ -27,6 +29,10 @@ import {
 } from "../../protocol/rpc-wire.ts"
 import type { SessionTurnsResponse } from "../../protocol/session-turns.ts"
 import type { SessionSidebar } from "../../protocol/sidebar.ts"
+import {
+  defaultProjectsDirectory,
+  isProjectFolderName,
+} from "../../shared/project-folder.ts"
 import {
   createSkillsLoader,
   type SkillMetadata,
@@ -64,6 +70,7 @@ import {
   InvalidProjectCursorError,
   isGeneratedProjectId,
   ProjectMoveOutcome,
+  type ProjectStore,
 } from "../sqlite-project-store.ts"
 import { requireUserModelPreference } from "../user-model-preference.ts"
 import { readWorkspaceFile, WorkspaceError } from "../workspace.ts"
@@ -136,7 +143,17 @@ function parseProjectIdParams(
 
 function parseProjectCreateParams(params: unknown): ProjectCreateParams {
   const record = requireParamsRecord(params, "project/create")
-  const roots = record.roots
+  const { roots, name, idempotencyKey } = record
+  if (name !== undefined && typeof name !== "string") {
+    throw invalidParams("name must be a string.")
+  }
+  if (roots === undefined && idempotencyKey === undefined) {
+    if (!name || !isProjectFolderName(name.trim()))
+      throw invalidParams(
+        "Enter a valid folder name or choose a source folder.",
+      )
+    return { name: name.trim() }
+  }
   if (
     !Array.isArray(roots) ||
     roots.length === 0 ||
@@ -144,11 +161,6 @@ function parseProjectCreateParams(params: unknown): ProjectCreateParams {
   ) {
     throw invalidParams("roots must be a non-empty array of absolute paths.")
   }
-  const name = record.name
-  if (name !== undefined && typeof name !== "string") {
-    throw invalidParams("name must be a string.")
-  }
-  const idempotencyKey = record.idempotencyKey
   if (idempotencyKey !== undefined && typeof idempotencyKey !== "string") {
     throw invalidParams("idempotencyKey must be a string.")
   }
@@ -250,9 +262,91 @@ async function canonicalizeProjectRoots(
   return result
 }
 
+async function createDefaultProjectFolder(name: string): Promise<string> {
+  const unavailable = "Cannot create a folder here. Choose a source folder."
+  try {
+    const parent = join(await realpath(homedir()), defaultProjectsDirectory)
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    if (!(await lstat(parent)).isDirectory()) throw invalidParams(unavailable)
+
+    // Non-recursive mkdir claims the leaf atomically, even when a file or
+    // symlink occupies the name. Bound retries on the global projects queue.
+    for (let index = 1; index <= 100; index++) {
+      const folder = join(parent, index === 1 ? name : `${name}-${index}`)
+      try {
+        await mkdir(folder, { mode: 0o700 })
+        return folder
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      }
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === "ENAMETOOLONG")
+      throw invalidParams("Use a shorter project name.")
+    if (["EACCES", "EPERM", "EROFS", "EEXIST", "ENOTDIR"].includes(code ?? ""))
+      throw invalidParams(unavailable)
+    throw error
+  }
+  throw invalidParams("Choose a different project name or a source folder.")
+}
+
+async function createProject(
+  store: ProjectStore,
+  request: ProjectCreateParams,
+) {
+  if (request.roots !== undefined) {
+    const roots = await canonicalizeProjectRoots(request.roots)
+    return store.createProject({
+      ...request,
+      name: request.name ?? basename(roots[0] ?? ""),
+      roots,
+    })
+  }
+
+  const folder = await createDefaultProjectFolder(request.name)
+  try {
+    return await store.createProject({ name: request.name, roots: [folder] })
+  } catch (error) {
+    // Never remove files that appeared between allocation and a failed save.
+    await rmdir(folder).catch((cleanup: NodeJS.ErrnoException) => {
+      if (cleanup.code !== "ENOTEMPTY" && cleanup.code !== "ENOENT")
+        throw new AggregateError([error, cleanup], "Project rollback failed.")
+    })
+    throw error
+  }
+}
+
 function requireProjectStore(context: RpcMethodContext, method: string) {
   if (context.projectStore === undefined) throw unavailable(method)
   return context.projectStore
+}
+
+async function configProjectWrite(
+  context: RpcMethodContext,
+  method: string,
+  record: Record<string, unknown>,
+) {
+  if (
+    typeof record.projectId !== "string" ||
+    typeof record.expectedUserVersion !== "string" ||
+    typeof record.cwd !== "string" ||
+    !record.cwd
+  )
+    throw invalidParams(
+      "Project edits require a project, root and user configuration version.",
+    )
+  const selected = await requireProjectStore(context, method).readProject(
+    record.projectId,
+  )
+  if (!selected?.roots.includes(record.cwd))
+    throw invalidParams(
+      "The selected directory is not a registered project root.",
+    )
+  return {
+    cwd: record.cwd,
+    project: { expectedUserVersion: record.expectedUserVersion },
+  }
 }
 
 function projectNotFound(projectId: string): RpcMethodError {
@@ -567,6 +661,16 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     () => undefined,
     (handlers, params) => handlers.readDisplayActivity(params),
   ),
+  handlerEntry(
+    "session/visualization/read",
+    sessionSharedReadScope,
+    (handlers, params) => handlers.readVisualization(params),
+  ),
+  handlerEntry(
+    "session/visualization/update",
+    sessionScope,
+    (handlers, params) => handlers.updateVisualization(params),
+  ),
   {
     method: "session/skills",
     scope: sessionSharedReadScope,
@@ -699,6 +803,23 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     "session/input",
     sessionScope,
     (handlers, params) => handlers.admitInput(params),
+  ),
+  handlerEntry<SessionExecResponse>(
+    "session/exec",
+    sessionScope,
+    (handlers, params) => {
+      if (handlers.execSession === undefined) {
+        return Promise.resolve({
+          ok: false,
+          status: 501,
+          error: {
+            code: ApiErrorCode.InternalError,
+            message: "session/exec is not available on this server.",
+          },
+        })
+      }
+      return handlers.execSession(params)
+    },
   ),
   handlerEntry<ApiAdmitInputResponse>(
     "session/input/queue",
@@ -868,15 +989,8 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     async invoke(params, context) {
       const store = requireProjectStore(context, "project/create")
       const request = parseProjectCreateParams(params)
-      const roots = await canonicalizeProjectRoots(request.roots)
       try {
-        const created = await store.createProject({
-          name: request.name ?? basename(roots[0] ?? ""),
-          roots,
-          ...(request.idempotencyKey === undefined
-            ? {}
-            : { idempotencyKey: request.idempotencyKey }),
-        })
+        const created = await createProject(store, request)
         return {
           result: {
             project: created.project,
@@ -1115,6 +1229,45 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     },
   },
   {
+    method: "config/readFile",
+    scope: () => ({ kind: "globalSharedRead", name: "config" }),
+    async invoke(params, context) {
+      if (!context.userConfig) throw unavailable("config/readFile")
+      const { cwd } = requireParamsRecord(params, "config/readFile")
+      if (cwd !== undefined && (typeof cwd !== "string" || !cwd))
+        throw invalidParams("cwd must be a non-empty string when provided.")
+      return { result: await context.userConfig.readFile(cwd) }
+    },
+  },
+  {
+    method: "config/writeFile",
+    scope: () => ({ kind: "global", name: "config" }),
+    async invoke(params, context) {
+      if (!context.userConfig) throw unavailable("config/writeFile")
+      const record = requireParamsRecord(params, "config/writeFile")
+      const { content, expectedVersion } = record
+      if (typeof content !== "string" || typeof expectedVersion !== "string")
+        throw invalidParams("File edits require content and a version.")
+      const project =
+        record.cwd !== undefined ||
+        record.projectId !== undefined ||
+        record.expectedUserVersion !== undefined
+          ? await configProjectWrite(context, "config/writeFile", record)
+          : undefined
+      const snapshot = await context.userConfig.writeFile({
+        content,
+        expectedVersion,
+        ...project,
+      })
+      const layer = snapshot.layers.find(
+        (item) => item.source === (project ? "project" : "user"),
+      )
+      if (!layer) throw new Error("Missing saved configuration layer.")
+      if (!project) await context.providerConfiguration?.reload()
+      return { result: { version: layer.version } }
+    },
+  },
+  {
     method: "config/write",
     scope: () => ({ kind: "global", name: "config" }),
     async invoke(params, context) {
@@ -1143,35 +1296,17 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
       if (record.cwd !== undefined && typeof record.cwd !== "string") {
         throw invalidParams("cwd must be a string when provided.")
       }
-      let project: { expectedUserVersion: string } | undefined
-      if (
+      const project =
         record.projectId !== undefined ||
         record.expectedUserVersion !== undefined
-      ) {
-        if (
-          typeof record.projectId !== "string" ||
-          typeof record.expectedUserVersion !== "string" ||
-          !record.cwd
-        )
-          throw invalidParams(
-            "Project edits require a project, root and user configuration version.",
-          )
-        const selected = await requireProjectStore(
-          context,
-          "config/write",
-        ).readProject(record.projectId)
-        if (!selected?.roots.includes(record.cwd))
-          throw invalidParams(
-            "The selected directory is not a registered project root.",
-          )
-        project = { expectedUserVersion: record.expectedUserVersion }
-      }
+          ? await configProjectWrite(context, "config/write", record)
+          : undefined
       if (record.remove !== undefined && typeof record.remove !== "boolean")
         throw invalidParams("remove must be a boolean.")
       const result = await context.userConfig.writeValue({
         keyPath: record.keyPath as string[],
         value: record.value,
-        ...(project ? { project } : {}),
+        ...project,
         ...(record.remove ? { remove: true } : {}),
         ...(record.expectedVersion === undefined
           ? {}

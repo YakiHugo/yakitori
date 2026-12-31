@@ -25,6 +25,62 @@ afterEach(() => {
   request.mockReset()
 })
 
+it("advances a choice locally, keeps drafts when going back, and sends only the final selection and its note", async () => {
+  useSessionStore.setState({
+    selection: { sessionId: "session_questions" },
+    execution: {
+      ...createExecutionViewState(),
+      pendingQuestionIds: ["ask_pages"],
+    },
+  })
+  request.mockResolvedValue({})
+  const user = userEvent.setup()
+  render(
+    <UserQuestionsCell
+      toolCallId="ask_pages"
+      itemId="item_pages"
+      request={{
+        kind: "user_questions",
+        questions: [
+          { title: "Which release?", options: ["Stable", "Preview"] },
+          { title: "Where?", options: ["Workspace", "Downloads"] },
+        ],
+      }}
+    />,
+  )
+  expect(screen.queryByText("Where?")).toBeNull()
+  await user.click(screen.getByRole("radio", { name: "Preview" }))
+  await user.click(await screen.findByRole("radio", { name: "Workspace" }))
+  await user.click(
+    screen.getByRole("button", { name: /Previous question.*Preview/ }),
+  )
+  expect(screen.getByRole("radio", { name: "Preview" })).toHaveProperty(
+    "checked",
+    true,
+  )
+  await user.click(
+    screen.getByRole("button", { name: "Add details to Stable" }),
+  )
+  await user.keyboard("version 1")
+  await user.click(screen.getByRole("button", { name: "Next question" }))
+  expect(screen.getByRole("radio", { name: "Workspace" })).toHaveProperty(
+    "checked",
+    true,
+  )
+  await user.click(
+    screen.getByRole("radio", { name: "Other, write my own answer" }),
+  )
+  await user.keyboard("Directory 2")
+  await user.click(screen.getByRole("radio", { name: "Downloads" }))
+  expect(request).not.toHaveBeenCalled()
+  await user.click(screen.getByRole("button", { name: "Send answers" }))
+  expect(request).toHaveBeenCalledExactlyOnceWith("session/question/answer", {
+    sessionId: "session_questions",
+    toolCallId: "ask_pages",
+    answers: ["Stable · version 1", "Downloads"],
+  })
+})
+
 it("retries the same correlated answer and waits for durable confirmation", async () => {
   useSessionStore.setState({
     selection: {
@@ -52,6 +108,9 @@ it("retries the same correlated answer and waits for durable confirmation", asyn
       }}
     />,
   )
+  await user.click(
+    screen.getByRole("radio", { name: "Other, write my own answer" }),
+  )
   await user.type(
     screen.getByRole("textbox", { name: "Destination?" }),
     "Custom directory",
@@ -61,19 +120,16 @@ it("retries the same correlated answer and waits for durable confirmation", asyn
     "textContent",
     "Disconnected",
   )
-  expect(screen.getByRole("textbox", { name: "Destination?" })).toHaveProperty(
-    "disabled",
-    true,
-  )
-  expect(screen.getByRole("button", { name: "Skip questions" })).toHaveProperty(
-    "disabled",
-    true,
-  )
+  expect(screen.queryByRole("textbox")).toBeNull()
+  expect(screen.queryByRole("button", { name: "Skip questions" })).toBeNull()
   await user.click(screen.getByRole("button", { name: "Retry same answers" }))
   expect(
     await screen.findByText("Answers received; waiting for confirmation."),
   ).toBeTruthy()
   expect(screen.queryByText("Questions answered")).toBeNull()
+  expect(
+    screen.queryByRole("button", { name: "Retry same answers" }),
+  ).toBeNull()
   expect(request).toHaveBeenLastCalledWith("session/question/answer", {
     sessionId: "session_questions",
     toolCallId: "ask_1",
@@ -141,6 +197,9 @@ it.each([
       }}
     />,
   )
+  await user.click(
+    screen.getByRole("radio", { name: "Other, write my own answer" }),
+  )
   await user.type(
     screen.getByRole("textbox", { name: "Destination?" }),
     "Custom directory",
@@ -152,10 +211,10 @@ it.each([
     )
   if (timing === "before failure") {
     closeQuestion()
-    expect(screen.getByRole("button", { name: "Sending…" })).toHaveProperty(
-      "disabled",
-      true,
-    )
+    expect(screen.getByRole("status").textContent).toBe("Sending…")
+    expect(
+      screen.queryByRole("button", { name: "Retry same answers" }),
+    ).toBeNull()
   }
   await act(async () => reject(new Error("Disconnected")))
   if (timing === "after failure") closeQuestion()
@@ -258,7 +317,7 @@ it("restores an unconfirmed answer after remount without resending automatically
       pendingQuestionIds: ["ask_2"],
     },
   })
-  request.mockResolvedValue({})
+  request.mockRejectedValueOnce(new Error("Disconnected")).mockResolvedValue({})
   const props = {
     toolCallId: "ask_2",
     itemId: "item_ask_2",
@@ -271,16 +330,21 @@ it("restores an unconfirmed answer after remount without resending automatically
   await user.type(screen.getByRole("textbox", { name: "Where?" }), "Workspace")
   await user.click(screen.getByRole("button", { name: "Send answers" }))
   view.unmount()
-  render(<UserQuestionsCell {...props} />)
-  expect(screen.getByRole("textbox", { name: "Where?" })).toHaveProperty(
-    "value",
-    "Workspace",
-  )
+  const remounted = render(<UserQuestionsCell {...props} />)
+  expect(screen.getByText("Workspace")).toBeTruthy()
   expect(screen.getByRole("status").textContent).toContain("unconfirmed")
   expect(request).toHaveBeenCalledOnce()
   await user.click(screen.getByRole("button", { name: "Retry same answers" }))
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1]).toEqual(request.mock.calls[0])
+  remounted.unmount()
+  render(<UserQuestionsCell {...props} />)
+  expect(screen.getByRole("status").textContent).toBe(
+    "Answers received; waiting for confirmation.",
+  )
+  expect(
+    screen.queryByRole("button", { name: "Retry same answers" }),
+  ).toBeNull()
 })
 
 it("does not show a late transport error after the answer is durably confirmed", async () => {

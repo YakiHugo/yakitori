@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+import { isDeepStrictEqual } from "node:util"
+import { catalogFingerprint, type McpCatalog } from "./mcp-catalog.ts"
+import type { OAuthClientProvider } from "@modelcontextprotocol/client"
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
 import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
 import {
@@ -16,6 +18,7 @@ import {
 import { isMcpToolEnabled, type McpServerConfig } from "./mcp-config.ts"
 import { mcpResourceTools, resourceOperations } from "./mcp-resources.ts"
 import { mcpResponseFailure, mcpResult } from "../tools/mcp-result.ts"
+import { waitForTurnReadiness } from "../turn-readiness.ts"
 import type { ToolName } from "../tools/tool-name.ts"
 import type { RuntimeTool, ToolExecutionContext } from "../tools/types.ts"
 
@@ -23,7 +26,7 @@ export type { McpServerConfig } from "./mcp-config.ts"
 
 export type McpServerStatus = Readonly<{
   name: string
-  state: "ready" | "failed" | "stopped" | "connecting"
+  state: "ready" | "idle" | "failed" | "stopped" | "connecting"
   toolCount: number
   required: boolean
   error?: string
@@ -37,6 +40,7 @@ export type McpConnectionManager = Readonly<{
   ): Promise<void>
   tools(): readonly RuntimeTool[]
   status(): readonly McpServerStatus[]
+  needsCatalogRefresh(): boolean
   catalog(
     name: string,
     config: McpServerConfig,
@@ -46,7 +50,9 @@ export type McpConnectionManager = Readonly<{
   // optional_mcp_startup_grace). Required servers are already awaited by
   // update(); a required server reconnecting mid-session is awaited here.
   settleConnecting(timeoutMs: number, signal?: AbortSignal): Promise<void>
-  reconnect(name: string): Promise<void>
+  configured(name: string): McpServerConfig | undefined
+  diagnostics(name: string): McpClient["diagnostics"] | undefined
+  reconnect(name: string, replacement?: McpServerConfig | null): Promise<void>
   subscribe(
     listener: (serverName: string, tools: readonly RuntimeTool[]) => void,
   ): () => void
@@ -60,17 +66,27 @@ type Connection = Readonly<{
   catalogFingerprint: string
   catalog: readonly McpToolSummary[]
   client: McpClient
+  descriptions: readonly McpToolDescription[]
+  markUsed(context: ToolExecutionContext): void
   tools: readonly RuntimeTool[]
 }>
 
+type Deferred = Pick<
+  Connection,
+  "fingerprint" | "catalogFingerprint" | "catalog" | "tools"
+> & { isCurrent(): boolean }
+
 export function createMcpConnectionManager(
   options: Readonly<{
+    catalog?: McpCatalog
     restartDelayMs?: number
     maxRestartDelayMs?: number
     maxRestartAttempts?: number
     onBackgroundError?: (error: unknown) => void
     onElicitation?: McpElicitationHandler
     isNativeComputerUseConfig?: (config: McpServerConfig) => boolean
+    onWindowInput?: (turnId: string) => Promise<void>
+    onPreviewTarget?: (turnId: string, params: unknown) => void
     authProvider?: (
       name: string,
       config: McpServerConfig,
@@ -94,6 +110,7 @@ export function createMcpConnectionManager(
 ): McpConnectionManager {
   const allocateServerName = createModelNameAllocator()
   const connections = new Map<string, Connection>()
+  const deferred = new Map<string, Deferred>()
   const failures = new Map<string, McpConnectionError>()
   const configuredServers = new Map<string, McpServerConfig>()
   const restartTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -247,6 +264,98 @@ export function createMcpConnectionManager(
     })
   }
 
+  const defer = async (
+    name: string,
+    config: McpServerConfig,
+    identity: string,
+    generation: number,
+  ) => {
+    const cached = await options.catalog?.lookup(name, config)
+    if (!cached || closed) return false
+    // All tools captured in one step must use the same process, including
+    // when the server crashes and restarts between two calls in that step.
+    let activated: McpClient | undefined
+    const activate =
+      (tool: McpToolDescription): ReturnType<McpClient["bindTool"]> =>
+      async (input, signal, context) => {
+        signal?.throwIfAborted()
+        if (
+          !closed &&
+          generations.get(name) === generation &&
+          deferred.has(name)
+        ) {
+          if (cached.identity !== catalogFingerprint(config))
+            throw new McpConnectionError(
+              "The MCP environment changed. Refresh the server before calling this tool.",
+            )
+          // One startup for concurrent first calls. A cancelled waiter must
+          // not abort another caller's discovery or dispatch its own input.
+          const startup = connect(name, config, identity, generation)
+          if (signal) await waitForTurnReadiness(startup, signal)
+          else await startup
+        }
+        signal?.throwIfAborted()
+        const live = connections.get(name)
+        if (
+          closed ||
+          !live ||
+          generations.get(name) !== generation ||
+          (activated && activated !== live.client)
+        )
+          throw (
+            failures.get(name) ??
+            new McpConnectionError("This MCP server is no longer available.")
+          )
+        if (
+          (cached.protocolVersion &&
+            cached.protocolVersion !==
+              live.client.diagnostics.protocolVersion) ||
+          !isDeepStrictEqual(
+            tool,
+            live.descriptions.find((candidate) => candidate.name === tool.name),
+          )
+        )
+          throw new McpConnectionError(
+            "The MCP tool changed since discovery. Review the new definition before calling it again.",
+            { code: "catalog_invalid" },
+          )
+        activated = live.client
+        live.client.retain()
+        try {
+          if (context) live.markUsed(context)
+          return await live.client.bindTool(tool)(input, signal, context)
+        } finally {
+          await live.client.release()
+        }
+      }
+    const available = makeTools(
+      name,
+      undefined,
+      cached.tools,
+      config,
+      {
+        namespace: allocateServerName(name),
+        tool: createModelNameAllocator(),
+      },
+      () => {},
+      name === computerUseServerName &&
+        options.isNativeComputerUseConfig?.(config) === true,
+      activate,
+    )
+    const tools = options.mapTools?.(name, available, config) ?? available
+    publish(name, tools, () => {
+      deferred.set(name, {
+        fingerprint: identity,
+        catalogFingerprint: cached.identity,
+        catalog: toolCatalog(cached.tools),
+        tools,
+        isCurrent: cached.isCurrent,
+      })
+      failures.delete(name)
+    })
+    return true
+  }
+
   const connectOnce = async (
     name: string,
     config: McpServerConfig,
@@ -260,6 +369,9 @@ export function createMcpConnectionManager(
     }
     let initialized = false
     let refreshPending = false
+    const nativeComputer =
+      name === computerUseServerName &&
+      options.isNativeComputerUseConfig?.(config) === true
     let turnEndTool: McpToolDescription | undefined
     const markUsed = (context: ToolExecutionContext) => {
       if (!turnEndTool || turnCleanups.has(client)) return
@@ -269,7 +381,16 @@ export function createMcpConnectionManager(
       // Hold the exact connection until cleanup even if config changes retire
       // it between steps. A replacement connection cannot release its state.
       client.retain()
+      const turnId = context.turnId
+      if (nativeComputer && turnId)
+        client.onComputerEvents({
+          async windowInput() {
+            await options.onWindowInput?.(turnId)
+          },
+          previewTarget: (params) => options.onPreviewTarget?.(turnId, params),
+        })
       turnCleanups.set(client, async () => {
+        if (nativeComputer) client.onComputerEvents(undefined)
         try {
           const result = await call(hook.input(context))
           if (result.isError)
@@ -290,8 +411,8 @@ export function createMcpConnectionManager(
         config,
         names,
         markUsed,
-        name === computerUseServerName &&
-          options.isNativeComputerUseConfig?.(config) === true,
+        nativeComputer,
+        (tool) => client.bindTool(tool),
       )
       const mapped = options.mapTools?.(name, available, config) ?? available
       // Only successfully installed tools own a reference. A mapper can omit
@@ -302,10 +423,14 @@ export function createMcpConnectionManager(
       }))
       publish(name, tools, () => {
         client.retain(tools.length)
+        deferred.delete(name)
+        options.catalog?.remember(name, config, client, descriptions)
         connections.set(name, {
           fingerprint: identity,
           catalogFingerprint: catalogFingerprint(config),
           client,
+          descriptions,
+          markUsed,
           tools,
           catalog: toolCatalog(descriptions, client),
         })
@@ -313,6 +438,7 @@ export function createMcpConnectionManager(
       })
     }
     const refresh = () => {
+      options.catalog?.invalidate(name, config)
       if (!initialized) {
         refreshPending = true
         return
@@ -396,6 +522,8 @@ export function createMcpConnectionManager(
       clients.delete(client)
       if (generations.get(name) !== generation) return
       signal?.throwIfAborted()
+      options.catalog?.invalidate(name, config)
+      if (deferred.delete(name)) publish(name, [])
       if (!(error instanceof McpConnectionError)) throw error
       failures.set(name, error)
       notifyStatus()
@@ -431,6 +559,12 @@ export function createMcpConnectionManager(
     for (const name of [...failures.keys()]) {
       if (!keep.has(name)) failures.delete(name)
     }
+    for (const name of deferred.keys()) {
+      if (!keep.has(name)) {
+        deferred.delete(name)
+        publish(name, [])
+      }
+    }
     const cancelledConnections: Promise<void>[] = []
     for (const name of [...configuredServers.keys()]) {
       if (!keep.has(name)) {
@@ -456,7 +590,11 @@ export function createMcpConnectionManager(
       const identity = fingerprint(config)
       configuredServers.set(name, config)
       const current = connections.get(name)
-      if (current?.fingerprint === identity && current.client.isRunning()) {
+      if (
+        current?.fingerprint === identity &&
+        current.client.isRunning() &&
+        current.catalogFingerprint === catalogFingerprint(config)
+      ) {
         continue
       }
       const pending = connecting.get(name)
@@ -464,6 +602,8 @@ export function createMcpConnectionManager(
         if (config.required === true) requiredTasks.push(pending.promise)
         continue
       }
+      const idle = deferred.get(name)
+      if (idle?.fingerprint === identity && idle.isCurrent()) continue
       restartAttempts.delete(name)
       const generation = (generations.get(name) ?? 0) + 1
       generations.set(name, generation)
@@ -476,6 +616,13 @@ export function createMcpConnectionManager(
         connections.delete(name)
         publish(name, [])
       }
+      if (deferred.delete(name)) publish(name, [])
+      if (
+        config.required !== true &&
+        options.catalog &&
+        (await defer(name, config, identity, generation))
+      )
+        continue
       const task = connect(
         name,
         config,
@@ -524,11 +671,22 @@ export function createMcpConnectionManager(
       updateQueue = pending.catch(() => {})
       return pending
     },
-    reconnect(name) {
+    configured: (name) => configuredServers.get(name),
+    needsCatalogRefresh() {
+      for (const entry of deferred.values()) if (!entry.isCurrent()) return true
+      for (const [name, live] of connections) {
+        const config = configuredServers.get(name)
+        if (config && live.catalogFingerprint !== catalogFingerprint(config))
+          return true
+      }
+      return false
+    },
+    diagnostics: (name) => connections.get(name)?.client.diagnostics,
+    reconnect(name, replacement) {
       const pending = updateQueue.then(async () => {
         if (closed) throw new Error("MCP connection manager is closed.")
-        const config = configuredServers.get(name)
-        if (config === undefined) return
+        const config =
+          replacement === undefined ? configuredServers.get(name) : replacement
         const timer = restartTimers.get(name)
         if (timer) clearTimeout(timer)
         restartTimers.delete(name)
@@ -546,16 +704,28 @@ export function createMcpConnectionManager(
           connections.delete(name)
           publish(name, [])
         }
+        if (deferred.delete(name)) publish(name, [])
+        failures.delete(name)
+        if (!config || config.enabled === false) {
+          configuredServers.delete(name)
+          notifyStatus()
+          return
+        }
+        configuredServers.set(name, config)
         await connect(name, config, fingerprint(config), generation)
       })
       updateQueue = pending.catch(() => {})
       return pending
     },
     tools() {
-      return [...connections.values()].flatMap((connection) => connection.tools)
+      return [...connections.values(), ...deferred.values()].flatMap(
+        (connection) => connection.tools,
+      )
     },
     catalog(name, config) {
-      const connection = connections.get(name)
+      const idle = deferred.get(name)
+      const connection =
+        connections.get(name) ?? (idle?.isCurrent() ? idle : undefined)
       return connection?.catalogFingerprint === catalogFingerprint(config)
         ? connection.catalog
         : undefined
@@ -564,6 +734,14 @@ export function createMcpConnectionManager(
       const required = (name: string) =>
         configuredServers.get(name)?.required === true
       return [
+        ...[...deferred.entries()].map(([name, entry]) => ({
+          name,
+          state: connecting.has(name)
+            ? ("connecting" as const)
+            : ("idle" as const),
+          toolCount: entry.tools.length,
+          required: false,
+        })),
         ...[...connections.entries()].map(
           ([name, connection]) =>
             ({
@@ -582,7 +760,7 @@ export function createMcpConnectionManager(
           errorCode: error.code,
         })),
         ...[...connecting.keys()].flatMap((name) =>
-          connections.has(name) || failures.has(name)
+          connections.has(name) || deferred.has(name) || failures.has(name)
             ? []
             : [
                 {
@@ -673,6 +851,7 @@ export function createMcpConnectionManager(
         )
         await Promise.allSettled([...refreshTasks])
         connections.clear()
+        deferred.clear()
         configuredServers.clear()
         connecting.clear()
         generations.clear()
@@ -691,34 +870,67 @@ export function createMcpConnectionManager(
   }
 }
 
+function mcpToolPolicy(
+  serverName: string,
+  tool: McpToolDescription,
+  nativeComputer: boolean,
+): Pick<
+  RuntimeTool,
+  | "effect"
+  | "supportsParallelToolCalls"
+  | "describeExecution"
+  | "approvalRequirement"
+> {
+  // A third-party annotation is a scheduling hint, never authority to skip
+  // approval or to treat an identical receipt as proof of no state change.
+  const readOnly =
+    tool.annotations?.readOnlyHint === true &&
+    tool.annotations.destructiveHint !== true
+  const nativeObservation =
+    nativeComputer && tool.name === "observe" && readOnly
+  return {
+    effect: nativeObservation ? "observe" : "opaque",
+    // Even observation replaces the helper's current input ticket.
+    supportsParallelToolCalls: !nativeComputer && readOnly,
+    describeExecution(input) {
+      return {
+        type: "mcp_tool_call",
+        server: serverName,
+        tool: tool.name,
+        arguments: input,
+        ...(tool.annotations?.readOnlyHint === undefined
+          ? {}
+          : { readOnlyHint: readOnly }),
+      }
+    },
+    approvalRequirement: nativeObservation
+      ? { kind: "none" }
+      : {
+          kind: "approval",
+          action: "mcp_tool",
+          subject: `${serverName}/${tool.name}`,
+          ...(tool.annotations?.destructiveHint === true
+            ? { reason: destructiveMcpToolReason }
+            : {}),
+        },
+  }
+}
+
 function runtimeTool(
   serverName: string,
-  client: McpClient,
+  call: ReturnType<McpClient["bindTool"]>,
   tool: McpToolDescription,
   toolName: ToolName,
   markUsed: (context: ToolExecutionContext) => void,
   nativeComputer: boolean,
 ): RuntimeTool {
-  const call = client.bindTool(tool)
   return {
     toolName,
     exposure: "deferred",
     search: { source: serverName, searchText: `${serverName} ${tool.name}` },
     description: tool.description ?? `MCP tool ${serverName}/${tool.name}`,
     inputSchema: asJsonObject(tool.inputSchema),
-    effect: tool.annotations?.readOnlyHint === true ? "observe" : "opaque",
-    supportsParallelToolCalls: tool.annotations?.readOnlyHint === true,
-    approvalRequirement:
-      tool.annotations?.readOnlyHint === true
-        ? { kind: "none" }
-        : {
-            kind: "approval",
-            action: "mcp_tool",
-            subject: `${serverName}/${tool.name}`,
-            ...(tool.annotations?.destructiveHint === true
-              ? { reason: destructiveMcpToolReason }
-              : {}),
-          },
+    ...mcpToolPolicy(serverName, tool, nativeComputer),
     async execute(input, context) {
       markUsed(context)
       return call(asJsonValue(input), context.signal, context).then(
@@ -754,24 +966,27 @@ function runtimeTool(
 // Keep protocol names before filtering and provider-specific name allocation.
 export function toolCatalog(
   descriptions: readonly McpToolDescription[],
-  client: McpClient,
+  client?: McpClient,
 ): readonly McpToolSummary[] {
   const tools = new Map<string, McpToolSummary>()
-  for (const { name, description } of descriptions)
-    tools.set(name, { name, ...(description ? { description } : {}) })
-  if (client.hasResources())
+  for (const { name, description, inputSchema } of descriptions) {
+    const schemaBytes = Buffer.byteLength(
+      JSON.stringify({
+        name,
+        ...(description ? { description } : {}),
+        ...(inputSchema ? { inputSchema } : {}),
+      }),
+    )
+    tools.set(name, {
+      name,
+      ...(description ? { description } : {}),
+      estimatedTokens: Math.max(1, Math.ceil(schemaBytes / 4)),
+    })
+  }
+  if (client?.hasResources())
     for (const name of resourceOperations)
       if (!tools.has(name)) tools.set(name, { name })
   return [...tools.values()]
-}
-
-// The raw catalog remains valid while a changed filter awaits the next step.
-function catalogFingerprint(config: McpServerConfig) {
-  return fingerprint({
-    ...config,
-    enabledTools: undefined,
-    disabledTools: undefined,
-  })
 }
 
 function fingerprint(value: unknown): string {
@@ -829,7 +1044,7 @@ function createModelNameAllocator(): (
 
 function makeTools(
   name: string,
-  client: McpClient,
+  client: McpClient | undefined,
   descriptions: readonly McpToolDescription[],
   config: McpServerConfig,
   names: Readonly<{
@@ -838,17 +1053,20 @@ function makeTools(
   }>,
   markUsed: (context: ToolExecutionContext) => void,
   nativeComputer: boolean,
+  bind: McpClient["bindTool"],
 ): readonly RuntimeTool[] {
   const seen = new Set<string>()
   const enabled = (rawName: string) => isMcpToolEnabled(config, rawName)
-  const resourceTools = mcpResourceTools(name, client, names, enabled, markUsed)
+  const resourceTools = client
+    ? mcpResourceTools(name, client, names, enabled, markUsed)
+    : []
   const tools = descriptions.flatMap((tool) => {
     if (seen.has(tool.name) || !enabled(tool.name)) return []
     seen.add(tool.name)
     return [
       runtimeTool(
         name,
-        client,
+        bind(tool),
         tool,
         { namespace: names.namespace, name: names.tool(tool.name) },
         markUsed,

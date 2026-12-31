@@ -59,6 +59,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
   ...(await original<object>()),
   getAppRpcClient: () => ({
     request: (method: string, params: unknown) => {
+      if (method === "session/skills") return Promise.resolve({ skills: [] })
       if (method === "session/elicitation/list")
         return Promise.resolve({ requests: [] })
       if (method === "engineSession/subscribe")
@@ -140,7 +141,7 @@ const permission: EngineEvent = {
   ],
 }
 beforeEach(() => {
-  clearEngineSelection()
+  clearEngineSelection({ retainStream: false })
   request.mockReset()
   readEngineChanges.mockReset()
   localStorage.clear()
@@ -832,7 +833,6 @@ describe("external engine workspace", () => {
         throughSeq: 3,
         summary: "Parent-only content",
       },
-      [],
     )
     const history = snapshot([
       { type: "input.submitted", requestId, turnId: "observed", text },

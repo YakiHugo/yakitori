@@ -17,44 +17,61 @@ import { createFakeHandlers } from "./rpc/testkit.ts"
 // assets with the SPA fallback, CORS — and that the old routes stay gone.
 
 describe("HTTP server", () => {
-  it("rejects non-loopback CORS origins", async () => {
-    await withHttpServer(async (baseUrl) => {
-      const rejected = await fetch(`${baseUrl}/health`, {
-        headers: { Origin: "https://example.com" },
-      })
+  it("rejects foreign and untrusted cross-port origins while allowing same-origin and explicit origins", async () => {
+    await withHttpServer(
+      async (baseUrl) => {
+        const foreign = await fetch(`${baseUrl}/health`, {
+          headers: { Origin: "https://example.com" },
+        })
+        expect(foreign.status).toBe(403)
+        expect(foreign.headers.get("access-control-allow-origin")).toBeNull()
+        expect(await foreign.json()).toEqual({
+          error: {
+            code: ApiErrorCode.Forbidden,
+            message: "Origin is not allowed.",
+          },
+        })
 
-      expect(rejected.status).toBe(403)
-      expect(rejected.headers.get("access-control-allow-origin")).toBeNull()
-      expect(await rejected.json()).toEqual({
-        error: {
-          code: ApiErrorCode.Forbidden,
-          message: "Origin is not allowed.",
-        },
-      })
+        const crossPort = await fetch(`${baseUrl}/health`, {
+          headers: { Origin: "http://127.0.0.1:3000" },
+        })
+        expect(crossPort.status).toBe(403)
 
-      const allowed = await fetch(`${baseUrl}/health`, {
-        headers: { Origin: "http://127.0.0.1:5173" },
-      })
+        const sameOrigin = await fetch(`${baseUrl}/health`, {
+          headers: { Origin: baseUrl },
+        })
+        expect(sameOrigin.status).toBe(200)
+        expect(sameOrigin.headers.get("access-control-allow-origin")).toBe(
+          baseUrl,
+        )
 
-      expect(allowed.status).toBe(200)
-      expect(allowed.headers.get("access-control-allow-origin")).toBe(
-        "http://127.0.0.1:5173",
-      )
-    })
+        const allowed = await fetch(`${baseUrl}/health`, {
+          headers: { Origin: "http://127.0.0.1:5173" },
+        })
+        expect(allowed.status).toBe(200)
+        expect(allowed.headers.get("access-control-allow-origin")).toBe(
+          "http://127.0.0.1:5173",
+        )
+      },
+      { allowedOrigins: ["http://127.0.0.1:5173"] },
+    )
   })
 
-  it("answers CORS preflights", async () => {
-    await withHttpServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/health`, {
-        method: "OPTIONS",
-        headers: { Origin: "http://localhost:5173" },
-      })
+  it("answers CORS preflights for explicitly allowed origins", async () => {
+    await withHttpServer(
+      async (baseUrl) => {
+        const response = await fetch(`${baseUrl}/health`, {
+          method: "OPTIONS",
+          headers: { Origin: "http://localhost:5173" },
+        })
 
-      expect(response.status).toBe(204)
-      expect(response.headers.get("access-control-allow-origin")).toBe(
-        "http://localhost:5173",
-      )
-    })
+        expect(response.status).toBe(204)
+        expect(response.headers.get("access-control-allow-origin")).toBe(
+          "http://localhost:5173",
+        )
+      },
+      { allowedOrigins: ["http://localhost:5173"] },
+    )
   })
 
   it("holds its request gate token until a response finishes", async () => {
@@ -192,7 +209,10 @@ describe("HTTP static assets", () => {
 
 async function withHttpServer(
   run: (baseUrl: string) => Promise<void>,
-  options?: { readonly staticAssets?: YakitoriStaticAssets },
+  options?: {
+    readonly staticAssets?: YakitoriStaticAssets
+    readonly allowedOrigins?: readonly string[]
+  },
 ): Promise<void> {
   await withListeningServer(
     createYakitoriHttpServer({

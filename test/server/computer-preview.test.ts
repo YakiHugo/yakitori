@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createCanvas } from "@napi-rs/canvas"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
+import { ComputerControl } from "../../src/server/computer-control.ts"
 import { ComputerPreviewService } from "../../src/server/computer-preview.ts"
 import { createUserConfigStore } from "../../src/server/user-config.ts"
 import {
@@ -79,9 +80,13 @@ const lines=readline.createInterface({input:process.stdin});
 lines.on('close',()=>process.exit(0));
 lines.on('line',line=>{
  const m=JSON.parse(line); if(m.id===undefined)return;
- const reply=result=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');
- if(m.method==='initialize'){if(existsSync(initializing)){save({initializing:true});return;}return reply({protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'owned-preview-fixture',version:'1'}});}
- if(m.method==='tools/list')return reply({tools:['observe','internal'].map(name=>({name,inputSchema:{type:'object'}}))});
+ const reply=result=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{resultType:'complete',...result}})+'\\n');
+ const cache={ttlMs:0,cacheScope:'private'};
+ if(m.method==='server/discover'){
+   if(existsSync(initializing)){save({initializing:true});return;}
+   return reply({...cache,supportedVersions:['2026-07-28'],capabilities:{tools:{}}});
+ }
+ if(m.method==='tools/list')return reply({...cache,tools:['observe','internal'].map(name=>({name,inputSchema:{type:'object'}}))});
  if(m.method!=='tools/call')throw new Error('Unexpected method');
  const args=m.params.arguments; save({action:args.action,args});
  if(args.action==='list')return reply({content:[],structuredContent:{apps:[{pid:123456,name:'Owned app'}],windows:[{pid:123456,window_id:101,launch_time:1000,title:'Owned window'}],displays:[{display_id:1,main:true}]}});
@@ -282,6 +287,65 @@ it("an old cancelled capture cannot retire a newly opened viewer with the same i
   const fresh = history.find((call) => call.action === "list")?.helper
   expect(old).not.toBe(fresh)
   expect(fresh !== undefined && alive(fresh)).toBe(true)
+})
+
+it("follows only the requested turn and drops frames from superseded or yielded windows", async () => {
+  const { service, calls } = await fixture()
+  const control = new ComputerControl()
+  const { processor } = createTestProcessor({
+    handlers: createFakeHandlers(),
+    computerPreview: service,
+    computerControl: control,
+  })
+  const connection = openTestConnection(processor)
+  await initializeConnection(connection)
+  const turn = { sessionId: "side", turnId: "one" }
+  const owner = { ...turn, released: Promise.resolve(), async interrupt() {} }
+  const follow = (ids = turn) =>
+    connection.sendRequest("computer/preview/follow", {
+      ...ids,
+      viewerId: "picture",
+    })
+  control.trackPreview(owner)
+  control.acquire(owner, "observe")
+  control.finishObservation(owner)
+  control.setPreviewTarget(owner, { target: { scope: "screen", displayId: 1 } })
+  expect(await follow()).toMatchObject({ result: { state: "waiting" } })
+  control.setPreviewTarget(owner, { target, app: "Owned" })
+  for (const ids of [
+    { ...turn, sessionId: "main" },
+    { ...turn, turnId: "two" },
+  ]) {
+    expect(await follow(ids)).toMatchObject({ result: { state: "ended" } })
+  }
+  expect(await calls()).toEqual([])
+  expect(await follow()).toMatchObject({
+    result: { state: "ready", app: "Owned", frame: { width: 1568 } },
+  })
+  const capture = service.capture.bind(service)
+  const holdFrame = () => {
+    const ready = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(service, "capture").mockImplementationOnce(async (...args) => {
+      const frame = await capture(...args)
+      ready.resolve()
+      await release.promise
+      return frame
+    })
+    return { ready: ready.promise, release: release.resolve, result: follow() }
+  }
+  const switched = holdFrame()
+  await switched.ready
+  control.setPreviewTarget(owner, { target: { ...target, windowId: 102 } })
+  control.setPreviewTarget(owner, { target })
+  switched.release()
+  expect(await switched.result).toMatchObject({ result: { state: "waiting" } })
+  const last = holdFrame()
+  await last.ready
+  await control.yieldWindow(owner)
+  last.release()
+  expect(await last.result).toMatchObject({ result: { state: "ended" } })
+  await processor.closeConnection(connection.id)
 })
 
 it("RPC validates read-only targets and drains a disconnected viewer without stopping another connection", async () => {

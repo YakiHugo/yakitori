@@ -46,7 +46,7 @@ export function createThreadCollaborationTools(options?: {
   return [
     tool(
       "list_models",
-      "List session engines, model IDs, reasoning efforts and defaultEffort for create_thread. Specify an engine to inspect missing options in a temporary session without sending a prompt. null values are unknown. Only use reported IDs.",
+      "List session engines, model IDs, reasoning efforts and defaultEffort. Specify an engine to inspect missing options in a temporary session without sending a prompt. null values are unknown. Only use reported IDs.",
       { engine: { type: "string", minLength: 1 } },
       [],
       async (input, control) => {
@@ -362,8 +362,8 @@ function tool(
       name === "create_thread" || name === "send_message_to_thread"
         ? (input) => ({
             kind: "approval",
-            action: "mcp_tool",
-            subject: `${name} ${JSON.stringify(input)}`,
+            action: name,
+            subject: JSON.stringify(input),
           })
         : noToolApprovalRequired,
     effect: isObserve ? "observe" : "opaque",

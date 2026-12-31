@@ -17,6 +17,8 @@ import {
 import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
+import { registerComputerPicture } from "./computer-picture.ts"
+import { registerComputerPrivacy } from "./computer-privacy.ts"
 import { registerCompletionNotifications } from "./completion-notifications.ts"
 import { registerDockAttention } from "./dock-attention.ts"
 import {
@@ -28,6 +30,7 @@ import {
 import { registerProjectPicker } from "./project-picker.ts"
 import { registerResourceOpener } from "./resource-opener.ts"
 import { type ServerProcess, spawnServerProcess } from "./server-process.ts"
+import { registerVisualizations } from "./visualization.ts"
 import { registerVoiceDictation } from "./voice-dictation.ts"
 import { registerWindowFocus } from "./window-focus.ts"
 import {
@@ -48,6 +51,12 @@ const appRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
+)
+const computerBundle = path.join(
+  app.isPackaged
+    ? path.join(process.resourcesPath, "computer")
+    : path.join(appRoot, "dist", "native"),
+  "Yakitori Computer.app",
 )
 
 const maxLoadAttempts = 20
@@ -253,9 +262,7 @@ async function start(): Promise<void> {
           ELECTRON_RUN_AS_NODE: "1",
           YAKITORI_DESKTOP_BROWSER: "1",
           YAKITORI_COMPUTER_EXECUTABLE: path.join(
-            process.resourcesPath,
-            "computer",
-            "Yakitori Computer.app",
+            computerBundle,
             "Contents",
             "MacOS",
             "yakitori-computer",
@@ -280,6 +287,12 @@ async function start(): Promise<void> {
           YAKITORI_DESKTOP_BROWSER: "1",
           YAKITORI_HOME: yakitoriHome,
           YAKITORI_WORKSPACE: workspace,
+          ...(process.env.ELECTRON_RENDERER_URL === undefined
+            ? {}
+            : {
+                YAKITORI_GUI_ORIGIN: new URL(process.env.ELECTRON_RENDERER_URL)
+                  .origin,
+              }),
         },
       })
   serverProcess = child
@@ -502,8 +515,10 @@ async function openMainWindow(
   registerWindowFocus(window)
   registerCompletionNotifications(window)
   const allowedOrigin = new URL(targetUrl).origin
+  registerVisualizations(window, allowedOrigin)
   if (process.platform === "darwin") {
     registerDockAttention(window)
+    registerComputerPrivacy(window, computerBundle, allowedOrigin)
     const speechDirectory = app.isPackaged
       ? path.join(process.resourcesPath, "speech")
       : path.join(appRoot, "dist", "native")
@@ -534,7 +549,7 @@ async function openMainWindow(
     if (testBackground) window.showInactive()
     else window.show()
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  registerComputerPicture(window, allowedOrigin)
   window.webContents.ipc.on("yakitori:locale", (event, value: unknown) => {
     if (event.senderFrame !== window.webContents.mainFrame) return
     if (value === "zh-CN" || value === "en") locale = value

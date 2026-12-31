@@ -59,6 +59,15 @@ export function mcpResourceTools(
     },
     effect: "observe",
     supportsParallelToolCalls: true,
+    describeExecution(input) {
+      return {
+        type: "mcp_tool_call",
+        server: serverName,
+        tool: operation,
+        arguments: input,
+        readOnlyHint: true,
+      }
+    },
     approvalRequirement: { kind: "none" },
     async execute(input, context) {
       context.signal?.throwIfAborted()

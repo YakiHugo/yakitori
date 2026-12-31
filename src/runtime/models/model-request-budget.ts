@@ -57,16 +57,7 @@ export function estimateModelRequestBudget(
       : estimateTextTokens(JSON.stringify(request.providerOptions.body.tools)))
   const imageTokens = request.messages.reduce(
     (total, message) =>
-      message.role !== "user" && message.role !== "tool"
-        ? total
-        : total +
-          [...message.content]
-            .filter((block): block is ModelImageBlock => block.type === "image")
-            .reduce(
-              (subtotal, image) =>
-                subtotal + imageTokenEstimator(image, imageStage),
-              0,
-            ),
+      total + estimateVisualTokens(message, imageTokenEstimator, imageStage),
     0,
   )
   const estimatedInputTokens =
@@ -99,17 +90,23 @@ export function estimateHistoryTokens(
     (total, message) =>
       total +
       estimateMessageTextTokens(message) +
-      (message.role === "user" || message.role === "tool"
-        ? [...message.content]
-            .filter((block): block is ModelImageBlock => block.type === "image")
-            .reduce(
-              (tokens, image) =>
-                tokens + imageTokenEstimator(image, imageStage),
-              0,
-            )
-        : 0),
+      estimateVisualTokens(message, imageTokenEstimator, imageStage),
     0,
   )
+}
+
+function estimateVisualTokens(
+  message: ModelMessage,
+  estimate: ImageTokenEstimator,
+  stage: "history" | "prepared",
+): number {
+  if (message.role !== "user" && message.role !== "tool") return 0
+  return message.content.reduce((total, block) => {
+    // Use the same local proxy as history until measured usage is available.
+    if (block.type === "video")
+      return total + estimate({ type: "image", ...block.storyboard }, stage)
+    return block.type === "image" ? total + estimate(block, stage) : total
+  }, 0)
 }
 
 function estimateMessageTextTokens(message: ModelMessage): number {
@@ -139,7 +136,9 @@ function omitImagePayload(_key: string, value: unknown): unknown {
     typeof value === "object" &&
     value !== null &&
     "type" in value &&
-    (value.type === "image" || value.type === "document") &&
+    (value.type === "image" ||
+      value.type === "document" ||
+      value.type === "video") &&
     "data" in value &&
     typeof value.data === "string"
   ) {

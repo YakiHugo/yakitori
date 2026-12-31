@@ -41,7 +41,11 @@ export function textPreview(
 
 // V8 can keep the entire tool output alive behind a tiny substring. Copy
 // only clipped fragments and preserve the original UTF-16 code units.
-function previewSlice(text: string, start: number, end = text.length): string {
+export function previewSlice(
+  text: string,
+  start: number,
+  end = text.length,
+): string {
   if (start === 0 && end >= text.length) return text
   return Buffer.from(text.slice(start, end), "utf16le").toString("utf16le")
 }

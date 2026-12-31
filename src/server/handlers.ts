@@ -1,4 +1,4 @@
-import { listWorkbench, searchWorkbench } from "./session-workbench.ts"
+import { listSessions, searchSessions } from "./session-workbench.ts"
 import {
   inputContentAttachments,
   replaceInputAttachments,
@@ -11,6 +11,13 @@ import {
   isRequestId,
 } from "../kernel/index.ts"
 import { assetSourceKey } from "../protocol/asset-types.ts"
+import { MAX_EXEC_TIMEOUT_MS } from "../protocol/input-queue.ts"
+import { isJsonObject } from "../protocol/json.ts"
+import {
+  isVisualizationContent,
+  isVisualizationId,
+  type VisualizationAddress,
+} from "../protocol/visualization.ts"
 import {
   liveProjectIds,
   mapStoredThread,
@@ -36,9 +43,7 @@ import { createQueueHandlers } from "./session-queue-handlers.ts"
 import {
   applySessionCreateDefaults,
   decodeSearchCursor,
-  decodeSessionListCursor,
   encodeSearchCursor,
-  encodeSessionListCursor,
   fail,
   internalError,
   notFound,
@@ -51,7 +56,6 @@ import {
   requireCompactSessionRequest,
   requireCreateSessionRequest,
   requireDeleteSessionRequest,
-  requireListSessionsRequest,
   requireOptionalSequence,
   requireReadSessionRequest,
   requireRecord,
@@ -59,15 +63,30 @@ import {
   requireResolvePermissionRequest,
   requireRevertSessionRequest,
   requireSearchSessionOccurrencesRequest,
-  requireSearchSessionsRequest,
   requireSessionId,
   requireSteerInputRequest,
   requireString,
 } from "./session-request-validation.ts"
+import { isUserSession } from "./session-navigation.ts"
 import { parseSidebarChange } from "./session-sidebar.ts"
+import { resolveContainingProjectId } from "./session-workspace.ts"
 import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import { readWorkspaceGitInfo } from "./workspace.ts"
 import { parseUsageRead } from "./usage/read-params.ts"
+
+function visualizationAddress(
+  request: Record<string, unknown>,
+): VisualizationAddress {
+  if (!isVisualizationId(request.id))
+    throw invalidInput("Invalid visualization id.")
+  return {
+    sessionId: requireSessionId(request.sessionId, "sessionId"),
+    rolloutId: requireString(request.rolloutId, "rolloutId"),
+    turnId: requireString(request.turnId, "turnId"),
+    id: request.id,
+  }
+}
+
 // App-server projection over the live Session actor and canonical rollout.
 // It translates host DTOs only; execution never reads this projection.
 export function createThreadServerHandlers(
@@ -100,15 +119,24 @@ export function createThreadServerHandlers(
           requireCreateSessionRequest(input),
           options.sessionDefaults,
         )
-        if (request.projectId !== undefined) {
+        let resolvedProjectId = request.projectId
+        if (resolvedProjectId !== undefined) {
           const project = await options.projectStore?.readProject(
-            request.projectId,
+            resolvedProjectId,
           )
           if (project === undefined) {
             throw invalidInput("projectId must name an existing project.", {
               field: "projectId",
             })
           }
+        } else if (
+          request.workingDirectory !== undefined &&
+          options.projectStore !== undefined
+        ) {
+          resolvedProjectId = await resolveContainingProjectId(
+            options.projectStore,
+            request.workingDirectory,
+          )
         }
         const gitInfo =
           request.workingDirectory === undefined
@@ -118,6 +146,9 @@ export function createThreadServerHandlers(
               }).catch(() => undefined)
         const thread = await options.manager.createThread({
           ...request,
+          ...(resolvedProjectId === undefined
+            ? {}
+            : { projectId: resolvedProjectId }),
           ...(reservedThreadId && { threadId: reservedThreadId }),
           ...(gitInfo === undefined ? {} : { gitInfo }),
           ...(request.parentSessionId === undefined
@@ -200,157 +231,28 @@ export function createThreadServerHandlers(
     },
     async listWorkbench(input = {}) {
       try {
-        const native = await handlers.listSessions(input)
-        if (!native.ok || !options.workbenchDatabase) return native
-        const request = requireListSessionsRequest(input)
-        return ok(
-          listWorkbench(options.workbenchDatabase, native.value, request),
-        )
+        return ok(await listSessions(options, input, "workbench"))
       } catch (error) {
         return fail(error, reporter, "list-workbench")
       }
     },
     async searchWorkbench(input = {}) {
       try {
-        const native = await handlers.searchSessions(input)
-        if (!native.ok || !options.workbenchDatabase) return native
-        return ok(
-          searchWorkbench(
-            options.workbenchDatabase,
-            native.value,
-            requireSearchSessionsRequest(input),
-          ),
-        )
+        return ok(await searchSessions(options, input, "workbench"))
       } catch (error) {
         return fail(error, reporter, "search-workbench")
       }
     },
     async listSessions(input = {}) {
       try {
-        const request = requireListSessionsRequest(input)
-        if (request.projectId !== undefined) {
-          const project = await options.projectStore?.readProject(
-            request.projectId,
-          )
-          if (project === undefined) {
-            // Orphan-on-delete at the read path: a filter naming a deleted (or
-            // never known) project matches nothing, since orphaned Sessions
-            // read as having no project.
-            return ok({ sessions: [] })
-          }
-        }
-        const result = await options.sidebar.listSessions({
-          archived: request.archived,
-          ...(request.sectionId === undefined
-            ? {}
-            : { sectionId: request.sectionId }),
-          limit: request.limit,
-          ...(request.workingDirectory === undefined
-            ? {}
-            : { workingDirectory: request.workingDirectory }),
-          ...(request.projectId === undefined
-            ? {}
-            : { projectId: request.projectId }),
-          ...(request.cursor === undefined
-            ? {}
-            : {
-                cursor: decodeSessionListCursor(
-                  request.cursor,
-                  request.limit,
-                  request.workingDirectory,
-                  request.projectId,
-                  request.archived,
-                  request.sectionId,
-                ),
-              }),
-        })
-        const sideChats = await sideChatsByParent(
-          options,
-          result.threads.map((thread) => thread.id),
-        )
-        const liveProjects = await liveProjectIds(options, result.threads)
-        return ok({
-          sessions: result.threads.map((thread) =>
-            mapThreadSummary(
-              thread,
-              liveProjects,
-              options,
-              sideChats.get(thread.id),
-            ),
-          ),
-          ...(result.nextCursor === undefined
-            ? {}
-            : {
-                nextCursor: encodeSessionListCursor(
-                  result.nextCursor,
-                  request.limit,
-                  request.workingDirectory,
-                  request.projectId,
-                  request.archived,
-                  request.sectionId,
-                ),
-              }),
-        })
+        return ok(await listSessions(options, input, "native"))
       } catch (error) {
         return fail(error, reporter, "list-sessions")
       }
     },
-
     async searchSessions(input = {}) {
       try {
-        const request = requireSearchSessionsRequest(input)
-        const resource = JSON.stringify([
-          "sessions",
-          request.archived,
-          request.toolActivity,
-        ])
-        const storeCursor =
-          request.cursor === undefined
-            ? undefined
-            : decodeSearchCursor(
-                request.cursor,
-                resource,
-                request.searchTerm,
-                request.limit,
-              )
-        const result = await options.sidebar.searchSessions({
-          archived: request.archived,
-          searchTerm: request.searchTerm,
-          ...(request.toolActivity ? { toolActivity: true } : {}),
-          limit: request.limit,
-          ...(storeCursor === undefined ? {} : { cursor: storeCursor }),
-        })
-        const summaries = result.matches.map(({ summary }) => summary)
-        const liveProjects = await liveProjectIds(options, summaries)
-        const sideChats = await sideChatsByParent(
-          options,
-          summaries.map(({ id }) => id),
-        )
-        return ok({
-          data: result.matches.map(({ summary, snippet, location }) => ({
-            session: mapThreadSummary(
-              summary,
-              liveProjects,
-              options,
-              sideChats.get(summary.id),
-            ),
-            snippet,
-            ...(location === undefined ? {} : { location }),
-          })),
-          ...(result.unavailableThreadCount === undefined
-            ? {}
-            : { unavailableSessionCount: result.unavailableThreadCount }),
-          ...(result.nextCursor === undefined
-            ? {}
-            : {
-                nextCursor: encodeSearchCursor(
-                  resource,
-                  request.searchTerm,
-                  request.limit,
-                  result.nextCursor,
-                ),
-              }),
-        })
+        return ok(await searchSessions(options, input, "native"))
       } catch (error) {
         return fail(error, reporter, "search-sessions")
       }
@@ -376,6 +278,7 @@ export function createThreadServerHandlers(
         const result = await options.store.searchThreadOccurrences({
           threadId: request.sessionId,
           searchTerm: request.searchTerm,
+          visibleOnly: true,
           ...(request.toolActivity ? { toolActivity: true } : {}),
           limit: request.limit,
           ...(storeCursor === undefined ? {} : { cursor: storeCursor }),
@@ -467,21 +370,26 @@ export function createThreadServerHandlers(
       try {
         const { sessionId } = requireReadSessionRequest(input)
         const metadata = await options.store.readThreadMetadata(sessionId)
-        if (metadata === undefined) {
+        const external =
+          metadata === undefined
+            ? options.readExternalSessionLocation?.(sessionId)
+            : undefined
+        if (metadata === undefined && external === undefined) {
           throw notFound(`Session ${sessionId} was not found.`, { sessionId })
         }
         if (options.listSessionSkills === undefined) {
           return ok({ skills: [] })
         }
         const workingDirectory =
-          metadata.workingDirectory ?? options.sessionDefaults?.workingDirectory
+          metadata?.workingDirectory ??
+          external?.workingDirectory ??
+          options.sessionDefaults?.workingDirectory
         if (workingDirectory === undefined) return ok({ skills: [] })
+        const projectId = metadata?.projectId ?? external?.projectId
         const discovered = await options.listSessionSkills({
           sessionId,
           workingDirectory,
-          ...(metadata.projectId === undefined
-            ? {}
-            : { projectId: metadata.projectId }),
+          ...(projectId === undefined ? {} : { projectId }),
         })
         return ok({
           skills: discovered
@@ -557,6 +465,11 @@ export function createThreadServerHandlers(
                       assetSourceKey(attachment.file) &&
                     original.name === attachment.name &&
                     original.mediaType === attachment.mediaType &&
+                    (!("storyboard" in attachment) ||
+                      ("storyboard" in original &&
+                        original.durationMs === attachment.durationMs &&
+                        assetSourceKey(original.storyboard.file) ===
+                          assetSourceKey(attachment.storyboard.file))) &&
                     original.sizeBytes === attachment.sizeBytes,
                 )
               )
@@ -639,7 +552,7 @@ export function createThreadServerHandlers(
       }
     },
 
-    async admitInput(input) {
+    async admitInput(input, admission) {
       try {
         const request = requireAdmitInputRequest(
           input,
@@ -653,8 +566,8 @@ export function createThreadServerHandlers(
             },
           )
         }
-        return await admitTurnInput(request, (thread, content) =>
-          startOrSteerInput(thread.id, {
+        return await admitTurnInput(request, (thread, content) => {
+          const submission = {
             submissionId: request.requestId,
             content,
             ...(request.modelSelection === undefined
@@ -666,10 +579,148 @@ export function createThreadServerHandlers(
             ...(request.parentInputId === undefined
               ? {}
               : { parentInputId: request.parentInputId }),
-          }),
-        )
+          }
+          return admission === "start_if_idle"
+            ? thread.startIfIdle(submission)
+            : startOrSteerInput(thread.id, submission)
+        })
       } catch (error) {
         return fail(error, reporter, "admit-input")
+      }
+    },
+
+    async execSession(input, automationAccess) {
+      try {
+        await options.prepareModelRouting?.()
+        const record = requireRecord(input, "session/exec")
+        const sessionId = requireSessionId(record.sessionId, "sessionId")
+        if (options.hasExternalSession?.(sessionId)) {
+          throw invalidInput(
+            `Session ${sessionId} belongs to an external engine and is not supported by native session/exec.`,
+            { field: "sessionId", reason: "unsupported_engine" },
+          )
+        }
+        const request = requireAdmitInputRequest(
+          input,
+          options.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES,
+        )
+        const approvalMode = record.approvalMode
+        if (
+          approvalMode !== "noninteractive-deny" &&
+          approvalMode !== "noninteractive-auto"
+        ) {
+          throw invalidInput(
+            'approvalMode must be "noninteractive-deny" or "noninteractive-auto".',
+            { field: "approvalMode" },
+          )
+        }
+        const timeoutMs = record.timeoutMs
+        if (
+          timeoutMs !== undefined &&
+          (typeof timeoutMs !== "number" ||
+            !Number.isInteger(timeoutMs) ||
+            timeoutMs <= 0 ||
+            timeoutMs > MAX_EXEC_TIMEOUT_MS)
+        ) {
+          throw invalidInput(
+            `timeoutMs must be an integer between 1 and ${MAX_EXEC_TIMEOUT_MS}.`,
+            { field: "timeoutMs" },
+          )
+        }
+        const metadata = await options.store.readThreadMetadata(sessionId)
+        if (metadata === undefined) {
+          throw notFound(`Session ${sessionId} was not found.`, { sessionId })
+        }
+        if (!isUserSession(metadata)) {
+          throw invalidInput(
+            `Session ${sessionId} is not a root user session.`,
+            { field: "sessionId" },
+          )
+        }
+        if ((await options.sidebar.presentation(sessionId)).archived) {
+          throw conflict(`Session ${sessionId} is archived.`, {
+            sessionId,
+            reason: "session_archived",
+          })
+        }
+        if (request.modelSelection !== undefined) {
+          requireAvailableProvider(
+            request.modelSelection.provider,
+            options.availableProviders,
+          )
+        }
+        return await queuedItems.withLock(sessionId, async () => {
+          if (queuedItems.list(sessionId).length > 0) {
+            throw conflict(`Session ${sessionId} has queued inputs waiting.`, {
+              sessionId,
+              reason: "session_busy",
+            })
+          }
+          const unsuppressGoal = options.goals?.suppress(sessionId)
+          try {
+            const thread = await resumeRequired(sessionId)
+            const snapshot = thread.snapshot()
+            const resolvedModelSelection =
+              request.modelSelection ??
+              (snapshot.configuration === undefined &&
+              snapshot.inheritedModelChoice === undefined
+                ? await options.readDefaultModelSelection?.()
+                : undefined)
+            const submitted = await thread.startIfIdle({
+              submissionId: request.requestId,
+              ...(automationAccess
+                ? { source: "runtime" as const, purpose: "task" as const }
+                : {}),
+              content: request.content,
+              ...(resolvedModelSelection === undefined
+                ? {}
+                : { modelSelection: resolvedModelSelection }),
+              ...(request.metadata === undefined
+                ? {}
+                : { metadata: request.metadata }),
+              executionPolicy: {
+                approvalMode,
+                ...(automationAccess && { automationAccess }),
+                ...(timeoutMs === undefined ? {} : { timeoutMs }),
+              },
+            })
+            if (
+              submitted.type !== "started" &&
+              submitted.type !== "replayed"
+            ) {
+              if (
+                submitted.type === "not_submitted" &&
+                submitted.reason === "not_idle"
+              ) {
+                throw conflict(`Session ${sessionId} is busy.`, {
+                  sessionId,
+                  reason: "session_busy",
+                })
+              }
+              throw conflict(
+                `Session ${sessionId} could not accept non-interactive execution.`,
+                {
+                  sessionId,
+                  reason:
+                    submitted.type === "not_submitted"
+                      ? submitted.reason
+                      : "unexpected_steering",
+                },
+              )
+            }
+            const refreshed = thread.snapshot()
+            return ok({
+              sessionId,
+              rolloutId: refreshed.metadata.rolloutId,
+              turnId: submitted.turnId,
+              requestId: request.requestId,
+            })
+          } finally {
+            unsuppressGoal?.()
+          }
+        })
+      } catch (error) {
+        return fail(error, reporter, "exec-session")
       }
     },
 
@@ -680,17 +731,21 @@ export function createThreadServerHandlers(
           options.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES,
         )
         return await admitTurnInput(request, (thread, content) =>
-          startOrSteerInput(thread.id, {
-            submissionId: request.requestId,
-            purpose: "question_answer",
-            content,
-            ...(request.modelSelection === undefined
-              ? {}
-              : { modelSelection: request.modelSelection }),
-            ...(request.metadata === undefined
-              ? {}
-              : { metadata: request.metadata }),
-          }),
+          startOrSteerInput(
+            thread.id,
+            {
+              submissionId: request.requestId,
+              purpose: "question_answer",
+              content,
+              ...(request.modelSelection === undefined
+                ? {}
+                : { modelSelection: request.modelSelection }),
+              ...(request.metadata === undefined
+                ? {}
+                : { metadata: request.metadata }),
+            },
+            input.questionOrigin,
+          ),
         )
       } catch (error) {
         return fail(error, reporter, "admit-question-answer")
@@ -1092,6 +1147,53 @@ export function createThreadServerHandlers(
             })
       } catch (error) {
         return fail(error, reporter, "list-completed-turns")
+      }
+    },
+
+    async readVisualization(input) {
+      try {
+        const request = requireRecord(
+          input,
+          "Expected a visualization request.",
+        )
+        const address = visualizationAddress(request)
+        const document = await options.store.readVisualization(address)
+        if (document === undefined)
+          throw notFound("This visualization is no longer available.", {
+            sessionId: address.sessionId,
+          })
+        return ok(document)
+      } catch (error) {
+        return fail(error, reporter, "read-visualization")
+      }
+    },
+
+    async updateVisualization(input) {
+      try {
+        const request = requireRecord(input, "Expected a visualization update.")
+        const address = visualizationAddress(request)
+        const { revision, content } = request
+        if (
+          typeof revision !== "number" ||
+          !Number.isSafeInteger(revision) ||
+          revision < 0 ||
+          revision >= Number.MAX_SAFE_INTEGER
+        )
+          throw invalidInput("Invalid visualization revision.")
+        if (!isVisualizationContent(content) || !isJsonObject(content))
+          throw invalidInput("Invalid visualization content.")
+        const result = await options.store.updateVisualization({
+          ...address,
+          revision,
+          content,
+        })
+        if (result === undefined)
+          throw notFound("This visualization is no longer available.", {
+            sessionId: address.sessionId,
+          })
+        return ok(result)
+      } catch (error) {
+        return fail(error, reporter, "update-visualization")
       }
     },
 

@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
+import { desktopPreloadAssets } from "./scripts/lib/desktop-preload-assets.ts"
 
 export default defineConfig(({ mode }) => {
   if (mode === "desktop") {
@@ -12,7 +13,7 @@ export default defineConfig(({ mode }) => {
       // reads real files; verify-desktop-prompts guards the copy.
       plugins: [
         desktopPromptAssets(),
-        desktopPreloadAsset(),
+        desktopPreloadAssets(),
         scriptWasmAsset(),
       ],
       build: {
@@ -26,6 +27,7 @@ export default defineConfig(({ mode }) => {
             // The sidecar server entry runs under plain Node
             // (ELECTRON_RUN_AS_NODE) in the packaged app.
             server: "src/server/desktop-entry.ts",
+            cli: "src/cli/main.ts",
             "read-pdf-worker": "src/runtime/tools/read-pdf-worker.ts",
             "usage-scan-worker": "src/server/usage/adapters/usage-scan-worker.ts",
             "script-worker": "src/runtime/script/worker.ts",
@@ -167,22 +169,6 @@ function desktopPromptAssets(): Plugin {
           source: readFileSync(`${promptDirectory}/${fileName}`),
         })
       }
-    },
-  }
-}
-
-function desktopPreloadAsset(): Plugin {
-  const preloadPath = fileURLToPath(
-    new URL("./src/desktop/preload.cjs", import.meta.url),
-  )
-  return {
-    name: "yakitori-desktop-preload-asset",
-    generateBundle() {
-      this.emitFile({
-        type: "asset",
-        fileName: "preload.cjs",
-        source: readFileSync(preloadPath),
-      })
     },
   }
 }

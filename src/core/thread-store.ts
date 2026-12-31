@@ -3,6 +3,12 @@ import type { ContextTokens } from "../protocol/execution-view.ts"
 import type { ModelSelection } from "../protocol/events.ts"
 import type { SessionCacheExpiry } from "../protocol/session-cache-expiry.ts"
 import type { SessionTurnOutline } from "../protocol/session-turns.ts"
+import type {
+  VisualizationAddress,
+  VisualizationDocument,
+  VisualizationState,
+  VisualizationUpdateResult,
+} from "../protocol/visualization.ts"
 import type { DisplayWindowRead } from "./display-window.ts"
 import type {
   HistoryPosition,
@@ -105,6 +111,7 @@ export type ThreadStoreSearchResult = Readonly<{
 export type ThreadStoreOccurrenceSearchInput = Readonly<{
   threadId: string
   searchTerm: string
+  visibleOnly?: boolean
   toolActivity?: boolean
   cursor?: string
   limit: number
@@ -124,6 +131,7 @@ export type RolloutAppend = Readonly<{
 export type TranscriptItemRead = Readonly<{
   metadata: ThreadMetadata
   record: StoredRolloutItem
+  turnId: string
   itemCount: number
   anchor: Readonly<{ rolloutId: string; seq: number }>
 }>
@@ -219,6 +227,12 @@ export type ThreadStore = {
     turnId: string,
     page: number | Readonly<{ aroundItemId: string }>,
   ): Promise<ThreadDisplayActivity | undefined>
+  readVisualization(
+    address: VisualizationAddress,
+  ): Promise<VisualizationDocument | undefined>
+  updateVisualization(
+    input: VisualizationAddress & VisualizationState,
+  ): Promise<VisualizationUpdateResult | undefined>
   // Absence is established through endSeq after selected projection catchup.
   readInputAdmissions(
     threadId: string,

@@ -14,13 +14,16 @@ import { basename, dirname, join, posix, resolve, sep } from "node:path"
 import { ATTACHMENT_FILE_SAFETY_BYTES } from "../protocol/attachment-upload.ts"
 import { isStorageKey } from "../kernel/ids.ts"
 import { inspectImageBytes } from "../kernel/image-metadata.ts"
+import { videoContainer } from "../kernel/video-container.ts"
+import { attachmentFiles, isVideoFile } from "../protocol/asset-types.ts"
 import type {
   AssetSource,
+  AttachmentFile,
   RolloutAssetReference,
   UserAttachment,
 } from "../protocol/asset-types.ts"
 
-export type StoredAttachment = UserAttachment &
+export type StoredAttachment = AttachmentFile &
   Readonly<{ file: RolloutAssetReference }>
 
 // Bound disk snapshots, allocations and parser input independently of provider
@@ -44,6 +47,7 @@ export type PreparedAttachments = {
 export type RolloutAssetMutationLease = <T>(
   rolloutId: string,
   mutate: () => Promise<T>,
+  toolDirectory?: string,
 ) => Promise<T>
 
 export type RolloutAssetStore = {
@@ -73,19 +77,22 @@ export type RolloutAssets = {
   promoteAttachments(
     rolloutId: string,
     ownerId: string,
-    attachments: readonly UserAttachment[],
+    attachments: readonly (UserAttachment | AttachmentFile)[],
   ): Promise<PreparedAttachments>
   copyAttachments(
     rolloutId: string,
     ownerId: string,
-    attachments: readonly UserAttachment[],
+    attachments: readonly (UserAttachment | AttachmentFile)[],
   ): Promise<PreparedAttachments>
   discardRequestAttachments(rolloutId: string, ownerId: string): Promise<void>
-  discardDraftAttachments(attachments: readonly UserAttachment[]): Promise<void>
+  discardDraftAttachments(attachments: readonly AttachmentFile[]): Promise<void>
   discardEphemeralRolloutFiles(rolloutId: string): Promise<void>
   read(reference: AssetSource): Promise<Buffer>
   openRead(
     reference: AssetSource,
+    selectRange?: (
+      totalBytes: number,
+    ) => { start: number; end: number } | undefined,
   ): Promise<{ readonly stream: ReadStream; readonly totalBytes: number }>
   resolve(reference: AssetSource): string
 }
@@ -171,9 +178,9 @@ export function createRolloutAssets(
               name,
               mediaType: snapshot.mediaType,
               sizeBytes: snapshot.sizeBytes,
-              ...(snapshot.mediaType === "application/pdf"
-                ? {}
-                : { detail: "high" as const }),
+              ...(snapshot.mediaType.startsWith("image/")
+                ? { detail: "high" as const }
+                : {}),
               file: reference,
             })
           }
@@ -215,9 +222,9 @@ export function createRolloutAssets(
               name: item.name,
               mediaType,
               sizeBytes: bytes.byteLength,
-              ...(mediaType === "application/pdf"
-                ? {}
-                : { detail: "high" as const }),
+              ...(mediaType.startsWith("image/")
+                ? { detail: "high" as const }
+                : {}),
               file: reference,
             })
           }
@@ -231,19 +238,22 @@ export function createRolloutAssets(
       })
     },
 
-    async promoteAttachments(rolloutId, ownerId, attachments) {
+    async promoteAttachments(rolloutId, ownerId, files) {
+      const attachments = files.map(requireMessageAttachment)
       requireRolloutId(rolloutId)
       requirePathSegment(ownerId, "attachment owner")
       return options.withMutationLease(rolloutId, async () => {
         const ownerDirectory = fileNameForId(ownerId)
-        const promoted: UserAttachment[] = []
+        const promoted: AttachmentFile[] = []
         const createdPaths: string[] = []
         const rollback = () =>
           Promise.all(
             createdPaths.map((path) => rm(path, { force: true })),
           ).then(() => undefined)
         try {
-          for (const [index, attachment] of attachments.entries()) {
+          for (const [index, attachment] of attachmentFiles(
+            attachments,
+          ).entries()) {
             if ("url" in attachment.file) {
               promoted.push(attachment)
               continue
@@ -299,7 +309,10 @@ export function createRolloutAssets(
             }
             promoted.push({ ...attachment, file })
           }
-          return { attachments: promoted, rollback }
+          return {
+            attachments: bindAttachmentFiles(attachments, promoted),
+            rollback,
+          }
         } catch (error) {
           await rollback()
           throw error
@@ -307,19 +320,22 @@ export function createRolloutAssets(
       })
     },
 
-    async copyAttachments(rolloutId, ownerId, attachments) {
+    async copyAttachments(rolloutId, ownerId, files) {
+      const attachments = files.map(requireMessageAttachment)
       requireRolloutId(rolloutId)
       requirePathSegment(ownerId, "attachment owner")
       return options.withMutationLease(rolloutId, async () => {
         const ownerDirectory = fileNameForId(ownerId)
-        const copied: UserAttachment[] = []
+        const copied: AttachmentFile[] = []
         const createdPaths: string[] = []
         const rollback = () =>
           Promise.all(
             createdPaths.map((path) => rm(path, { force: true })),
           ).then(() => undefined)
         try {
-          for (const [index, attachment] of attachments.entries()) {
+          for (const [index, attachment] of attachmentFiles(
+            attachments,
+          ).entries()) {
             if ("url" in attachment.file) {
               copied.push(attachment)
               continue
@@ -375,7 +391,10 @@ export function createRolloutAssets(
             }
             copied.push({ ...attachment, file })
           }
-          return { attachments: copied, rollback }
+          return {
+            attachments: bindAttachmentFiles(attachments, copied),
+            rollback,
+          }
         } catch (error) {
           await rollback()
           throw error
@@ -410,12 +429,16 @@ export function createRolloutAssets(
     async saveToolFile(rolloutId, toolCallId, name, bytes) {
       requireRolloutId(rolloutId)
       requirePathSegment(toolCallId, "tool call id")
-      return options.withMutationLease(rolloutId, async () => {
-        const reference = toolFileReference(rolloutId, toolCallId, name)
-        const path = resolveReference(reference)
-        await writeOnce(join(root, rolloutId), path, Buffer.from(bytes))
-        return { reference, path }
-      })
+      const reference = toolFileReference(rolloutId, toolCallId, name)
+      const path = resolveReference(reference)
+      return options.withMutationLease(
+        rolloutId,
+        async () => {
+          await writeOnce(join(root, rolloutId), path, Buffer.from(bytes))
+          return { reference, path }
+        },
+        posix.dirname(reference.path),
+      )
     },
 
     async read(reference) {
@@ -431,7 +454,7 @@ export function createRolloutAssets(
       }
     },
 
-    async openRead(reference) {
+    async openRead(reference, selectRange) {
       const path = resolveReference(reference)
       const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
@@ -439,7 +462,7 @@ export function createRolloutAssets(
         if (!file.isFile())
           throw new Error("Rollout asset is not a regular file.")
         return {
-          stream: handle.createReadStream(),
+          stream: handle.createReadStream(selectRange?.(file.size)),
           totalBytes: file.size,
         }
       } catch (error) {
@@ -450,6 +473,33 @@ export function createRolloutAssets(
 
     resolve: resolveReference,
   }
+}
+
+function requireMessageAttachment(
+  item: UserAttachment | AttachmentFile,
+): UserAttachment {
+  if ("storyboard" in item) return item
+  if (isVideoFile(item))
+    throw new Error("Video attachments require sampled frames.")
+  return item
+}
+
+function bindAttachmentFiles(
+  original: readonly UserAttachment[],
+  stored: readonly AttachmentFile[],
+): UserAttachment[] {
+  let index = 0
+  const next = () => {
+    const item = stored[index++]
+    if (!item) throw new Error("Missing promoted attachment file.")
+    return item.file
+  }
+  return original.map((item) => {
+    const file = next()
+    return "storyboard" in item
+      ? { ...item, file, storyboard: { ...item.storyboard, file: next() } }
+      : { ...item, file }
+  })
 }
 
 function requireRolloutId(rolloutId: string): void {
@@ -485,6 +535,8 @@ async function inspectAttachmentBytes(
   validators: AttachmentValidators = {},
 ): Promise<{ mediaType: UserAttachment["mediaType"] }> {
   if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    const mediaType = videoContainer(bytes)
+    if (mediaType) return { mediaType }
     const metadata = inspectImageBytes(bytes)
     await validators.validateImage?.(bytes)
     return metadata
@@ -498,7 +550,7 @@ async function inspectAttachmentBytes(
 async function inspectStoredAttachment(
   path: string,
   validators: AttachmentValidators = {},
-) {
+): Promise<{ mediaType: AttachmentFile["mediaType"]; sizeBytes: number }> {
   const handle = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -512,6 +564,10 @@ async function inspectStoredAttachment(
     const { bytesRead } = await handle.read(header, 0, header.byteLength, 0)
     if (bytesRead !== header.byteLength)
       throw new Error("Attachment changed while its metadata was being read.")
+    // Only images and PDFs have server-side decoders. Avoid allocating another
+    // full copy of the video for every snapshot promotion and retry.
+    const video = videoContainer(header)
+    if (video) return { mediaType: video, sizeBytes: file.size }
     const bytes =
       validators.validateImage !== undefined ||
       header.subarray(0, 5).toString("ascii") === "%PDF-"
@@ -564,7 +620,7 @@ async function inspectStoredAttachmentIfPresent(
 
 function requireMatchingAttachmentMetadata(
   stored: Awaited<ReturnType<typeof inspectStoredAttachment>>,
-  attachment: UserAttachment,
+  attachment: AttachmentFile,
   conflictOnMismatch = false,
 ): void {
   if (
@@ -591,7 +647,7 @@ function requireAttachmentName(name: string): void {
 
 function requireDraftAttachment(
   rolloutId: string,
-  attachment: UserAttachment,
+  attachment: AttachmentFile,
 ): void {
   if (
     "url" in attachment.file ||
@@ -750,26 +806,44 @@ async function writeOnce(
 ): Promise<boolean> {
   const directory = dirname(path)
   await ensureDirectoryChain(root, directory)
-  const temporaryPath = `${path}.${randomUUID()}.tmp`
-  let handle: FileHandle | undefined
+  // An empty command log is already complete at exclusive creation. Only
+  // nonempty assets need a staging file to hide partial writes.
+  const temporaryPath = bytes.length ? `${path}.${randomUUID()}.tmp` : undefined
   try {
-    handle = await open(temporaryPath, "wx", 0o600)
-    try {
-      await handle.writeFile(bytes)
-      await handle.sync()
-    } finally {
-      await handle.close()
-      handle = undefined
+    if (temporaryPath) {
+      const handle = await open(temporaryPath, "wx", 0o600)
+      try {
+        await handle.writeFile(bytes)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
     }
 
-    let linked = false
+    let created = false
     try {
-      await link(temporaryPath, path)
-      linked = true
-      await syncDirectory(directory)
+      if (temporaryPath) {
+        await link(temporaryPath, path)
+        created = true
+        await syncDirectory(directory)
+      } else {
+        const log = await open(path, "wx", 0o600)
+        created = true
+        try {
+          // Drain both syncs before releasing the lease, even on failure.
+          const syncs = await Promise.allSettled([
+            log.sync(),
+            syncDirectory(directory),
+          ])
+          for (const sync of syncs)
+            if (sync.status === "rejected") throw sync.reason
+        } finally {
+          await log.close()
+        }
+      }
       return true
     } catch (error) {
-      if (linked) {
+      if (created) {
         await rm(path, { force: true })
         throw error
       }
@@ -784,17 +858,28 @@ async function writeOnce(
       return false
     }
   } finally {
-    await handle?.close()
-    await rm(temporaryPath, { force: true })
+    if (temporaryPath) await rm(temporaryPath, { force: true })
   }
+}
+
+export function rolloutAssetDirectory(
+  storageRoot: string,
+  rolloutId: string,
+): string {
+  requireRolloutId(rolloutId)
+  return join(storageRoot, "files", rolloutId)
 }
 
 export async function ensureRolloutAssetDirectory(
   storageRoot: string,
   rolloutId: string,
+  tools = false,
 ) {
-  requireRolloutId(rolloutId)
-  await ensureDirectoryChain(storageRoot, join(storageRoot, "files", rolloutId))
+  const directory = rolloutAssetDirectory(storageRoot, rolloutId)
+  await ensureDirectoryChain(
+    storageRoot,
+    tools ? join(directory, "tools") : directory,
+  )
 }
 
 async function ensureDirectoryChain(root: string, target: string) {
@@ -879,8 +964,9 @@ function fileNameForId(value: string): string {
 
 function attachmentExtension(mediaType: UserAttachment["mediaType"]): string {
   if (mediaType === "application/pdf") return ".pdf"
+  if (mediaType === "video/quicktime") return ".mov"
   if (mediaType === "image/jpeg") return ".jpg"
-  return `.${mediaType.slice("image/".length)}`
+  return `.${mediaType.split("/")[1]}`
 }
 
 function isAlreadyExists(error: unknown): boolean {

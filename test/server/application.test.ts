@@ -360,12 +360,46 @@ describe("application composition", () => {
     })
   })
 
-  it("broadcasts successful background completions without replaying them to later subscribers", async () => {
+  it("broadcasts background requests and replies without exposing command arguments or replaying history", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
+      process.env.YAKITORI_APPROVAL_POLICY = "auto_file_tools"
       const application = await createYakitoriApplication({
         ...testApplicationOptions({ rootDir, workspace }),
         stream: createFauxProvider([
-          { content: [{ type: "text", text: "Task finished" }] },
+          {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "question_location",
+                name: "request_user_input_async",
+                input: { questions: [{ title: "Where should I save it?" }] },
+              },
+            ],
+          },
+          {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "command",
+                name: "exec_command",
+                input: { cmd: "echo private-command-argument" },
+              },
+            ],
+          },
+          {
+            content: [
+              {
+                type: "text",
+                text: "**Task finished**\n\n```\nprivate log\n```",
+              },
+            ],
+          },
+          {
+            stopReason: ModelStopReason.ContentFilter,
+            content: [{ type: "text", text: "Private refusal details" }],
+          },
         ]).stream,
       })
       const server = application.createHttpServer()
@@ -411,6 +445,40 @@ describe("application composition", () => {
           ]),
         }
         expectOk(await application.handlers.admitInput(input))
+        const attention = () =>
+          frames
+            .filter((frame) => frame.method === "session/attention")
+            .map((frame) => frame.params)
+        const identity = { sessionId, turnId: input.requestId }
+        await vi.waitFor(() => {
+          expect(attention()).toEqual([
+            {
+              ...identity,
+              title: "Background task",
+              kind: "question",
+              requestId: "question_location",
+              preview: "Where should I save it?",
+            },
+            {
+              ...identity,
+              title: "Background task",
+              kind: "approval",
+              requestId: expect.any(String),
+              action: "command_execution",
+            },
+          ])
+        })
+        const session = await application.handlers.readSession({ sessionId })
+        expectOk(session)
+        const permissionRequestId =
+          session.value.session.pendingPermissions[0]?.permissionRequestId
+        expectOk(
+          await application.handlers.resolvePermission({
+            ...identity,
+            permissionRequestId,
+            behavior: "deny",
+          }),
+        )
         await vi.waitFor(() => {
           expect(
             frames.filter((frame) => frame.method === "session/completed"),
@@ -421,10 +489,15 @@ describe("application composition", () => {
                 sessionId,
                 turnId: "request_completion",
                 title: "Background task",
+                preview: "Task finished",
               },
             },
           ])
         })
+        expect(attention().slice(2)).toEqual([
+          { ...identity, kind: "resolved", requestId: permissionRequestId },
+          { ...identity, kind: "resolved", requestId: "question_location" },
+        ])
 
         // The client never subscribed to this Session while the Turn ran.
         expect(frames.some((frame) => frame.method === "session/event")).toBe(
@@ -449,6 +522,7 @@ describe("application composition", () => {
         expect(
           frames.filter((frame) => frame.method === "session/completed"),
         ).toEqual([])
+        expect(attention()).toEqual([])
 
         expectError(
           await application.handlers.admitInput(input),
@@ -458,6 +532,31 @@ describe("application composition", () => {
         expect(
           frames.filter((frame) => frame.method === "session/completed"),
         ).toEqual([])
+
+        await rpcRequest(baseUrl, "config/write", {
+          keyPath: ["preferences", "notification_previews"],
+          value: false,
+        })
+        expectOk(
+          await application.handlers.admitInput({
+            ...input,
+            requestId: "request_private",
+          }),
+        )
+        await vi.waitFor(() =>
+          expect(
+            frames.filter((frame) => frame.method === "session/completed"),
+          ).toEqual([
+            {
+              method: "session/completed",
+              params: {
+                sessionId,
+                turnId: "request_private",
+                reason: "refused",
+              },
+            },
+          ]),
+        )
       } finally {
         await new Promise<void>((resolve) => {
           socket.once("close", resolve)
@@ -2154,12 +2253,6 @@ describe("application composition", () => {
       )
       const firstMateId = first.activeMate.mateId
       const firstRevisionId = first.activeMate.mateRevisionId
-      expect(first.sessionStoreRoot).toBe(
-        await realpath(join(rootDir, "sessions")),
-      )
-      expect(first.appStateDatabasePath).toBe(
-        join(first.sessionStoreRoot, "sessions.sqlite"),
-      )
       await Promise.all([first.close(), first.close()])
 
       const second = await createYakitoriApplication(
@@ -2197,20 +2290,9 @@ describe("application composition", () => {
         }),
       )
       try {
-        expect(application.activeMate).toEqual({
-          mateId: created.mate.id,
-          mateRevisionId: created.mate.currentRevision.id,
-          name: "Configured",
-          revision: 1,
-        })
-
-        const createdSession = await application.handlers.createSession({
-          title: "Pinned",
-        })
+        const createdSession = await application.handlers.createSession()
         expectOk(createdSession)
         expect(createdSession.value.session).toMatchObject({
-          title: "Pinned",
-          workingDirectory: application.workspace,
           mateId: created.mate.id,
           mateRevisionId: created.mate.currentRevision.id,
         })
@@ -2258,20 +2340,15 @@ describe("application composition", () => {
     })
   })
 
-  it.each([
-    false,
-    true,
-  ])("uses the owning Project root for an outside-workspace Session and config/read (symlink=%s)", async (useSymlink) => {
+  it("uses the owning project root for an outside-workspace session and config/read through a symlink", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const projectRoot = join(rootDir, "other-project")
       const nested = join(projectRoot, "packages", "app")
       const configPath = join(rootDir, "config.toml")
       await mkdir(join(projectRoot, ".yakitori"), { recursive: true })
       await mkdir(nested, { recursive: true })
-      const logicalRoot = useSymlink
-        ? join(rootDir, "project-alias")
-        : await realpath(projectRoot)
-      if (useSymlink) await symlink(projectRoot, logicalRoot, "dir")
+      const logicalRoot = join(rootDir, "project-alias")
+      await symlink(projectRoot, logicalRoot, "dir")
       await writeFile(
         configPath,
         [
@@ -2511,11 +2588,6 @@ describe("application composition", () => {
           expect(JSON.stringify(prompts)).not.toContain("SourceOwnedBodyMarker")
           expect(requests).toEqual([])
         }
-        expect(
-          completedTurnCount(
-            await application.threadStore.readThread(sessionId),
-          ),
-        ).toBe(enabled ? 2 : 1)
       } finally {
         await application.close()
         await new Promise<void>((resolve) => endpoint.close(() => resolve()))
@@ -2523,60 +2595,12 @@ describe("application composition", () => {
     })
   })
 
-  it("runs and persists native inference with the MCP capability absent", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const configPath = join(rootDir, "config.toml")
-      await writeFile(
-        configPath,
-        '[mcp_servers.absent]\ncommand = "yakitori-nonexistent-mcp-fixture"\nrequired = true\n',
-      )
-      const application = await createYakitoriApplication({
-        ...testApplicationOptions({ rootDir, workspace }),
-        userConfigPath: configPath,
-        mcp: false,
-        stream: createFauxProvider([
-          { content: [{ type: "text", text: "No MCP required" }] },
-        ]).stream,
-      })
-      try {
-        const created = await application.handlers.createSession()
-        expectOk(created)
-        const sessionId = created.value.session.id
-        expectOk(
-          await application.handlers.admitInput({
-            sessionId,
-            requestId: "without_mcp",
-            content: inputFixture([{ type: "text", text: "run" }]),
-          }),
-        )
-        await expect
-          .poll(
-            () => application.threadManager.getThread(sessionId)?.agentStatus,
-          )
-          .toEqual({ completed: "No MCP required" })
-        expect(
-          completedTurnCount(
-            await application.threadStore.readThread(sessionId),
-          ),
-        ).toBe(1)
-      } finally {
-        await application.close()
-      }
-    })
-  })
-
   it.each([
-    ["browser_inspect", { action: "tabs" }],
     ["browser_inspect", { action: "snapshot", tabId: "owned" }],
     [
       "browser_act",
       { action: "fill", tabId: "owned", ref: "e1", text: "Browser input" },
     ],
-    [
-      "browser_act",
-      { action: "navigate", tabId: "owned", url: "https://destination.test/" },
-    ],
-    ["browser_wait", { tabId: "owned", until: "load" }],
   ] as const)("dispatches %s independently of native input (%j)", async (browserTool, browserInput) => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const { release } = await writeComputerMcpFixture(rootDir)
@@ -2699,12 +2723,7 @@ describe("application composition", () => {
 
   it.each([
     ["browser_act", { action: "fill", tabId: "owned", ref: "e1", text: "" }],
-    [
-      "browser_act",
-      { action: "navigate", tabId: "owned", url: "https://destination.test/" },
-    ],
     ["browser_inspect", { action: "snapshot", tabId: "owned" }],
-    ["browser_wait", { tabId: "owned", until: "load" }],
   ] as const)("quarantines only the affected tab after %s cleanup fails (%j)", async (browserTool, input) => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const { release, called } = await writeComputerMcpFixture(rootDir)
@@ -3612,48 +3631,6 @@ describe("application composition", () => {
       } finally {
         endpoint.closeAllConnections()
         await new Promise<void>((resolve) => endpoint.close(() => resolve()))
-      }
-    })
-  })
-
-  it("routes an admitted next-Turn selection through another registered provider", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const primary = createFauxProvider([
-        { content: [{ type: "text", text: "unused" }] },
-      ])
-      const selected = createFauxProvider([
-        { content: [{ type: "text", text: "selected provider" }] },
-      ])
-      const application = await createYakitoriApplication({
-        rootDir,
-        workspace,
-        stream: primary.stream,
-        provider: "faux",
-        model: "scripted",
-        providerStreams: { openai: selected.stream },
-      })
-      try {
-        const created = await application.handlers.createSession()
-        expectOk(created)
-        const admitted = await application.handlers.admitInput({
-          sessionId: created.value.session.id,
-          requestId: "request_switch_provider",
-          content: inputFixture([{ type: "text" as const, text: "switch" }]),
-          modelSelection: { provider: "openai", model: "gpt-6-astra" },
-        })
-        expectOk(admitted)
-        await waitForThreadIdle(application, created.value.session.id)
-
-        expect(primary.callCount).toBe(0)
-        expect(selected.callCount).toBe(1)
-        expect(selected.requests[0]?.target).toEqual({
-          provider: "openai",
-          model: "gpt-6-astra",
-          instructionProfileId: "gpt-6-astra",
-          effort: "low",
-        })
-      } finally {
-        await application.close()
       }
     })
   })

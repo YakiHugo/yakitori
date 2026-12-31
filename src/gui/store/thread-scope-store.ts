@@ -1,9 +1,4 @@
-import {
-  type Dispatch,
-  type SetStateAction,
-  useCallback,
-  useRef,
-} from "react"
+import { type Dispatch, type SetStateAction, useCallback, useRef } from "react"
 import { create } from "zustand"
 
 type ScopeEntry = { value: unknown }
@@ -60,6 +55,21 @@ export function writeThreadScopeValue<T>(
   })
 }
 
+export function composerScopeKey(
+  apiBase: string,
+  editorKey: string | number | undefined,
+): string {
+  return `${apiBase}:${editorKey}`
+}
+
+export function removeConversationScopes(
+  apiBase: string,
+  threadId: string,
+): void {
+  removeThreadScope(threadId)
+  removeThreadScope(composerScopeKey(apiBase, threadId))
+}
+
 export function removeThreadScope(threadId: string): void {
   disposeThreadScope(threadId)
   useThreadScopeStore.setState((state) => {
@@ -98,7 +108,9 @@ export function useThreadScopeState<T>(
       writeThreadScopeValue(
         threadId,
         key,
-        typeof next === "function" ? (next as (current: T) => T)(current) : next,
+        typeof next === "function"
+          ? (next as (current: T) => T)(current)
+          : next,
       )
     },
     [fallback, key, threadId],

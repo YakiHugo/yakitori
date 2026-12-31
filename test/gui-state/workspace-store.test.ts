@@ -7,6 +7,47 @@ beforeEach(() => {
   vi.resetModules()
 })
 
+it("keeps user and project config drafts separate from unallocated chat tabs", async () => {
+  const { settingsWorkspaceId, useWorkspaceStore } = await import(
+    "../../src/gui/store/workspace-store.ts"
+  )
+  const store = useWorkspaceStore.getState()
+  const presentation = () =>
+    selectWorkspacePresentation(useWorkspaceStore.getState())
+  const chat = store.addTab("chat")
+  store.setExpanded(true)
+  store.setSession(settingsWorkspaceId)
+  expect(presentation().open).toBe(false)
+  store.openConfigFile()
+  const user = presentation().activeId
+  store.openConfigFile("/repo", "project")
+  const project = presentation().activeId
+  if (!project) throw new Error("Expected an active project configuration")
+  expect(project).not.toBe(user)
+  store.setFileDirty(project, true)
+  store.setExpanded(true)
+  store.setOpen(false)
+  store.openConfigFile()
+  expect(presentation()).toMatchObject({
+    activeId: user,
+    expanded: false,
+    open: true,
+  })
+  store.setSession(undefined)
+  expect(presentation()).toMatchObject({
+    activeId: chat,
+    expanded: true,
+    open: true,
+  })
+  store.setSession(settingsWorkspaceId)
+  store.openConfigFile("/repo", "project")
+  expect(presentation().activeId).toBe(project)
+  expect(useWorkspaceStore.getState().tabs).toHaveLength(3)
+  expect(
+    useWorkspaceStore.getState().tabs.find((tab) => tab.id === project),
+  ).toMatchObject({ dirty: true, kind: "config" })
+})
+
 it("keeps file and browser tabs in their opening session and closes the panel when emptied", async () => {
   const { useWorkspaceStore } = await import(
     "../../src/gui/store/workspace-store.ts"
@@ -55,61 +96,6 @@ it("keeps file and browser tabs in their opening session and closes the panel wh
     activeId: undefined,
     goalReturn: undefined,
   })
-  useWorkspaceStore.getState().setSession("session-two")
-  useWorkspaceStore.getState().setSession("session-one")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: false,
-    expanded: false,
-    activeId: undefined,
-  })
-  expect(
-    useWorkspaceStore
-      .getState()
-      .tabs.filter((tab) => tab.workspaceSessionId === "session-one"),
-  ).toEqual([])
-})
-
-it("restores each session's pane and active tab after switching, including agent sizing", async () => {
-  const { useWorkspaceStore } = await import(
-    "../../src/gui/store/workspace-store.ts"
-  )
-  const store = useWorkspaceStore.getState()
-  store.setSession("session-one")
-  const firstTab = store.addTab("files")
-  store.setExpanded(true)
-  store.setSession("session-two")
-  const secondTab = store.addTab("computer")
-  store.openAgents("session-two")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: true,
-    expanded: false,
-  })
-  store.setOpen(false)
-
-  store.setSession("session-one")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: true,
-    expanded: true,
-    activeId: firstTab,
-  })
-  store.setSession("session-two")
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: false,
-    expanded: false,
-  })
-  store.activate(secondTab)
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).toBe(secondTab)
-  expect(localStorage.getItem("yakitori.workspaceTab")).toBeNull()
 })
 
 it("removes a deleted session's workspace tabs and leaves other sessions intact", async () => {

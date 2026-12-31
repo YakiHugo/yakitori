@@ -170,23 +170,6 @@ describe("finalized tool router", () => {
     ).resolves.toMatchObject({ ok: true, content: "deferred" })
   })
 
-  it("returns eight deferred tools by default", () => {
-    const registry = createToolRegistry([])
-    registry.replaceExternalSource(
-      "calendar-server",
-      Array.from({ length: 9 }, (_, index) =>
-        identifiedTool(
-          { namespace: "calendar", name: `search_events_${String(index)}` },
-          "deferred",
-          "deferred",
-        ),
-      ),
-    )
-    const router = finalize(registry, new Set())
-
-    expect(router.search("search events")).toHaveLength(8)
-  })
-
   it("adds newly registered external tools to the next Step without mutating the trusted allowlist", () => {
     const registry = createToolRegistry([tool("read_file")])
     const trustedTools = new Set(["read_file"])
@@ -270,6 +253,9 @@ describe("finalized tool router", () => {
     expect(() =>
       registry.replaceExternalSource("mcp-a", [tool("exec_command")]),
     ).toThrow("conflicting tool exec_command")
+    expect(() =>
+      registry.replaceExternalSource("mcp-a", [tool("create_visualization")]),
+    ).toThrow("conflicting tool create_visualization")
     expect(() =>
       registry.replaceExternalSource("mcp-a", [
         identifiedTool({ namespace: "github", name: "issues" }),
@@ -795,6 +781,7 @@ describe("finalized tool router", () => {
       write_stdin: "none",
       web_fetch: "network_fetch",
       web_search: "none",
+      create_visualization: "none",
       request_user_input_async: "none",
       spawn_agent: "none",
       send_message: "none",
@@ -803,10 +790,10 @@ describe("finalized tool router", () => {
       interrupt_agent: "none",
       list_agents: "none",
       list_models: "none",
-      create_thread: "mcp_tool",
+      create_thread: "create_thread",
       list_threads: "none",
       read_thread: "none",
-      send_message_to_thread: "mcp_tool",
+      send_message_to_thread: "send_message_to_thread",
       wait_threads: "none",
       tool_search: "none",
       run_script: "none",

@@ -79,6 +79,8 @@ export type ConfiguredModel = Readonly<{
   maxContextWindowTokens?: number
   maxOutputTokens?: number
   inputModalities?: readonly ("text" | "image" | "video")[]
+  // A catalog can restrict the provider's capabilities, never grant a protocol.
+  toolSupport?: "none" | "functions"
   efforts?: readonly string[]
   defaultEffort?: string
   speeds?: readonly string[]

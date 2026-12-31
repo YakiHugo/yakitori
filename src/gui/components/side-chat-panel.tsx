@@ -7,7 +7,7 @@ import { useSideChatConversation } from "../hooks/use-side-chat-conversation.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { sameInputDraft } from "../input-draft.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
-import { removeThreadScope } from "../store/thread-scope-store.ts"
+import { removeConversationScopes } from "../store/thread-scope-store.ts"
 import {
   getClientState,
   setClientState,
@@ -22,11 +22,11 @@ import {
   NativeConversationPane,
 } from "./native-conversation-pane.tsx"
 import type { NoticeItem } from "./notice-primitives.tsx"
+import { QueuedInputsView } from "./queued-inputs.tsx"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
-type ReadingPosition = ScrollPosition & { expanded: boolean }
 
-function readPosition(key: string): ReadingPosition {
+function readPosition(key: string): ScrollPosition {
   const saved = getClientState(key)
   if (saved) {
     try {
@@ -37,20 +37,14 @@ function readPosition(key: string): ReadingPosition {
         "top" in value &&
         typeof value.top === "number" &&
         "follow" in value &&
-        typeof value.follow === "boolean" &&
-        "expanded" in value &&
-        typeof value.expanded === "boolean"
+        typeof value.follow === "boolean"
       )
-        return {
-          top: value.top,
-          follow: value.follow,
-          expanded: value.expanded,
-        }
+        return { top: value.top, follow: value.follow }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
     }
   }
-  return { expanded: false, top: 0, follow: true }
+  return { top: 0, follow: true }
 }
 
 export function SideChatPanel({
@@ -68,37 +62,23 @@ export function SideChatPanel({
 }>) {
   const { t } = useTranslation()
   const { id: tabId, sessionId } = tab
-  const threadId = `${apiBase}:${tabId}`
   const storageKey = `sideReading:${sessionId ?? tabId}`
   const [initialPosition] = useState(() => readPosition(storageKey))
-  const [expanded, setExpanded] = useState(initialPosition.expanded)
   const position = useRef(initialPosition)
-  const savePosition = (next: ReadingPosition) => {
+  const savePosition = (next: ScrollPosition) => {
     const previous = position.current
-    if (
-      next.top === previous.top &&
-      next.follow === previous.follow &&
-      next.expanded === previous.expanded
-    )
-      return
+    if (next.top === previous.top && next.follow === previous.follow) return
     position.current = next
     if (sessionId) setClientState(storageKey, JSON.stringify(next))
   }
   const scrollPosition = {
     initialPosition,
-    onPositionChange: (scroll: ScrollPosition) =>
-      savePosition({ ...position.current, ...scroll }),
-  }
-  const changeExpanded = (next: boolean) => {
-    savePosition({ ...position.current, expanded: next })
-    setExpanded(next)
+    onPositionChange: savePosition,
   }
   const {
     pane,
     view,
     workspaceRoot,
-    inheritedSummary,
-    hasInheritedHistory,
     issue,
     dismissIssue,
     anchorFailed,
@@ -115,8 +95,6 @@ export function SideChatPanel({
     cwd,
     apiBase,
     active,
-    expanded,
-    revealInherited: () => changeExpanded(true),
   })
   const lastDraft = useRef(tab.draft)
   lastDraft.current = tab.draft
@@ -128,7 +106,7 @@ export function SideChatPanel({
           .tabs.some((current) => current.id === tabId)
       )
         return
-      removeThreadScope(threadId)
+      removeConversationScopes(apiBase, tabId)
       if (lastDraft.current.attachments.length)
         void discardDraftAttachments(
           lastDraft.current.attachments,
@@ -137,7 +115,7 @@ export function SideChatPanel({
           console.error("Could not release the closed side chat draft.", cause),
         )
     },
-    [apiBase, tabId, threadId],
+    [apiBase, tabId],
   )
   const currentChat = useCallback(() => {
     if (useSessionStore.getState().apiBase !== apiBase) return
@@ -195,25 +173,6 @@ export function SideChatPanel({
     updatePromptExcerpt: (excerpt: ChatTab["excerpts"][number]) =>
       useWorkspaceStore.getState().updateChatExcerpt(tabId, excerpt),
   }
-  const beforeMessages = hasInheritedHistory && (
-    <>
-      <button
-        type="button"
-        className="side-chat-history-toggle"
-        aria-expanded={expanded}
-        onClick={() => changeExpanded(!expanded)}
-      >
-        {t(
-          expanded
-            ? "Hide inherited conversation"
-            : "Show inherited conversation",
-        )}
-      </button>
-      {expanded && inheritedSummary && (
-        <p className="whitespace-pre-wrap">{inheritedSummary}</p>
-      )}
-    </>
-  )
   const emptyTranscript = (
     <div className="workspace-empty side-chat-empty">
       <MessageCirclePlus size={34} strokeWidth={1.5} />
@@ -242,7 +201,6 @@ export function SideChatPanel({
   const surface = {
     side: true,
     active,
-    beforeMessages,
     emptyTranscript,
     scrollPosition,
   }
@@ -258,7 +216,7 @@ export function SideChatPanel({
           rememberMode={
             !!tab.origin?.projectId && !tab.sourceSessionId && !sessionId
           }
-          threadId={threadId}
+          threadId={tabId}
           session={pane.session}
           descriptor={pane.descriptor}
           view={pane.view}
@@ -267,6 +225,7 @@ export function SideChatPanel({
           draftCommands={pane.draftCommands}
           draftLoading={pane.draftLoading}
           cwd={workspaceRoot}
+          projectId={tab.origin?.projectId}
           composer={composer}
           attachmentTarget={currentChat}
           onSubmit={onSubmit}
@@ -287,7 +246,8 @@ export function SideChatPanel({
           historyRevision={pane.historyRevision}
           scope={{
             sessionId,
-            threadId,
+            threadId: tabId,
+            rolloutId: pane.rolloutId,
             apiBase,
             workspaceRoot,
             loadTurnActivity: pane.loadTurnActivity,
@@ -296,7 +256,6 @@ export function SideChatPanel({
               supportsContextExcerpts: true,
               historyOwnership: "canonical",
             },
-            canEditInput: pane.canEditInput,
             editBusy: pane.editBusy,
             onEditInput: pane.onEditInput,
             interactiveQuestions: false,
@@ -316,12 +275,23 @@ export function SideChatPanel({
             attachmentTarget={currentChat}
             sessionId={sessionId}
             parentSessionId={tab.sourceSessionId ?? tab.workspaceSessionId}
-            editorKey={threadId}
+            editorKey={tabId}
             sessionSkills={pane.sessionSkills}
             apiBase={apiBase}
             sending={pending}
-            busy={!!activeTurnId}
+            busy={isStopping}
             stopping={isStopping}
+            queuedTray={
+              pane.queue && (
+                <QueuedInputsView
+                  key={sessionId}
+                  apiBase={apiBase}
+                  embedded
+                  startDisabled={pending || submissionBlocked || !!activeTurnId}
+                  {...pane.queue}
+                />
+              )
+            }
             notices={sideNotices}
             onSubmit={onSubmit}
             onCancel={onCancel}

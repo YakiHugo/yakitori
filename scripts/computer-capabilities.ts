@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 
-type Control = ReturnType<McpClient["bindTool"]>
+type Control = ReturnType<McpClient["bindObjectTool"]>
 type Result = Awaited<ReturnType<Control>>
 type FixtureState = {
   count: number
@@ -497,6 +497,15 @@ export async function verifyComputerCapabilities(context: {
         ],
       })
       assert.equal(invalid.structuredContent?.code, "invalid_arguments")
+      const invalidWait = await call({
+        ...target,
+        steps: [
+          press,
+          { action: "wait_for", mode: "vision", expect: { title: "Done" } },
+        ],
+      })
+      assert.equal(invalidWait.structuredContent?.code, "invalid_arguments")
+      assert.equal(invalidWait.structuredContent?.completed_steps, undefined)
       assert.equal((await state()).count, before)
       const selector = { role: "AXTextArea", description: "Rich input" }
       const completed = await call({

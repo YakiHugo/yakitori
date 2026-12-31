@@ -4,6 +4,7 @@ import type {
   WorkbenchSearchResponse,
 } from "../protocol/workbench.ts"
 import type { StoredThread } from "../core/rollout.ts"
+import type { QuestionOrigin } from "../core/session-io.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
@@ -11,10 +12,16 @@ import type { StoredEventEnvelope } from "../kernel/index.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
+  SessionAttentionNotification,
   SessionCompletedNotification,
+  SessionExecResponse,
   SessionInputStatusResponse,
 } from "../protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../protocol/session-turns.ts"
+import type {
+  VisualizationDocument,
+  VisualizationUpdateResult,
+} from "../protocol/visualization.ts"
 import type { SessionSidebar } from "../protocol/sidebar.ts"
 import type { AgentSummary } from "../runtime/agent-control.ts"
 import type { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
@@ -27,6 +34,7 @@ import type { ApplicationResult } from "./application-result.ts"
 import type { InputQueue, QueuedInput } from "./input-queue.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
 import type {
+  ApiAdmitInputRequest,
   ApiAdmitInputResponse,
   ApiCancelInputResponse,
   ApiCancelTurnResponse,
@@ -104,6 +112,9 @@ export type ThreadServerHandlerOptions = Readonly<{
       projectId?: string
     }>,
   ) => Promise<readonly SkillMetadata[]>
+  readExternalSessionLocation?: (
+    sessionId: string,
+  ) => Readonly<{ workingDirectory: string; projectId?: string }> | undefined
   // Enables projectId on session create/list and orphan suppression on reads.
   projectStore?: ProjectStore
   inputQueue?: InputQueue
@@ -111,11 +122,18 @@ export type ThreadServerHandlerOptions = Readonly<{
   notifyQueueChanged?: (sessionId: string) => void
   reportOperationalFailure?: OperationalFailureReporter
   onRootTurnCompleted?: (event: SessionCompletedNotification) => void
+  onSessionAttention?: (event: SessionAttentionNotification) => void
+  onTurnRecorded?: (sessionId: string, turnId: string) => void
   notifySidebarChanged?: (sessionId: string) => void
   notifySessionHistoryReset?: (sessionId: string) => void
+  hasExternalSession?: (sessionId: string) => boolean
+  readDefaultModelSelection?: () => Promise<
+    import("../kernel/events.ts").ModelSelection | undefined
+  >
 }>
 
 export type ServerHandlers = {
+  automations?: import("./automations.ts").Automations
   listWorkbench(
     input?: unknown,
   ): Promise<ApplicationResult<WorkbenchListResponse>>
@@ -174,9 +192,14 @@ export type ServerHandlers = {
   ): Promise<ApplicationResult<ApiRevertSessionResponse>>
   admitInput(
     input: unknown,
+    admission?: "start_if_idle",
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
-  admitQuestionAnswer(
+  execSession?(
     input: unknown,
+    automationAccess?: import("../protocol/automation.ts").AutomationAccess,
+  ): Promise<ApplicationResult<SessionExecResponse>>
+  admitQuestionAnswer(
+    input: ApiAdmitInputRequest & { readonly questionOrigin: QuestionOrigin },
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
   queueInput(input: unknown): Promise<ApplicationResult<ApiAdmitInputResponse>>
   listQueuedInputs(
@@ -215,6 +238,12 @@ export type ServerHandlers = {
   readDisplayActivity(
     input: unknown,
   ): Promise<ApplicationResult<SessionActivityResponse>>
+  readVisualization(
+    input: unknown,
+  ): Promise<ApplicationResult<VisualizationDocument>>
+  updateVisualization(
+    input: unknown,
+  ): Promise<ApplicationResult<VisualizationUpdateResult>>
 }
 
 export type ThreadServerHandlers = ServerHandlers & {

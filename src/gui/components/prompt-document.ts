@@ -137,7 +137,6 @@ const promptSchema = new Schema({
           "data-mention-kind": node.attrs.kind,
           "data-session-id": node.attrs.sessionId,
           contenteditable: "false",
-          title: `${node.attrs.title} (${node.attrs.sessionId})`,
         },
         ["span", { "aria-hidden": "true", class: "prompt-skill-icon" }, "@"],
         node.attrs.title,
@@ -228,7 +227,7 @@ export function parsePromptParts(draft: InputDraft): Node {
   const paragraphs: Node[] = []
   let content: Node[] = []
   for (const part of parts) {
-    if (part.type === "image") continue
+    if (part.type === "image" || part.type === "video") continue
     if (part.type !== "text") {
       content.push(promptSchema.node(part.type, { [part.type]: part }))
       continue

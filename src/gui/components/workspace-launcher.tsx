@@ -1,6 +1,8 @@
 import {
   ArrowUpRight,
+  CircleAlert,
   Globe,
+  LoaderCircle,
   Search,
   SquareArrowOutUpLeft,
   Trash2,
@@ -16,6 +18,7 @@ import {
   useSessionReadStore,
 } from "../store/session-read-store.ts"
 import type { WorkspaceView } from "../store/workspace-store.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { FileGlyph } from "./file-glyph.tsx"
 import { UnreadDot } from "./session-status.tsx"
 import { useDeveloperPlugins, workspaceViews } from "./workspace-views.ts"
@@ -248,14 +251,35 @@ export function WorkspaceLauncher({
                   aria-label={title}
                   onClick={() => onOpenChat?.(chat)}
                 >
-                  {unread && <UnreadDot />}
+                  {chat.running ? (
+                    <span
+                      className="side-chat-history-leading text-muted-foreground"
+                      role="img"
+                      aria-label={t("Running")}
+                      title={t("Running")}
+                    >
+                      <LoaderCircle
+                        ref={spinActivityIcon}
+                        size={13}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  ) : chat.lastTurnStatus === "failed" ? (
+                    <span
+                      className="side-chat-history-leading text-destructive"
+                      role="img"
+                      aria-label={t("Failed")}
+                      title={t("Failed")}
+                    >
+                      <CircleAlert size={13} aria-hidden="true" />
+                    </span>
+                  ) : unread ? (
+                    <span className="side-chat-history-leading">
+                      <UnreadDot />
+                    </span>
+                  ) : null}
                   {title}
                 </button>
-                {chat.running ? (
-                  <small>{t("Running")}</small>
-                ) : chat.lastTurnStatus === "failed" ? (
-                  <small>{t("Failed")}</small>
-                ) : null}
                 <button
                   type="button"
                   className="sidebar-icon"

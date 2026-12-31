@@ -197,7 +197,7 @@ it("exposes paged resources and templates from a resource-only server and reads 
     })
     await manager.settleConnecting(5_000)
     expect(manager.tools()).toHaveLength(3)
-    expect(requests).toEqual(["initialize"])
+    expect(requests).toEqual(["server/discover", "initialize"])
     const tools = Object.fromEntries(
       manager.tools().map((tool) => [tool.toolName.name, tool]),
     )
@@ -209,7 +209,7 @@ it("exposes paged resources and templates from a resource-only server and reads 
     expect(
       await tools.list_resources?.execute({ cursor: 3 }, context),
     ).toMatchObject({ ok: false, code: "invalid_tool_input" })
-    expect(requests).toEqual(["initialize"])
+    expect(requests).toEqual(["server/discover", "initialize"])
     const first = await tools.list_resources?.execute({}, context)
     expect(JSON.parse(first?.content ?? "")).toEqual({
       nextCursor: "page2",

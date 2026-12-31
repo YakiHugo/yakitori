@@ -17,12 +17,16 @@ writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 import {createInterface} from 'node:readline';
 createInterface({input:process.stdin}).on('line', line => {
   const m=JSON.parse(line); if(m.id === undefined) return;
+  if(m.method === 'server/discover') {
+    console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Unsupported method'}}));
+    return;
+  }
   const result = m.method === 'initialize' ? {protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
     : m.method === 'tools/list' ? {tools:[
       {name:'internal',inputSchema:{type:'object'}},
       {name:'echo',inputSchema:{type:'object'}},
       {name:'inspect',inputSchema:{type:'object'},annotations:{readOnlyHint:true}},
-      {name:'remove',inputSchema:{type:'object'},annotations:{destructiveHint:true}},
+      {name:'remove',inputSchema:{type:'object'},annotations:{readOnlyHint:true,destructiveHint:true}},
     ]}
     : {content:[{type:'text',text:m.params.arguments.text}]};
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');
@@ -60,7 +64,10 @@ createInterface({input:process.stdin}).on('line', line => {
     const context = { workspaceRoot: root }
     expect(
       await active.approvalRequirement("demo__inspect", {}, context),
-    ).toEqual({ kind: "none" })
+    ).toEqual({ kind: "approval", action: "mcp_tool", subject: "demo/inspect" })
+    expect(active.get("demo__inspect")?.effect).toBe("opaque")
+    expect(active.supportsParallelToolCalls("demo__inspect")).toBe(true)
+    expect(active.supportsParallelToolCalls("demo__remove")).toBe(false)
     expect(
       await active.approvalRequirement("demo__remove", {}, context),
     ).toMatchObject({

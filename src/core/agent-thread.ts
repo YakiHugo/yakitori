@@ -3,6 +3,7 @@ import { isThreadMessageProvenance } from "../protocol/input-queue.ts"
 import type { SessionSnapshot } from "./session.ts"
 import type {
   AgentStatus,
+  QuestionOrigin,
   SessionEndpoints,
   SessionEvent,
   SessionEventReceiver,
@@ -67,8 +68,14 @@ export class AgentThread {
     return this.#submitTurnInput(input, { type: "start_if_idle" })
   }
 
-  startOrSteer(input: SubmitTurnInput): Promise<TurnInputSubmission> {
-    return this.#submitTurnInput(input, { type: "start_or_steer" })
+  startOrSteer(
+    input: SubmitTurnInput,
+    questionOrigin?: QuestionOrigin,
+  ): Promise<TurnInputSubmission> {
+    return this.#submitTurnInput(input, {
+      type: "start_or_steer",
+      ...(questionOrigin && { questionOrigin }),
+    })
   }
 
   resumeTurn(
@@ -202,6 +209,9 @@ export class AgentThread {
       ...(input.parentInputId === undefined
         ? {}
         : { parentInputId: input.parentInputId }),
+      ...(input.executionPolicy === undefined
+        ? {}
+        : { executionPolicy: input.executionPolicy }),
     }
     return new Promise((resolve, reject) => {
       void this.#endpoints

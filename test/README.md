@@ -80,7 +80,7 @@ For example, a failed write shown as successful can cause data loss.
 - Run `pnpm test:desktop-smoke`, `pnpm package`, `pnpm test:computer`,
   `pnpm test:computer:live`, or `pnpm test:computer:web` locally only when the
   user explicitly requests local acceptance. The `macos-latest` Desktop
-  workflow handles packaging, archive/restore, Electron smoke, and native
+  workflow handles packaging, Electron smoke, and native
   Computer contracts. The separate live and web Computer acceptance suites
   require macOS Accessibility and Screen Recording grants.
 
@@ -97,11 +97,15 @@ For example, a failed write shown as successful can cause data loss.
 - `pnpm check`, `pnpm build`: aggregate local checks
   and both production bundles.
 
-Every PR runs both Vitest lanes, Chromium, and packaged macOS verification. The
-`macos-latest` Desktop workflow also runs the macOS-only Computer panel spec in
-headless Chromium. The `CI required` job requires every lane to succeed.
-Automatic test retries are disabled. Report OS-conditional tests as skipped on
-the affected OS.
+Every PR runs both Vitest lanes and Chromium. CI selects Desktop by changed
+paths on PRs and always requests it on pushes to `main`. Desktop includes
+the macOS-only Computer panel spec in headless Chromium.
+
+`CI required` requires every selected lane to succeed. If GitHub confirms that
+no hosted Mac picked up the first job and no steps ran, CI can request one
+replacement for the same open PR revision after the other lanes pass. Tests
+themselves are never automatically retried. Report OS-conditional tests as
+skipped on the affected OS.
 
 Vitest gives each file a temporary home inherited by child processes, clears
 provider credentials and rejects non-loopback socket connections. Account tests

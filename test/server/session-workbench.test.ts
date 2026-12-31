@@ -1,11 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { SessionDatabase } from "../../src/core/session-database.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { EngineEvent } from "../../src/protocol/engine.ts"
 import type { ApplicationResult } from "../../src/server/application-result.ts"
+import { recordAuxiliaryUsage } from "../../src/server/auxiliary-usage.ts"
 import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import { InputQueue } from "../../src/server/input-queue.ts"
@@ -117,6 +118,9 @@ async function workbench(existing?: string) {
         JSON.stringify({ seq, createdAt: Date.parse(at) + seq, event }),
       )
     }
+    db.prepare(
+      "UPDATE external_sessions SET data=json_set(data,'$.updatedAt',?) WHERE id=?",
+    ).run(Date.parse(at) + seq, id)
   }
   async function list(
     input: Parameters<typeof handlers.listWorkbench>[0] = {},
@@ -149,8 +153,9 @@ async function workbench(existing?: string) {
   }
 }
 
-it("pages persisted, staged and external sessions across equal timestamps and sparse section positions", async () => {
-  const { native, external, list, search, db, store } = await workbench()
+it("pages mixed sessions by user recency across background updates and sparse section positions", async () => {
+  const { native, external, append, list, search, db, store, sidebar } =
+    await workbench()
   const one = await native(1)
   const two = external(2, { title: "Mixed conversation" })
   const three = await native(3)
@@ -160,6 +165,25 @@ it("pages persisted, staged and external sessions across equal timestamps and sp
   external(7, { title: "Mixed conversation", placement: "side_chat" })
   let page = await list({ limit: 2 })
   expect(page.sessions.map((s) => s.id)).toEqual([six, four])
+
+  // Both unseen sessions receive newer timestamps between page requests.
+  // The sidebar must still return them exactly once. Search tracks updates.
+  vi.useFakeTimers({ toFake: ["Date"] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  append(two, {
+    type: "session.update",
+    update: { sessionUpdate: "session_initialized" },
+  })
+  vi.setSystemTime(Date.parse(at) + 2)
+  await recordAuxiliaryUsage(
+    store,
+    three,
+    "session_title",
+    { provider: "test", model: "title" },
+    { inputTokens: 8, outputTokens: 1 },
+  )
   page = await list({ limit: 2, cursor: page.nextCursor })
   expect(page.sessions.map((s) => s.id)).toEqual([three, two])
   page = await list({ limit: 2, cursor: page.nextCursor })
@@ -167,9 +191,9 @@ it("pages persisted, staged and external sessions across equal timestamps and sp
   expect(page.nextCursor).toBeUndefined()
 
   let found = await search("mixed", { limit: 2 })
-  expect(found.data.map((row) => row.session.id)).toEqual([six, four])
-  found = await search("mixed", { limit: 2, cursor: found.nextCursor })
   expect(found.data.map((row) => row.session.id)).toEqual([three, two])
+  found = await search("mixed", { limit: 2, cursor: found.nextCursor })
+  expect(found.data.map((row) => row.session.id)).toEqual([six, four])
   found = await search("mixed", { limit: 2, cursor: found.nextCursor })
   expect(found.data.map((row) => row.session.id)).toEqual([one])
   expect(found.nextCursor).toBeUndefined()
@@ -180,21 +204,67 @@ it("pages persisted, staged and external sessions across equal timestamps and sp
     five,
   ])
 
+  db.prepare("INSERT INTO external_requests VALUES(?,?,?)").run(
+    four,
+    "request_4",
+    JSON.stringify({ status: "terminal", turnId: "turn_4" }),
+  )
+  append(four, {
+    type: "input.submitted",
+    requestId: "request_4",
+    turnId: "turn_4",
+    text: "Continue",
+  })
+  vi.setSystemTime(Date.parse(at) + 3)
+  await store.appendItems(three, [
+    {
+      type: "response_item",
+      item: {
+        id: "input_3",
+        turnId: "turn_3",
+        createdAt: new Date().toISOString(),
+        item: { role: "user", content: [{ type: "text", text: "Continue" }] },
+      },
+    },
+  ])
+  await store.flushThread(three)
+  expect((await list({ limit: 2 })).sessions.map((row) => row.id)).toEqual([
+    three,
+    four,
+  ])
+
   const put = db.prepare(
     "INSERT INTO sidebar_entries(thread_id,section_id,section_position) VALUES(?,'pinned',?)",
   )
-  put.run(one, 25)
-  put.run(two, 25)
+  // The largest valid position still sorts ahead of unranked entries.
+  put.run(one, Number.MAX_SAFE_INTEGER)
+  put.run(two, Number.MAX_SAFE_INTEGER)
   put.run(three, null)
   put.run(four, null)
   put.run(six, 3)
   page = await list({ sectionId: "pinned", limit: 2 })
   expect(page.sessions.map((s) => s.id)).toEqual([six, one])
   page = await list({ sectionId: "pinned", limit: 2, cursor: page.nextCursor })
-  expect(page.sessions.map((s) => s.id)).toEqual([two, four])
+  expect(page.sessions.map((s) => s.id)).toEqual([two, three])
   page = await list({ sectionId: "pinned", limit: 2, cursor: page.nextCursor })
-  expect(page.sessions.map((s) => s.id)).toEqual([three])
+  expect(page.sessions.map((s) => s.id)).toEqual([four])
   expect(page.nextCursor).toBeUndefined()
+
+  // Adding a member assigns positions to the unranked tail in visible order.
+  await sidebar.update({
+    type: "move-session",
+    sessionId: five,
+    sectionId: "pinned",
+  })
+  page = await list({ sectionId: "pinned" })
+  expect(page.sessions.map((s) => s.id)).toEqual([
+    six,
+    one,
+    two,
+    three,
+    four,
+    five,
+  ])
 })
 
 it("assigns an old cwd only to one exact project root and keeps deleted explicit ownership unassigned", async () => {
@@ -261,7 +331,11 @@ it("searches the displayed title and authored text of archived sessions without 
     "micro",
   )
   append(id, chunk("scope"))
-  expect((await search("microscope")).data).toEqual([])
+  expect((await search("microscope", { archived: false })).data).toEqual([])
+  expect((await search("microscope")).data[0]).toMatchObject({
+    session: { id, archived: true },
+    snippet: "microscope",
+  })
   expect(
     (await search("MICROSCOPE", { archived: true })).data[0]?.snippet,
   ).toBe("microscope")

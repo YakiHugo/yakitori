@@ -1,7 +1,7 @@
 import { useTranslation } from "../i18n/use-translation.ts"
 import type { Message } from "../i18n/messages.ts"
 import { Check, Copy } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { writeClipboardText } from "../lib/clipboard.ts"
 
 export function CopyIconButton({
@@ -64,10 +64,12 @@ export function MessageTimestamp({ at }: Readonly<{ at: string }>) {
 export function ResponseActions({
   text,
   at,
-}: Readonly<{ text: string; at: string }>) {
+  children,
+}: Readonly<{ text: string; at: string; children?: ReactNode }>) {
   return (
     <div className="message-actions">
       <CopyIconButton text={text} label="response" />
+      {children}
       <MessageTimestamp at={at} />
     </div>
   )

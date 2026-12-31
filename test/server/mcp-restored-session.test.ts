@@ -146,10 +146,14 @@ createInterface({input:process.stdin}).on("line", line => {
       sessionId: selectedId,
     })
     expect(before.servers).toMatchObject([
-      { name: "fixture", state: "unconnected", toolCount: 0 },
+      { name: "fixture", state: "idle", toolCount: 0 },
     ])
     expect(application.threadManager.getThread(selectedId)).toBeUndefined()
 
+    await expect(request("mcp/reconnect", { name: "fixture" })).rejects.toThrow(
+      "requires a session",
+    )
+    expect(await readRequests()).toEqual(otherRequests)
     await request("mcp/reconnect", { sessionId: selectedId, name: "fixture" })
     const after = await request<McpRpcResponses["mcp/status"]>("mcp/status", {
       sessionId: selectedId,

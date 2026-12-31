@@ -47,6 +47,20 @@ const actions = new Map<string, { title: Message; reason: Message }>([
     },
   ],
   [
+    "create_thread",
+    {
+      title: "Create a conversation",
+      reason: "Starts an independent conversation with this message.",
+    },
+  ],
+  [
+    "send_message_to_thread",
+    {
+      title: "Send to another conversation",
+      reason: "The receiving conversation may start work on this message.",
+    },
+  ],
+  [
     "mcp_tool",
     {
       title: "MCP tool",

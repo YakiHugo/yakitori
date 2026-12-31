@@ -19,14 +19,26 @@ import {
   readExternalChanges,
 } from "./external-session-changes.ts"
 import { sidePromptPrefix } from "../shared/acp-side-chat.ts"
-import { externalSideActivities } from "./external-session-catalog.ts"
+import {
+  externalSideActivities,
+  externalSidebarAtSql,
+} from "./external-session-catalog.ts"
 import {
   externalSideContext,
   openExternalParentHistory,
 } from "./external-side-context.ts"
 import { normalizeSessionTitle } from "./session-title.ts"
 import type { ApiSideChatSummary } from "../protocol/application.ts"
-import { initializeExternalSessionTables } from "./external-session-schema.ts"
+import type {
+  SessionAttentionNotification,
+  SessionCompletedNotification,
+} from "../protocol/rpc-methods.ts"
+import { ExternalSessionNotifications } from "./external-session-notifications.ts"
+import {
+  initializeExternalSessionTables,
+  resolveApprovalProjectId,
+  saveProjectApprovalIntent,
+} from "./external-session-schema.ts"
 import {
   ExternalSessionCreation,
   type ExternalSessionCreate,
@@ -35,11 +47,16 @@ import {
   EngineConfigUnavailableError,
   EngineNotReadyError,
   EngineSessionStateError,
+  EngineTimeoutError,
 } from "./engines/engine.ts"
 import {
+  type ApprovalIntent,
+  approvalIntentForModeOption,
+  clientBypassMode,
   isAcpModelControl,
   isAcpEffortControl,
   isAcpModeControl,
+  resolveApprovalIntentChoice,
 } from "../protocol/acp-config.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
 import type { DatabaseSync } from "node:sqlite"
@@ -78,16 +95,7 @@ export type ExternalAppSession = Readonly<{
 export type ObservedEngineEvent = Readonly<{
   seq: number
   createdAt: number
-  event:
-    | EngineEvent
-    | Readonly<{
-        type: "input.submitted"
-        requestId: string
-        turnId: string
-        text: string
-        content?: InputContent
-        steered?: true
-      }>
+  event: EngineEvent
 }>
 export type ExternalRequest = Readonly<{
   requestId: string
@@ -136,14 +144,6 @@ type ExternalSideChat = Readonly<{
   forkSource: () => string | undefined
 }>
 
-type ExternalSideCompletion = Readonly<{
-  sessionId: string
-  turnId: string
-  engineId: string
-  parentSessionId: string
-  title?: string
-}>
-
 type PrepareEngineAttachments = (
   sessionId: string,
   requestId: string,
@@ -156,7 +156,7 @@ export class ExternalSessionService {
   readonly #changed:
     | ((sessionId: string, listChanged?: true) => void)
     | undefined
-  readonly #completed: ((event: ExternalSideCompletion) => void) | undefined
+  readonly #notifications: ExternalSessionNotifications | undefined
   readonly #removed: ((binding: EngineBinding) => void) | undefined
   readonly #archived: ((id: string) => void) | undefined
   readonly #publish: ((change: EngineSessionChange) => void) | undefined
@@ -197,14 +197,20 @@ export class ExternalSessionService {
     changed?: (sessionId: string, listChanged?: true) => void
     removed?: (binding: EngineBinding) => void
     archived?: (id: string) => void
-    completed?: (event: ExternalSideCompletion) => void
+    completed?: (event: SessionCompletedNotification) => void
+    attention?: (event: SessionAttentionNotification) => void
     prepareAttachments?: PrepareEngineAttachments
     openAttachment?: RolloutAssets["openRead"]
     discardAssets?: (id: string) => Promise<void>
   }) {
     this.#removed = options.removed
     this.#archived = options.archived
-    this.#completed = options.completed
+    if (options.completed || options.attention)
+      this.#notifications = new ExternalSessionNotifications(
+        options.engine.id,
+        options.completed,
+        options.attention,
+      )
     this.#publish = options.publish
     this.#changed = options.changed
     this.#engine = options.engine
@@ -260,12 +266,18 @@ export class ExternalSessionService {
   }
   summary(id: string): EngineSessionSummary {
     const { binding, ...metadata } = this.#require(id)
+    const sidebar = this.#database
+      .prepare(
+        `SELECT ${externalSidebarAtSql} AS sidebar_at FROM external_sessions e WHERE e.id=?`,
+      )
+      .get(id)
     const title = this.#presentation(id)?.title
     const sideChats = metadata.placement
       ? []
       : externalSideActivities(this.#database, binding.engineId, id)
     return {
       ...metadata,
+      sidebarAt: Number(sidebar?.sidebar_at ?? metadata.createdAt),
       ...(sideChats.length ? { sideChats } : {}),
       ...(typeof title === "string" ? { title } : {}),
       engineId: binding.engineId,
@@ -346,11 +358,107 @@ export class ExternalSessionService {
           input.projectId,
           input.title,
           ...(input.selection ? [input.selection] : []),
+          ...(input.approvalIntent ? [input.approvalIntent] : []),
         ]),
         (id) => this.#session(id),
         (id, recordIntent) => this.#create(id, input, { recordIntent }),
       ),
     )
+  }
+
+  forkAtTurn(parentSessionId: string, requestId: string, throughSeq: number) {
+    return this.#run(
+      () =>
+        this.#creations.create(
+          parentSessionId,
+          requestId,
+          JSON.stringify(["fork", throughSeq]),
+          (id) => this.#session(id),
+          (id, recordIntent) =>
+            this.#forkAtTurn(
+              id,
+              this.#require(parentSessionId),
+              throughSeq,
+              recordIntent,
+            ),
+        ),
+      parentSessionId,
+    )
+  }
+
+  async #forkAtTurn(
+    id: string,
+    parent: ExternalAppSession,
+    throughSeq: number,
+    recordIntent: () => void,
+    side?: { config?: readonly EngineConfigChoice[] },
+  ) {
+    const fork = this.#engine.forkAtTurn
+    const parentId = parent.id
+    if (!fork || !this.#engine.capabilities.forkAtTurn)
+      throw new EngineSessionStateError(
+        "This engine cannot fork from a historical turn.",
+      )
+    const row = this.#database
+      .prepare("SELECT data FROM external_events WHERE session_id=? AND seq=?")
+      .get(parentId, throughSeq)
+    const event =
+      row && (JSON.parse(String(row.data)) as ObservedEngineEvent).event
+    if (event?.type !== "turn.status" || event.status !== "completed")
+      throw new EngineSessionStateError("Choose a completed turn to fork.")
+    if (
+      this.#forkingParents.has(parentId) ||
+      externalSessionActivity(this.#database, parentId).status !== "idle" ||
+      this.#requests(parentId).some(
+        (request) =>
+          request.status === "pending" ||
+          request.status === "accepted" ||
+          request.status === "queued" ||
+          (request.status === "unknown" && !request.acknowledged),
+      )
+    )
+      throw new EngineSessionStateError(
+        "Wait for the parent conversation to settle before forking.",
+      )
+    this.#forkingParents.add(parentId)
+    try {
+      return await this.#create(
+        id,
+        {
+          cwd: parent.binding.cwd,
+          ...(parent.projectId && { projectId: parent.projectId }),
+          ...side,
+        },
+        {
+          fork: () =>
+            fork.call(this.#engine, {
+              appSessionId: id,
+              parent: parent.binding,
+              throughTurnId: event.turnId,
+              side: !!side,
+              recordIntent: () => {
+                this.#checkAccepting(parentId)
+                recordIntent()
+              },
+            }),
+          ...(side && {
+            side: {
+              parentSessionId: parentId,
+              inheritedContext: {
+                sourceSessionId: parentId,
+                throughSeq,
+                summary: "",
+                nativeFork: true,
+              },
+              forkSource: () => undefined,
+            },
+          }),
+        },
+      )
+    } finally {
+      this.#forkingParents.delete(parentId)
+      this.#scheduleQueue(parentId)
+    }
   }
 
   createSideChat(
@@ -380,6 +488,25 @@ export class ExternalSessionService {
             throw new EngineSessionStateError(
               "Invalid external parent history boundary.",
             )
+          if (this.#engine.capabilities.forkAtTurn) {
+            // A draft may have captured a config update after the last turn.
+            // Never move its cutoff forward to the current head on submit.
+            const boundary = snapshot.events.findLast(
+              ({ event, seq }) =>
+                (throughSeq === undefined || seq <= throughSeq) &&
+                (event.type === "turn.status" ||
+                  event.type === "input.submitted" ||
+                  event.type === "message.delta"),
+            )
+            if (boundary)
+              return this.#forkAtTurn(
+                id,
+                parent,
+                boundary.seq,
+                recordIntent,
+                config ? { config } : {},
+              )
+          }
           const { inheritedContext, canFork } = await externalSideContext(
             {
               ...snapshot,
@@ -508,6 +635,7 @@ export class ExternalSessionService {
     input: ExternalSessionCreate,
     options: {
       engineSessionId?: string
+      fork?: () => Promise<EngineBinding>
       recordIntent?: () => void
       side?: ExternalSideChat
     },
@@ -520,11 +648,12 @@ export class ExternalSessionService {
     }
     let binding: EngineBinding | undefined
     try {
-      binding =
-        engineSessionId === undefined
+      binding = options.fork
+        ? await options.fork()
+        : engineSessionId === undefined
           ? await this.#engine.bind({
               ...target,
-              ...(input.config?.length || input.selection
+              ...(input.config?.length || input.selection || input.approvalIntent
                 ? { expectConfig: true }
                 : {}),
               ...(side
@@ -550,7 +679,10 @@ export class ExternalSessionService {
             })
           : await this.#engine.attachSession?.({ ...target, engineSessionId })
     } catch (error) {
-      if (error instanceof EngineNotReadyError)
+      if (
+        error instanceof EngineNotReadyError ||
+        error instanceof EngineTimeoutError
+      )
         this.#creations.clearRejectedIntent(id)
       throw error
     }
@@ -568,6 +700,8 @@ export class ExternalSessionService {
           : side.inheritedContext)
       if (
         binding.engineId !== this.#engine.id ||
+        binding.protocol !== this.#engine.protocol ||
+        (options.fork && !binding.forked) ||
         binding.appSessionId !== id ||
         binding.cwd !== input.cwd ||
         (engineSessionId !== undefined &&
@@ -579,6 +713,7 @@ export class ExternalSessionService {
       const modelId = controls.find(isAcpModelControl)?.id ?? "model"
       let selectedModel: string | undefined
       let selectedPermissionMode: string | undefined
+      let cachedApprovalIntent: ApprovalIntent | undefined
       const choices = input.config ?? []
       // A model change can replace the effort control, including its ID.
       // Never let an agent supply a config ID or select a permission mode.
@@ -626,6 +761,7 @@ export class ExternalSessionService {
         } else if (explicit) {
           throw new EngineConfigUnavailableError(configId, value)
         }
+        return accepted
       }
       if (selection) {
         await apply(selectedControl(true, selection.model))
@@ -646,8 +782,47 @@ export class ExternalSessionService {
         for (const choice of [
           ...choices.filter((choice) => choice.configId === modelId),
           ...choices.filter((choice) => choice.configId !== modelId),
-        ])
-          await apply(choice)
+        ]) {
+          const control = (this.#engine.configControls?.(binding) ?? []).find(
+            (item) => item.id === choice.configId,
+          )
+          const accepted = await apply(choice)
+          if (accepted && control && isAcpModeControl(control)) {
+            const intent = approvalIntentForModeOption(choice.value)
+            if (intent) cachedApprovalIntent = intent
+          }
+        }
+      }
+      // Apply host-resolved approval intent without overwriting the user's
+      // cached project preference when stepping down to a narrower engine.
+      if (input.approvalIntent !== undefined) {
+        const current = this.#engine.configControls?.(binding) ?? []
+        const targetChoice = resolveApprovalIntentChoice(
+          current,
+          input.approvalIntent,
+          {
+            includeClientBypass:
+              this.#engine.supportsClientBypass?.(binding) === true,
+          },
+        )
+        if (targetChoice) {
+          await apply({
+            configId: targetChoice.control.id,
+            value: targetChoice.value,
+            explicit: true,
+          })
+          const confirmed =
+            targetChoice.value === clientBypassMode
+              ? selectedPermissionMode === clientBypassMode
+              : (this.#engine.configControls?.(binding) ?? []).find(
+                  (item) => item.id === targetChoice.control.id,
+                )?.value === targetChoice.value
+          if (!confirmed)
+            throw new EngineConfigUnavailableError(
+              targetChoice.control.id,
+              targetChoice.value,
+            )
+        }
       }
       this.#checkAccepting()
       let catalog: EngineSessionChange
@@ -656,6 +831,13 @@ export class ExternalSessionService {
       try {
         // Recheck ownership after loading. Another database connection may
         // have committed this remote id while the engine was answering.
+        if (
+          options.fork &&
+          this.historyBindings(binding.engineSessionId).length > 0
+        )
+          throw new EngineSessionStateError(
+            "The fork did not create an independent session.",
+          )
         if (engineSessionId !== undefined) {
           const local = this.#existingHistory(engineSessionId, input.cwd)
           if (local) return local
@@ -696,6 +878,19 @@ export class ExternalSessionService {
             "INSERT INTO external_sessions (id,engine_id,data) VALUES(?,?,?)",
           )
           .run(id, this.#engine.id, JSON.stringify(session))
+        if (cachedApprovalIntent !== undefined) {
+          const approvalProjectId = resolveApprovalProjectId(
+            this.#database,
+            input.cwd,
+            input.projectId,
+          )
+          if (approvalProjectId)
+            saveProjectApprovalIntent(
+              this.#database,
+              approvalProjectId,
+              cachedApprovalIntent,
+            )
+        }
         if (inheritedContext)
           this.#database
             .prepare("INSERT INTO external_side_contexts VALUES(?,?)")
@@ -732,9 +927,13 @@ export class ExternalSessionService {
           }
         : saved
     } catch (error) {
-      if (error instanceof EngineConfigUnavailableError) {
+      if (state === "loading" && error instanceof EngineConfigUnavailableError) {
         state = "released"
         await this.#engine.releaseBinding?.(binding, true)
+        this.#creations.clearRejectedIntent(id)
+      } else if (state === "loading" && error instanceof EngineTimeoutError) {
+        state = "released"
+        await this.#engine.releaseBinding?.(binding)
         this.#creations.clearRejectedIntent(id)
       }
       throw error
@@ -1340,7 +1539,6 @@ export class ExternalSessionService {
       }
       this.#checkAccepting(id)
       let prefix: string | undefined
-      let wireContent = content
       if (this.#require(id).placement === "side") {
         const first = !this.#requests(id).some(
           (request) =>
@@ -1348,29 +1546,18 @@ export class ExternalSessionService {
             request.status !== "rejected" &&
             request.status !== "queued",
         )
-        const capabilities = this.#engine.promptCapabilities
-          ? this.#engine.promptCapabilities(binding)
-          : this.#engine.capabilities.prompt
-        const references = capabilities?.embeddedContext
-          ? []
-          : (content?.references ?? [])
         prefix = sidePromptPrefix(
           input.requestId,
           first ? this.#inheritedContext(id) : undefined,
-          references,
           this.#engine.hasParentHistoryTool?.(binding),
         )
-        if (content && references.length) {
-          const { references: _references, ...authored } = content
-          wireContent = authored
-        }
       }
       dispatched = true
       const result = await this.#engine.send(
         binding,
         {
           ...input,
-          ...(wireContent === undefined ? {} : { content: wireContent }),
+          ...(content === undefined ? {} : { content }),
           ...(prefix === undefined ? {} : { sidePromptPrefix: prefix }),
         },
         queued
@@ -1491,14 +1678,30 @@ export class ExternalSessionService {
     return this.#run(async () => {
       const binding = await this.#bind(id)
       this.#checkAccepting(id)
-      return (
+      const control = this.#engine
+        .configControls?.(binding)
+        ?.find((option) => option.id === configId)
+      const accepted =
         (await this.#engine.configure?.(
           binding,
           configId,
           value,
           (field, selected) => this.#saveSelection(id, field, selected),
         )) ?? false
-      )
+      if (accepted && control && isAcpModeControl(control)) {
+        const intent = approvalIntentForModeOption(value)
+        if (intent) {
+          const session = this.#session(id)
+          const projectId = resolveApprovalProjectId(
+            this.#database,
+            session?.binding.cwd,
+            session?.projectId,
+          )
+          if (projectId)
+            saveProjectApprovalIntent(this.#database, projectId, intent)
+        }
+      }
+      return accepted
     }, id)
   }
 
@@ -1681,6 +1884,7 @@ export class ExternalSessionService {
         this.#unsubscribe.get(target.id)?.()
         this.#unsubscribe.delete(target.id)
         this.#listeners.delete(target.id)
+        this.#notifications?.forget(target.id)
         this.#queueReady.delete(target.id)
         this.#removed?.(target.binding)
         this.#changed?.(target.id, true)
@@ -1769,7 +1973,10 @@ export class ExternalSessionService {
       await this.#engine.close()
     } finally {
       await Promise.allSettled(this.#operations)
-      for (const unsubscribe of this.#unsubscribe.values()) unsubscribe()
+      for (const [id, unsubscribe] of this.#unsubscribe) {
+        unsubscribe()
+        this.#notifications?.forget(id)
+      }
       this.#listeners.clear()
       this.#closeDatabase()
       this.#closed = true
@@ -1830,15 +2037,18 @@ export class ExternalSessionService {
 
   #listen(binding: EngineBinding): void {
     this.#unsubscribe.get(binding.appSessionId)?.()
+    // Adapters can drain imported history synchronously on reconnect.
+    let live = false
     this.#unsubscribe.set(
       binding.appSessionId,
       this.#engine.subscribe(binding, (event) => {
-        this.#append(binding.appSessionId, event)
+        this.#append(binding.appSessionId, event, live)
       }),
     )
+    live = true
   }
 
-  #append(id: string, event: ObservedEngineEvent["event"]): void {
+  #append(id: string, event: ObservedEngineEvent["event"], live = true): void {
     this.#database.exec("BEGIN IMMEDIATE")
     let change: EngineSessionChange
     let parent: EngineSessionChange | undefined
@@ -1878,18 +2088,8 @@ export class ExternalSessionService {
     if (parent) {
       this.#publish?.(parent)
       if (!this.#publish) this.#changed?.(parent.sessionId, true)
-      if (event.type === "turn.status" && event.status === "completed") {
-        const title =
-          change.session?.title ?? change.session?.sideActivity?.title
-        this.#completed?.({
-          sessionId: id,
-          turnId: event.turnId,
-          engineId: this.#engine.id,
-          parentSessionId: parent.sessionId,
-          ...(title ? { title } : {}),
-        })
-      }
     }
+    if (live) this.#notifications?.observe(change)
     if (change.event)
       for (const listener of this.#listeners.get(id) ?? [])
         listener(change.event)
@@ -1930,7 +2130,10 @@ export class ExternalSessionService {
     const previousTitle = session?.title
     const side = session?.sideActivity
     const authoredTitle =
-      side && !side.title && event.type === "input.submitted"
+      (side
+        ? !side.title
+        : session?.binding.protocol && !previousTitle) &&
+      event.type === "input.submitted"
         ? normalizeSessionTitle(
             event.text ||
               event.content?.references?.[0]?.text ||
@@ -1942,7 +2145,9 @@ export class ExternalSessionService {
         ? side
           ? (normalizeSessionTitle(reportedTitle) ?? null)
           : reportedTitle
-        : authoredTitle
+        : authoredTitle && session?.binding.forked && !side
+          ? `⑂ ${authoredTitle}`
+          : authoredTitle
     const receipts: ExternalRequest[] = []
     const head = this.#database
       .prepare(

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
 import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { ComputerControl } from "../../src/server/computer-control.ts"
 import {
   bindComputerTool,
@@ -26,7 +27,11 @@ afterEach(async () => {
 
 async function fixture(
   toolName = "observe",
-  permissions = { accessibility: true, screenRecording: true },
+  permissions: {
+    accessibility: boolean
+    screenRecording: boolean
+    screenLocked?: boolean
+  } = { accessibility: true, screenRecording: true },
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-computer-"))
   directories.push(root)
@@ -42,7 +47,7 @@ async function fixture(
       const result = request.method === "initialize"
         ? {protocolVersion: request.params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: "test-computer", version: "1"}}
         : request.method === "tools/call"
-          ? request.params.name === "internal" && ["status", "permissions"].includes(request.params.arguments.action)
+          ? request.params.name === "internal" && request.params.arguments.action === "status"
             ? {content: [], structuredContent: ${JSON.stringify(permissions)}}
             : {content: [], isError: true}
           : {tools: [${JSON.stringify(toolName)}, "input", "app", "internal"].map(name => ({name, annotations: {readOnlyHint: name === "observe"}, inputSchema: {type:"object"}}))};
@@ -115,7 +120,7 @@ describe("computer use connection", () => {
     ).toBe(false)
   })
 
-  it("reports a connected helper with missing OS access without claiming it is ready", async () => {
+  it("connects with a passive status check and preserves partial macOS access", async () => {
     const { config, options } = await fixture("observe", {
       accessibility: false,
       screenRecording: true,
@@ -123,8 +128,19 @@ describe("computer use connection", () => {
     expect(await connectComputerUse(config, options)).toMatchObject({
       connected: true,
       permissions: { accessibility: false, screenRecording: true },
-      message: expect.stringContaining("System Settings"),
     })
+  })
+
+  it("does not enable computer use when the passive probe reports a locked session", async () => {
+    const { config, options } = await fixture("observe", {
+      accessibility: true,
+      screenRecording: true,
+      screenLocked: true,
+    })
+    await expect(connectComputerUse(config, options)).rejects.toThrow("Unlock")
+    expect(
+      (await config.readConfiguration()).mcpServers?.computer,
+    ).toBeUndefined()
   })
 
   it("does not persist a connection when the service lacks its desktop tool", async () => {
@@ -273,6 +289,55 @@ it("retains observation diagnostics on successful input and observation receipts
     ok: true,
     desktopFailureCodes: ["app_control_not_allowed"],
   })
+})
+
+it("keeps desktop search results scoped to the model when two steps share the same catalog", async () => {
+  const registry = createToolRegistry([])
+  registry.replaceExternalSource("computer", [
+    bindComputerTool(
+      {
+        toolName: { namespace: "computer", name: "observe" },
+        description: "Observe",
+        exposure: "deferred",
+        inputSchema: {
+          type: "object",
+          properties: { mode: { type: "string", enum: ["ax", "vision"] } },
+        },
+        approvalRequirement: { kind: "none" },
+        effect: "observe",
+        execute: async () => ({ ok: true, output: {}, content: "" }),
+      },
+      new ComputerControl(),
+      () => owner,
+      true,
+    ),
+  ])
+  const step = (textOnly: boolean) =>
+    registry.finalize({
+      textOnly,
+      enabledTrustedTools: new Set(),
+      customToolMode: "native",
+      wireProtocol: "openai_deferred",
+    })
+  const text = step(true)
+  const vision = step(false)
+  try {
+    expect(vision.search("CUA")).toMatchObject([
+      {
+        name: "computer__observe",
+        inputSchema: { properties: { mode: { enum: ["ax", "vision"] } } },
+      },
+    ])
+    expect(text.search("查找控件")).toMatchObject([
+      {
+        name: "computer__observe",
+        inputSchema: { properties: { mode: { enum: ["ax"] } } },
+      },
+    ])
+  } finally {
+    await Promise.all([text.release(), vision.release()])
+    await registry.dispose()
+  }
 })
 
 it("can reject image-bearing computer requests before any input or clipboard access", async () => {

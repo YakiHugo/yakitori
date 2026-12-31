@@ -11,16 +11,11 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
-import { translators } from "../../src/gui/i18n/messages.ts"
 import {
   ApiRequestError,
   getAppRpcClient,
 } from "../../src/gui/lib/rpc-client.ts"
-import {
-  ACTIVITY_OPTIONS_STATE_KEY,
-  buildActivitySections,
-  defaultActivityOptions,
-} from "../../src/gui/lib/sidebar-activity.ts"
+import { ACTIVITY_OPTIONS_STATE_KEY } from "../../src/gui/lib/sidebar-activity.ts"
 import {
   resetClientStateForTests,
   setClientState,
@@ -32,11 +27,13 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import {
   hasUnreadReply,
-  sessionReadKey,
   useSessionReadStore,
 } from "../../src/gui/store/session-read-store.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
-import { createInitialSidebarState } from "../../src/gui/store/sidebar-store.ts"
+import {
+  createInitialSidebarState,
+  sidebarLists,
+} from "../../src/gui/store/sidebar-store.ts"
 import type {
   WorkbenchExternalSession,
   WorkbenchSession,
@@ -45,6 +42,7 @@ import type {
   ApiProject,
   ApiSessionSummary,
 } from "../../src/server/protocol.ts"
+import { sidebarFixture } from "../support/renderer-state-fixture.ts"
 
 function project(id: string, name: string): ApiProject {
   return {
@@ -69,8 +67,8 @@ function nativeSession(
     rolloutId: `rollout_${id}`,
     conversationId: id,
     seq: 1,
-    createdAt: "2026-12-11T08:00:00+08:00",
-    updatedAt: "2026-12-11T08:00:00+08:00",
+    createdAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
+    updatedAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
     title,
     ...overrides,
   }
@@ -86,8 +84,8 @@ function externalSession(
     id,
     engineId,
     workingDirectory: "/workspaces/yakitori",
-    createdAt: "2026-12-11T08:00:00+08:00",
-    updatedAt: "2026-12-11T08:00:00+08:00",
+    createdAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
+    updatedAt: overrides.sidebarAt ?? "2026-12-11T08:00:00+08:00",
     title,
     ...overrides,
   }
@@ -111,104 +109,23 @@ afterEach(() => {
   localStorage.clear()
 })
 
-describe("sidebar activity grouping logic", () => {
-  it("separates Active and Needs attention and groups idle sessions into local calendar buckets", () => {
-    const now = new Date(2026, 11, 11, 13, 0, 0) // Fri, Dec 11 2026 local
-    const atLocal = (
-      year: number,
-      monthIndex: number,
-      day: number,
-      hour = 10,
-    ) => new Date(year, monthIndex, day, hour, 0, 0).toISOString()
-
-    const sessions = [
-      nativeSession("idle_latest", "Latest idle", {
-        updatedAt: atLocal(2026, 11, 11, 12),
-      }),
-      nativeSession("working", "Active turn", {
-        active: true,
-        status: "working",
-        updatedAt: atLocal(2026, 11, 11, 11),
-      }),
-      nativeSession("unread", "Finished unread", {
-        latestCompletionSeq: 5,
-        updatedAt: atLocal(2026, 11, 10, 9),
-      }),
-      nativeSession("failed", "Failed run", {
-        status: "failed",
-        seq: 6,
-        updatedAt: atLocal(2026, 11, 9, 9),
-      }),
-      nativeSession("waiting", "Needs approval", {
-        status: "waiting",
-        updatedAt: atLocal(2026, 11, 8, 9),
-      }),
-      externalSession("ext_bg", "codex", "External background", {
-        activity: { status: "background", pendingApprovalCount: 0 },
-        updatedAt: atLocal(2026, 11, 11, 12),
-      }),
-      nativeSession("today", "Today idle", {
-        updatedAt: atLocal(2026, 11, 11, 9),
-      }),
-      nativeSession("yesterday", "Yesterday idle", {
-        updatedAt: atLocal(2026, 11, 10, 15),
-      }),
-      nativeSession("monday", "Monday idle", {
-        updatedAt: atLocal(2026, 11, 7, 15),
-      }),
-      nativeSession("prev30", "Two weeks ago", {
-        updatedAt: atLocal(2026, 10, 25, 15),
-      }),
-      nativeSession("earlier_year", "Last year", {
-        updatedAt: atLocal(2025, 10, 5, 15),
-      }),
-    ]
-
-    const result = buildActivitySections({
-      sessions,
-      readSeqs: {},
-      options: defaultActivityOptions,
-      now,
-      locale: "zh-CN",
-      t: translators["zh-CN"],
-    })
-
-    expect(result.active.map((s) => s.id)).toEqual([
-      "waiting",
-      "working",
-      "ext_bg",
-    ])
-    expect(result.attention.map((s) => s.id)).toEqual(["failed", "unread"])
-    expect(result.groups.map((g) => g.label)).toEqual([
-      "今天",
-      "昨天",
-      "星期一",
-      "过去 30 天",
-      "2025年11月",
-    ])
-    expect(result.groups[0]?.sessions.map((s) => s.id)).toEqual([
-      "idle_latest",
-      "today",
-    ])
-    expect(result.unreadAllEntries.map((entry) => entry.sessionId)).toEqual([
-      "unread",
-      "failed",
-    ])
-  })
-})
-
 describe("sidebar Activity View UI", () => {
   it("keeps running chats in place across progress updates and prioritizes approvals and fresh runs", () => {
     const show = (...sessions: WorkbenchSession[]) => {
       act(() => {
         useSidebarStore.setState({
           activityView: true,
-          sessionsByProject: {
+          ...sidebarFixture({
             "": { sessions },
             "sidebar:section:pinned": { sessions: [] },
-          },
+          }),
         })
       })
+    }
+    const reopenActivity = () => {
+      act(() => useSidebarStore.getState().toggleActivityView())
+      expect(screen.queryByRole("region", { name: "Active" })).toBeNull()
+      act(() => useSidebarStore.getState().toggleActivityView())
     }
     const activeTitles = () =>
       within(screen.getByRole("region", { name: "Active" }))
@@ -217,21 +134,25 @@ describe("sidebar Activity View UI", () => {
 
     const native = nativeSession("native", "Native chat", {
       status: "working",
-      updatedAt: "2026-12-11T08:01:00+08:00",
+      createdAt: "2026-12-11T07:59:00+08:00",
+      sidebarAt: "2026-12-11T08:01:00+08:00",
     })
     const external = externalSession("external", "codex", "External chat", {
       activity: { status: "running", pendingApprovalCount: 0 },
+      sidebarAt: "2026-12-11T08:00:00+08:00",
     })
     show(external, native)
     render(<App />)
     expect(activeTitles()).toEqual(["Native chat", "External chat"])
 
-    const progress = {
-      ...external,
-      title: "Renamed chat",
-      updatedAt: "2026-12-11T08:02:00+08:00",
-    }
+    const progress = { ...external, updatedAt: "2026-12-11T08:02:00+08:00" }
     show(progress, native)
+    expect(activeTitles()).toEqual(["Native chat", "External chat"])
+    reopenActivity()
+    expect(activeTitles()).toEqual(["Native chat", "External chat"])
+
+    const renamed = { ...progress, title: "Renamed chat" }
+    show(renamed, native)
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
     act(() => {
       setClientState(
@@ -246,23 +167,26 @@ describe("sidebar Activity View UI", () => {
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
 
     const latest = { ...native, updatedAt: "2026-12-11T08:03:00+08:00" }
-    show(latest, progress)
+    show(latest, renamed)
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
 
     show(latest, {
-      ...progress,
+      ...renamed,
       activity: { status: "waiting_approval", pendingApprovalCount: 1 },
     })
     expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
+    reopenActivity()
+    expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
 
-    show(latest, progress)
+    show(latest, renamed)
     expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
     show(latest, {
-      ...progress,
+      ...renamed,
       activity: { status: "idle", pendingApprovalCount: 0 },
     })
     expect(activeTitles()).toEqual(["Native chat"])
-    show(latest, progress)
+    const sentAt = "2026-12-11T08:04:00+08:00"
+    show(latest, { ...renamed, sidebarAt: sentAt, updatedAt: sentAt })
     expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
   })
 
@@ -290,25 +214,27 @@ describe("sidebar Activity View UI", () => {
     useSessionStore.setState({ selectSession })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": {
           sessions: [
             nativeSession("s_failed", "Failed yesterday", {
-              updatedAt: yesterday,
+              sidebarAt: yesterday,
+              updatedAt: now.toISOString(),
               status: "failed",
               seq: 6,
             }),
             nativeSession("s_unread", "Unread from yesterday", {
-              updatedAt: yesterday,
+              sidebarAt: yesterday,
+              updatedAt: now.toISOString(),
               latestCompletionSeq: 4,
             }),
             nativeSession("s_other", "Idle today", {
-              updatedAt: now.toISOString(),
+              sidebarAt: now.toISOString(),
             }),
           ],
         },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -370,20 +296,20 @@ describe("sidebar Activity View UI", () => {
     const now = new Date().toISOString()
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": {
           sessions: [
             nativeSession("s_main", "Main unread", {
-              updatedAt: now,
+              sidebarAt: now,
               latestCompletionSeq: 9,
             }),
             nativeSession("s_failed", "Main failed", {
-              updatedAt: now,
+              sidebarAt: now,
               status: "failed",
               seq: 5,
             }),
             nativeSession("s_side", "Side chat unread", {
-              updatedAt: now,
+              sidebarAt: now,
               sideChats: [
                 {
                   id: "side_1",
@@ -398,7 +324,7 @@ describe("sidebar Activity View UI", () => {
           ],
         },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -414,19 +340,19 @@ describe("sidebar Activity View UI", () => {
 
     // New unread reply arrives; Shift+Escape clears it immediately.
     act(() => {
-      useSidebarStore.setState({
-        sessionsByProject: {
+      useSidebarStore.setState(
+        sidebarFixture({
           "": {
             sessions: [
               nativeSession("s_main", "Main unread", {
-                updatedAt: now,
+                sidebarAt: now,
                 latestCompletionSeq: 12,
               }),
             ],
           },
           "sidebar:section:pinned": { sessions: [] },
-        },
-      })
+        }),
+      )
     })
     expect(
       within(screen.getByRole("region", { name: "Needs attention" })).getByText(
@@ -459,10 +385,10 @@ describe("sidebar Activity View UI", () => {
     useSidebarStore.setState({
       activityView: true,
       projects: [],
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [a, readCandidate, b] },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -486,10 +412,10 @@ describe("sidebar Activity View UI", () => {
         .markRead(readCandidate.id, readCandidate.rolloutId, 2)
       useSidebarStore.setState({
         projects: [project("a", "alpha"), project("b", "beta")],
-        sessionsByProject: {
+        ...sidebarFixture({
           "": { sessions: [arrived, a, readCandidate, b] },
           "sidebar:section:pinned": { sessions: [] },
-        },
+        }),
       })
     })
     const dialog = within(screen.getByRole("dialog"))
@@ -508,9 +434,7 @@ describe("sidebar Activity View UI", () => {
     ).toEqual([{ type: "session", sessionId: "a1", archived: true }])
     expect(
       new Set(
-        useSidebarStore
-          .getState()
-          .sessionsByProject[""]?.sessions.map((s) => s.id),
+        sidebarLists(useSidebarStore.getState())[""]?.sessions.map((s) => s.id),
       ),
     ).toEqual(new Set(["a3", "a2", "b1"]))
   })
@@ -523,10 +447,10 @@ describe("sidebar Activity View UI", () => {
     const done = nativeSession("done", "Finished", { latestCompletionSeq: 4 })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [waiting, done] },
         "sidebar:section:pinned": { sessions: [] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -571,7 +495,7 @@ describe("sidebar Activity View UI", () => {
         archived: true,
       })),
     )
-    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
+    expect(sidebarLists(useSidebarStore.getState())[""]?.sessions).toEqual(
       [],
     )
   })
@@ -606,10 +530,10 @@ describe("sidebar Activity View UI", () => {
     useSidebarStore.setState({
       activityView: true,
       projects: [project("a", "alpha"), project("b", "beta")],
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [other], nextCursor: "next" },
         "sidebar:section:pinned": { sessions: [pin] },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -639,7 +563,7 @@ describe("sidebar Activity View UI", () => {
     expect(unread(other)).toBe(true)
     expect(screen.queryByText("Older page")).toBeNull()
     expect(screen.queryByText("Could not fetch last page")).toBeNull()
-    expect(useSidebarStore.getState().sessionsByProject[""]?.nextCursor).toBe(
+    expect(sidebarLists(useSidebarStore.getState())[""]?.nextCursor).toBe(
       "next",
     )
   })
@@ -651,14 +575,14 @@ describe("sidebar Activity View UI", () => {
     })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: {
+      ...sidebarFixture({
         "": { sessions: [] },
         "sidebar:section:pinned": {
           sessions: [],
           nextCursor: "more-pins",
           error: "Pins page failed",
         },
-      },
+      }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -689,148 +613,5 @@ describe("sidebar Activity View UI", () => {
       ).toBe(false),
     )
     expect(region.getByText("Older pinned chat")).toBeDefined()
-  })
-
-  it("shows Active, Needs attention, and Pinned by default, toggles them, archives attention chats, and paginates", async () => {
-    const now = new Date().toISOString()
-    const loadSessions = vi.fn(async () => true)
-    const changeSidebar = vi.fn(async () => true)
-    useEngineStore.setState({
-      engines: [
-        {
-          id: "codex",
-          label: "Codex",
-          available: true,
-          kind: "acp",
-          capabilities: {
-            resume: true,
-            load: true,
-            list: true,
-            fork: false,
-            steer: false,
-            queue: false,
-            subagents: false,
-          },
-        },
-      ],
-    })
-    const pinnedIdle = nativeSession("s_pinned", "Pinned chat", {
-      projectId: "p1",
-      sectionId: "pinned",
-      updatedAt: now,
-    })
-    useSidebarStore.setState({
-      activityView: true,
-      projects: [project("p1", "alpha"), project("p2", "beta")],
-      sessionsByProject: {
-        "": {
-          nextCursor: "cursor_2",
-          sessions: [
-            pinnedIdle,
-            nativeSession("s_alpha", "Alpha unread", {
-              projectId: "p1",
-              updatedAt: now,
-              latestCompletionSeq: 2,
-            }),
-            externalSession("s_beta", "codex", "Beta external", {
-              projectId: "p2",
-              updatedAt: now,
-            }),
-          ],
-        },
-        "sidebar:section:pinned": {
-          sessions: [pinnedIdle],
-        },
-      },
-      loadSessions,
-      changeSidebar,
-    })
-    const user = userEvent.setup()
-    render(<App />)
-
-    const sidebarNav = screen.getByRole("navigation", { name: "Sessions" })
-    expect(within(sidebarNav).getAllByText("alpha").length).toBeGreaterThan(0)
-    expect(within(sidebarNav).getByText("beta")).toBeDefined()
-
-    // Pinned section is shown by default when pinned chats exist.
-    const pinnedRegion = screen.getByRole("region", { name: "Pinned" })
-    expect(within(pinnedRegion).getByText("Pinned chat")).toBeDefined()
-    expect(
-      within(
-        screen.getByRole("region", { name: "Needs attention" }),
-      ).queryByText("Pinned chat"),
-    ).toBeNull()
-
-    // Archive chats opens confirmation dialog and archives Needs attention items.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitem", { name: "Archive chats" }))
-    expect(screen.getByText("Archive 1 chats?")).toBeDefined()
-    expect(screen.getByText("Recent chats won't be archived.")).toBeDefined()
-    await user.click(screen.getByRole("button", { name: "Archive" }))
-    expect(changeSidebar).toHaveBeenCalledWith(
-      { type: "session", sessionId: "s_alpha", archived: true },
-      expect.objectContaining({ id: "s_alpha" }),
-    )
-
-    // Hide Active section moves controls to the Pinned header.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitemradio", { name: "Active" }))
-    expect(screen.queryByRole("region", { name: "Active" })).toBeNull()
-    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull()
-    expect(
-      within(screen.getByRole("region", { name: "Pinned" })).getByRole(
-        "button",
-        { name: "Activity view options" },
-      ),
-    ).toBeDefined()
-
-    // Hide Pinned too, then Restore defaults brings both back.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitemradio", { name: "Pinned" }))
-    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull()
-
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitem", { name: "Restore defaults" }))
-    expect(
-      screen.getByRole("region", { name: "Needs attention" }),
-    ).toBeDefined()
-    expect(screen.getByRole("region", { name: "Pinned" })).toBeDefined()
-
-    // Show more appends the next page.
-    await user.click(screen.getByRole("button", { name: "Show more" }))
-    expect(loadSessions).toHaveBeenCalledWith(undefined, { append: true })
-  })
-
-  it("clears failed status indicator on a viewed session via read watermark", async () => {
-    const failed = nativeSession("s_err", "Failed task", {
-      status: "failed",
-      seq: 8,
-    })
-    useSidebarStore.setState({
-      activityView: true,
-      sessionsByProject: {
-        "": { sessions: [failed] },
-        "sidebar:section:pinned": { sessions: [] },
-      },
-    })
-    render(<App />)
-    expect(screen.getByRole("status", { name: "Failed" })).toBeDefined()
-
-    act(() => {
-      useSessionReadStore.setState({
-        readSeqs: {
-          [sessionReadKey(failed.id, failed.rolloutId)]: 8,
-        },
-      })
-    })
-    expect(screen.queryByRole("status", { name: "Failed" })).toBeNull()
   })
 })

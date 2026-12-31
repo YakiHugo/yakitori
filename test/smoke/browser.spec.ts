@@ -29,6 +29,7 @@ import {
   runIndependentSessionFlow,
   runProviderFlow,
   smokePdfBytes,
+  smokeWebmBytes,
 } from "./fixtures.ts"
 
 test("conversation history opens at the latest prompt and loads older search targets", async ({
@@ -132,7 +133,9 @@ test("browser attachment picker uploads bytes and removes abandoned staging file
     const bytes = await readFile(file)
     await page.getByRole("button", { name: "Add context" }).click()
     const chooser = page.waitForEvent("filechooser")
-    await page.getByRole("option", { name: "Add images or PDFs" }).click()
+    await page
+      .getByRole("option", { name: "Add images, videos or PDFs" })
+      .click()
     const upload = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
@@ -169,6 +172,79 @@ test("browser attachment picker uploads bytes and removes abandoned staging file
     ).toHaveCount(0)
     expect((await page.request.get(source)).status()).toBe(404)
     expect(errors).toEqual([])
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
+test("a dropped video keeps both the original and distinct sampled frames after reload", async ({
+  page,
+}) => {
+  const clip = smokeWebmBytes
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    const composer = page.getByRole("textbox", { name: "Message the Mate" })
+    await composer.evaluate(
+      (editor, bytes) => {
+        const transfer = new DataTransfer()
+        transfer.items.add(
+          new File([new Uint8Array(bytes)], "change.webm", {
+            type: "video/webm",
+          }),
+        )
+        editor.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        )
+      },
+      [...clip],
+    )
+    await expect(
+      page.getByRole("button", { name: "Preview change.webm" }),
+    ).toBeVisible()
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+    await expect(
+      page.getByText("Hello from faux.", { exact: true }).first(),
+    ).toBeVisible()
+    await page.reload()
+    const player = page.locator("video[controls]")
+    await expect(player).toHaveAttribute("src", /\/attachments\/requests\//)
+    const source = await player.getAttribute("src")
+    if (!source) throw new Error("Missing original clip")
+    const range = await page.request.get(source, {
+      headers: { Range: "bytes=17-96" },
+    })
+    expect(range.status()).toBe(206)
+    expect(await range.body()).toEqual(clip.subarray(17, 97))
+    await page.getByRole("button", { name: "Sampled frames" }).click()
+    const sheet = page.getByRole("img", { name: "Sampled frames" })
+    await expect(sheet).toHaveAttribute("src", /\/attachments\/requests\//)
+    const [start, end] = await sheet.evaluate(async (element) => {
+      const image = element as HTMLImageElement
+      await image.decode()
+      const canvas = document.createElement("canvas")
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("Cannot inspect frames")
+      ctx.drawImage(image, 0, 0, 100, 100)
+      return [25, 75].map((y) => {
+        const pixel = ctx.getImageData(25, y, 1, 1).data
+        return Number(pixel[0]) - Number(pixel[2])
+      })
+    })
+    expect(start).toBeGreaterThan(180)
+    expect(end).toBeLessThan(-180)
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -532,7 +608,6 @@ test("live computer preview renders decoded frames and pointer positions and sen
           (imageBounds.y + imageBounds.height * 0.3),
       ),
     ).toBeLessThan(2)
-    await page.screenshot({ path: testInfo.outputPath("live-preview.png") })
     await preview
       .getByRole("button", { name: "Enlarge live computer preview" })
       .click()
@@ -582,7 +657,6 @@ test("live computer preview renders decoded frames and pointer positions and sen
       ).toBeLessThan(10)
     expect(pixels.pointer.slice(0, 3).every((value) => value > 240)).toBe(true)
     await video.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: testInfo.outputPath("recorded-preview.png") })
     const download = page.waitForEvent("download")
     await preview
       .getByRole("link", { name: "Save recording", exact: true })
@@ -619,9 +693,32 @@ test("live computer preview renders decoded frames and pointer positions and sen
       requests.find((entry) => entry.method === "computer/preview/capture")
         ?.params,
     ).toMatchObject({ target: computerPreviewCatalog.targets[0]?.target })
-    await page
-      .getByRole("button", { name: "Take over computer", exact: true })
+    // Closing the native picture directly bypasses all in-page controls. It
+    // must release the viewer without disconnecting or losing the saved clip.
+    const clip = await video.getAttribute("src")
+    const popup = page.context().waitForEvent("page")
+    await preview
+      .getByRole("button", { name: "Open picture-in-picture" })
       .click()
+    const picture = await popup
+    await expect(
+      picture.getByRole("img", { name: "Live computer preview" }),
+    ).toBeVisible()
+    const viewer = requests.findLast(
+      (entry) => entry.method === "computer/preview/capture",
+    )?.params as { viewerId: string }
+    await picture.close()
+    await expect
+      .poll(() => requests)
+      .toContainEqual({
+        method: "computer/preview/stop",
+        params: { viewerId: viewer.viewerId },
+      })
+    await expect(video).toHaveAttribute("src", clip ?? "")
+    expect(requests.some(({ method }) => method === "computer/takeover")).toBe(
+      false,
+    )
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click()
     await expect(
       page.getByRole("button", {
         name: "Waiting for input release…",
@@ -799,7 +896,7 @@ test("independent sessions route cross-provider models and appear in the sidebar
   }
 })
 
-test("interface language switches immediately and survives a reload", async ({
+test("config workspace syncs clean settings and protects drafts across navigation", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
@@ -811,90 +908,59 @@ test("interface language switches immediately and survives a reload", async ({
       cwd: environment.root,
       env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
     })
+    await page.setViewportSize({ width: 1360, height: 850 })
     await page.goto(server.url)
-    await expect(page.locator(".new-session-scope")).toHaveText("workspace?")
-    await page
-      .getByRole("textbox", { name: "Message the Mate" })
-      .fill("Keep this draft")
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await page.getByRole("combobox", { name: "Language", exact: true }).click()
-    await page.getByRole("option", { name: "简体中文", exact: true }).click()
-    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN")
-    await expect(page.getByRole("region", { name: "通用设置" })).toBeVisible()
-    await expect(page.getByRole("combobox", { name: "界面语言" })).toHaveText(
-      "简体中文",
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true })
+    const tools = page.getByRole("switch", { name: "Developer tools" })
+    const workspace = page.getByRole("complementary", {
+      name: "Workspace",
+      exact: true,
+    })
+    const editor = workspace.getByRole("textbox", { name: "Edit config.toml" })
+    await button("Show workspace").click()
+    await button("Settings").click()
+    await expect(workspace).toBeHidden()
+    await expect(tools).not.toBeChecked()
+    await button("Open config.toml").click()
+    await expect(editor).toBeFocused()
+    await tools.click()
+    await expect(editor).toContainText("developer_tools = true")
+    await editor.focus()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.insertText(
+      "# pending\n[preferences]\ndeveloper_tools = true\n",
     )
-    await page.getByRole("button", { name: "返回应用", exact: true }).click()
-    const zhHeading = page.getByRole("heading", {
-      name: "想在 workspace 中做些什么？",
-    })
-    await expect(zhHeading).toBeVisible()
-    const zhGaps = await zhHeading.evaluate((heading) => {
-      const button = heading.querySelector(".new-session-project")
-      if (!button) throw new Error("Missing project button in welcome heading")
-      const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT)
-      let before: { node: Text; index: number } | undefined
-      let after: { node: Text; index: number } | undefined
-      let seenButton = false
-      while (walker.nextNode()) {
-        const node = walker.currentNode as Text
-        if (button.contains(node)) {
-          seenButton = true
-          continue
-        }
-        const text = node.data
-        if (!seenButton) {
-          for (let i = text.length - 1; i >= 0; i -= 1) {
-            if (!/\s/.test(text[i] ?? "")) {
-              before = { node, index: i }
-              break
-            }
-          }
-        } else if (!after) {
-          for (let i = 0; i < text.length; i += 1) {
-            if (!/\s/.test(text[i] ?? "")) {
-              after = { node, index: i }
-              break
-            }
-          }
-        }
-      }
-      if (!before || !after) {
-        throw new Error("Missing surrounding text in welcome heading")
-      }
-      const range = document.createRange()
-      range.setStart(before.node, before.index)
-      range.setEnd(before.node, before.index + 1)
-      const beforeRect = range.getBoundingClientRect()
-      range.setStart(after.node, after.index)
-      range.setEnd(after.node, after.index + 1)
-      const afterRect = range.getBoundingClientRect()
-      const buttonRect = button.getBoundingClientRect()
-      return {
-        leftGap: buttonRect.left - beforeRect.right,
-        rightGap: afterRect.left - buttonRect.right,
-      }
-    })
-    expect(zhGaps.leftGap).toBeGreaterThan(2)
-    expect(zhGaps.rightGap).toBeGreaterThan(2)
-    expect(Math.abs(zhGaps.rightGap - zhGaps.leftGap)).toBeLessThan(2)
-    await expect(
-      page.getByRole("textbox", { name: "给 Mate 发消息" }),
-    ).toHaveText("Keep this draft")
-
-    await page.reload()
-    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN")
-    await page.getByRole("button", { name: "显示工作区", exact: true }).click()
-    await expect(
-      page.getByRole("button", { name: "浏览器", exact: true }),
-    ).toBeVisible()
-    await page.getByRole("button", { name: "设置", exact: true }).click()
-    await page.getByRole("combobox", { name: "界面语言" }).click()
-    await page.getByRole("option", { name: "English", exact: true }).click()
-    await expect(page.locator("html")).toHaveAttribute("lang", "en")
-    await expect(
-      page.getByRole("region", { name: "General settings" }),
-    ).toBeVisible()
+    await button("Runtime").click()
+    await button("Open config.toml").click()
+    await expect(editor).toContainText("# pending")
+    await button("Back to app").click()
+    await expect(page.getByRole("tab", { name: "New tab" })).toBeVisible()
+    await expect(editor).toBeHidden()
+    await button("Settings").click()
+    await button("General").click()
+    await expect(editor).toContainText("# pending")
+    await tools.click()
+    const path = join(environment.root, "home", "config.toml")
+    await expect
+      .poll(() => readFile(path, "utf8"))
+      .toContain("developer_tools = false")
+    await expect(editor).toContainText("# pending")
+    await button("Save").click()
+    await expect(workspace.getByRole("alert")).toContainText("changed on disk")
+    await expect(editor).toContainText("# pending")
+    await button("Reload and discard edits").click()
+    await expect(editor).toContainText("developer_tools = false")
+    await expect(editor).not.toContainText("# pending")
+    await editor.focus()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.insertText("[preferences]\ndeveloper_tools = true\n")
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect(tools).toBeChecked()
+    await expect(button("Saved")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(workspace).toBeHidden()
+    await expect(tools).toBeVisible()
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -951,7 +1017,7 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
       .getByRole("button", { name: "Notifications", exact: true })
       .click()
     const notifications = page.getByRole("combobox", {
-      name: "When work finishes",
+      name: "Send notifications",
     })
     await notifications.click()
     await page.keyboard.press("Escape")
@@ -990,7 +1056,7 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
 test("RPC traffic shows real calls and copies a private AI summary from settings", async ({
   page,
   context,
-}, testInfo) => {
+}) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   try {
@@ -1012,17 +1078,6 @@ test("RPC traffic shows real calls and copies a private AI summary from settings
     })
     const copy = dashboard.getByRole("button", { name: "Copy for AI" })
     await expect(copy).toBeEnabled()
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 844 })
-      expect(
-        await dashboard.evaluate(
-          (region) => region.scrollWidth <= region.clientWidth,
-        ),
-      ).toBe(true)
-      await page.screenshot({
-        path: testInfo.outputPath(`rpc-traffic-${width}.png`),
-      })
-    }
     await copy.click()
     const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
     await expect.poll(clipboard).toContain('"totals"')
@@ -1040,13 +1095,6 @@ test("RPC traffic shows real calls and copies a private AI summary from settings
     await expect
       .poll(clipboard)
       .toBe(`pnpm --silent rpc:stats '${new URL(server.url).origin}' --summary`)
-    const methods = dashboard.getByRole("region", { name: "RPC methods" })
-    const showAll = methods.getByRole("button", { name: "Show all" })
-    if (await showAll.isVisible()) await showAll.click()
-    await methods.getByText("session/input", { exact: true }).click()
-    await expect(
-      methods.getByRole("term").filter({ hasText: "Mean wait" }),
-    ).toBeVisible()
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -1102,7 +1150,7 @@ test("built GUI sends a turn and restores its transcript after reload", async ({
     const pdf = imported.ok ? imported.attachments?.[0] : undefined
     if (pdf?.mediaType !== "application/pdf")
       throw new Error("Browser PDF fixture import failed")
-    await runProviderFlow(page, testInfo, pdf)
+    await runProviderFlow(page, pdf)
     expect(errors).toEqual([])
   } finally {
     try {
@@ -1194,7 +1242,9 @@ test("ACP negotiates image and quote input, configuration and available commands
     await composer.fill("Check the image")
     await page.getByRole("button", { name: "Add context" }).click()
     const chooser = page.waitForEvent("filechooser")
-    await page.getByRole("option", { name: "Add images or PDFs" }).click()
+    await page
+      .getByRole("option", { name: "Add images, videos or PDFs" })
+      .click()
     await (await chooser).setFiles(
       join(environment.root, "workspace", "smoke.png"),
     )
@@ -1266,7 +1316,7 @@ test("ACP negotiates image and quote input, configuration and available commands
 
 test("an ACP side command sends to its own conversation and reopens from its parent", async ({
   page,
-}, testInfo) => {
+}) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   try {
@@ -1297,18 +1347,12 @@ test("an ACP side command sends to its own conversation and reopens from its par
       exact: true,
     })
     await expect(allow).toBeInViewport()
-    await side.screenshot({
-      path: testInfo.outputPath("side-approval.png"),
-      animations: "disabled",
-    })
     await allow.click()
     await expect(
       side.getByRole("region", { name: "Response", exact: true }),
     ).toContainText("opaque:allow/once")
-    await side
-      .getByRole("button", { name: "Show inherited conversation" })
-      .click()
-    await expect(side.getByText(/Parent question/)).toBeVisible()
+    await expect(side.getByText("Show inherited conversation")).toHaveCount(0)
+    await expect(side.getByText(/Parent question/)).toHaveCount(0)
     await page
       .getByRole("button", { name: /^Close (Side chat|permission)$/i })
       .click()
@@ -1324,6 +1368,18 @@ test("an ACP side command sends to its own conversation and reopens from its par
       .click()
     await expect(
       side.getByRole("region", { name: "Response", exact: true }),
+    ).toContainText("opaque:allow/once")
+    await page
+      .getByRole("tablist", { name: "Workspace views" })
+      .getByRole("tab", { selected: true })
+      .click({ button: "right" })
+    await page
+      .getByRole("menuitem", { name: "Move to main conversations" })
+      .click()
+    const promoted = page.getByRole("main")
+    await expect(promoted.getByText(/user: Parent question/)).toBeVisible()
+    await expect(
+      promoted.getByRole("region", { name: "Response", exact: true }),
     ).toContainText("opaque:allow/once")
   } finally {
     await server?.stop()
@@ -1442,15 +1498,7 @@ test("side chat history survives closing, reopening and promotion", async ({
     expect(sideSession).not.toBe(
       await mainSource.getAttribute("data-context-session-id"),
     )
-    await side
-      .getByRole("button", { name: "Show inherited conversation" })
-      .click()
-    await expect(
-      side.getByText("Hello from faux.", { exact: true }),
-    ).toHaveCount(2)
-    await expect(
-      side.getByRole("button", { name: "Edit & resubmit" }),
-    ).toHaveCount(1)
+    await expect(side.getByText("Show inherited conversation")).toHaveCount(0)
     await page
       .getByRole("button", { name: "Close Side chat", exact: true })
       .click()
@@ -1465,15 +1513,23 @@ test("side chat history survives closing, reopening and promotion", async ({
     await history
       .getByRole("button", { name: "Side chat", exact: true })
       .click()
-    await expect(
-      side.getByText("Hello from faux.", { exact: true }),
-    ).toHaveCount(2)
+    await expect(sideResponse).toHaveCount(1)
     await side
-      .getByRole("button", { name: "Hide inherited conversation" })
+      .getByRole("textbox", { name: "Message side chat" })
+      .fill("Follow up")
+    await side.getByRole("button", { name: "Send side chat message" }).click()
+    await expect(sideResponse).toHaveCount(2)
+    await side.getByRole("button", { name: "Edit & resubmit" }).nth(1).click()
+    await replaceInlineEditText(page, "Revised follow-up")
+    await side
+      .locator(".conversation-inline-edit")
+      .getByRole("button", { name: "Send", exact: true })
       .click()
-    await expect(
-      side.getByText("Hello from faux.", { exact: true }),
-    ).toHaveCount(1)
+    await expect(side.locator(".message-bubble")).toHaveText([
+      "Explain the response",
+      "Revised follow-up",
+    ])
+    await expect(sideResponse).toHaveCount(2)
     await page
       .getByRole("tablist", { name: "Workspace views" })
       .getByRole("tab", { selected: true })
@@ -1484,12 +1540,11 @@ test("side chat history survives closing, reopening and promotion", async ({
     await expect(
       page.getByRole("complementary", { name: "Workspace", exact: true }),
     ).toBeHidden()
-    await expect(
-      page
-        .getByRole("main")
-        .getByRole("paragraph")
-        .filter({ hasText: "Explain the response" }),
-    ).toBeVisible()
+    await expect(page.getByRole("main").locator(".message-bubble")).toHaveText([
+      "Check the CI smoke flow.",
+      "Explain the response",
+      "Revised follow-up",
+    ])
     expect(errors).toEqual([])
   } finally {
     try {

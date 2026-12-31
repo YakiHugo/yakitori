@@ -117,10 +117,33 @@ export type ModelContextSettings = Readonly<{
   compactionHash?: string
 }>
 
+// Milestones are monotonic offsets from this attempt's start. retryWaitMs
+// precedes the attempt, retryDelayMs is the proposed wait after a failure.
+export type ModelAttemptTiming = Readonly<{
+  durationMs: number
+  retryWaitMs?: number
+  retryDelayMs?: number
+  requestReadyMs?: number
+  dispatchMs?: number
+  headersMs?: number
+  firstEventMs?: number
+  firstOutputMs?: number
+  terminalMs?: number
+  // A credential refresh or encoding fallback may dispatch the same body
+  // more than once. sentBytes counts all bodies handed to the transport.
+  sendCount?: number
+  requestBytes?: number
+  sentBytes?: number
+  compressionMs?: number
+  requestedServiceTier?: string
+  responseServiceTier?: string
+}>
+
 export type ModelAttemptRecord = Readonly<{
   origin: ModelResponseOrigin
   wireApi: string
   outcome: "completed" | "failed" | "retry" | "cancelled"
+  timing?: ModelAttemptTiming
   providerResponseId?: string
   providerRequestId?: string
   responseMetadata?: ModelNativeItem
@@ -205,6 +228,7 @@ export type RolloutItem =
       readonly type: "turn_completed"
       readonly turnId: string
       readonly outcome: "completed" | "failed" | "interrupted"
+      readonly interruptionReason?: string
       readonly completion?: TurnCompletion
       /** Start of the last model stream invoked during this Turn, when known. */
       readonly lastRequestStartedAt?: string
@@ -277,6 +301,8 @@ export type ThreadSummary = ThreadMetadata &
   }>
 
 export type ThreadStatusProjection = Readonly<{
+  // Latest user submission in this thread, or its creation time.
+  sidebarAt?: string
   activeTurnId?: string
   displayCounts?: Readonly<{
     inputs: number

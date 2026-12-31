@@ -1,30 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { EngineSessionSnapshot } from "../../protocol/engine.ts"
+import type { QueuedInput } from "../../protocol/input-queue.ts"
+import type { SessionTurnSummary } from "../../protocol/session-turns.ts"
 import type { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
 import {
   appendTurnActivityPage,
-  createExecutionViewState,
-  executionEntries,
   type ExecutionViewState,
-  prependExecutionState,
   projectExecutionView,
-  reduceExecutionView,
 } from "../../shared/execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 import {
-  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
-  reduceSessionExecution,
+  readEarlierTurns,
+  readTurnActivity,
+  reduceSessionStream,
 } from "../lib/session-turn-history.ts"
 import { openEngineSessionStream } from "../store/engine-session-stream.ts"
 
 type NativeSideView = {
   session: ApiSessionDetail
-  own: ExecutionViewState
-  inherited: ExecutionViewState
+  execution: ExecutionViewState
   before: number | undefined
+}
+
+// The stored snapshot stays complete for promotion. Only page through turns
+// belonging to this pane, including when a page straddles the fork.
+function sidePage(
+  session: ApiSessionDetail,
+  turns: readonly SessionTurnSummary[],
+  before: number | undefined,
+) {
+  const boundary = session.inheritedThroughSeq ?? 0
+  return {
+    turns: turns.filter((turn) => turn.completionSeq > boundary),
+    before: before !== undefined && before > boundary ? before : undefined,
+  }
 }
 
 // Each pane subscribes to its own session. Selecting a side chat must never
@@ -33,10 +45,9 @@ export function useSideSession(
   client: AppRpcClient,
   id: string | undefined,
   engineId: string | undefined,
-  expanded: boolean,
-  revealInherited: () => void,
 ) {
   const [native, setNative] = useState<NativeSideView>()
+  const [queued, setQueued] = useState<readonly QueuedInput[]>([])
   const [externalView, setExternalView] = useState<{
     external: EngineSessionSnapshot
     engine: ReturnType<ReturnType<typeof createEngineSessionProjection>["view"]>
@@ -47,16 +58,24 @@ export function useSideSession(
   const [streamGeneration, setStreamGeneration] = useState(0)
   const currentNative = useRef(native)
   currentNative.current = native
-  const reading = useRef(false)
+  const historyReads = useRef({ loading: false })
   const streamTarget = useRef({ id, engineId, streamGeneration })
 
   useEffect(() => {
+    // A replacement snapshot may reuse the same cursor. An older page must
+    // neither block the new read nor clear its loading state when it settles.
+    const resetReads = () => {
+      historyReads.current = { loading: false }
+      setLoading(false)
+    }
+    resetReads()
     const targetChanged =
       streamTarget.current.id !== id ||
       streamTarget.current.engineId !== engineId
     streamTarget.current = { id, engineId, streamGeneration }
     if (targetChanged) {
       setNative(undefined)
+      setQueued([])
       setExternalView(undefined)
       setError(undefined)
       setHistoryRevision(0)
@@ -89,9 +108,37 @@ export function useSideSession(
         stream.close()
       }
     }
+    // Queue changes are separate from the transcript stream. A reconnect
+    // or a later dispatch can supersede an in-flight list response.
+    let queueRevision = 0
+    const refreshQueue = async () => {
+      const revision = ++queueRevision
+      try {
+        const { items } = await client.request("session/queue/list", {
+          sessionId: id,
+        })
+        if (current && revision === queueRevision) setQueued(items)
+      } catch (cause) {
+        if (revision === queueRevision) fail(cause)
+      }
+    }
+    const unsubscribe = client.subscribeToQueueChanges((changed) => {
+      if (changed === id) void refreshQueue()
+    })
+    const updateView = (action: Parameters<typeof reduceSessionStream>[2]) => {
+      if (!current) return
+      setNative(
+        (state) =>
+          state && {
+            ...state,
+            ...reduceSessionStream(state.session, state.execution, action),
+          },
+      )
+    }
     const stream = client.openSessionStream(id, 0, {
       onSnapshot(snapshot) {
         if (!current) return
+        resetReads()
         const session = snapshot.session
         const previousRolloutId = currentNative.current?.session.rolloutId
         if (
@@ -99,65 +146,43 @@ export function useSideSession(
           previousRolloutId !== session.rolloutId
         )
           setHistoryRevision((value) => value + 1)
-        const boundary = session.inheritedThroughSeq ?? 0
+        const page = sidePage(
+          session,
+          snapshot.completedTurns,
+          snapshot.historyBefore,
+        )
         setNative({
           session,
-          own: hydrateSessionExecution({
+          execution: hydrateSessionExecution({
             ...snapshot,
-            completedTurns: snapshot.completedTurns.filter(
-              (turn) => turn.completionSeq > boundary,
-            ),
+            completedTurns: page.turns,
           }),
-          inherited: prependSessionTurns(
-            createExecutionViewState(),
-            snapshot.completedTurns.filter(
-              (turn) => turn.completionSeq <= boundary,
-            ),
-          ),
-          before: snapshot.historyBefore,
+          before: page.before,
         })
         setError(undefined)
       },
-      onEvent(event) {
-        if (!current) return
-        setNative(
-          (state) =>
-            state && {
-              ...state,
-              session: applyDurableSessionDetail(state.session, event),
-              own: reduceSessionExecution(state.own, {
-                type: "durable",
-                event,
-              }),
-            },
-        )
-      },
-      onTransient(event) {
-        if (current)
-          setNative(
-            (state) =>
-              state && {
-                ...state,
-                own: reduceExecutionView(state.own, {
-                  type: "transient",
-                  event,
-                }),
-              },
-          )
-      },
+      onEvent: (event) => updateView({ type: "durable", event }),
+      onTransient: (event) => updateView({ type: "transient", event }),
       onHistoryReset() {
         if (!current) return
+        resetReads()
+        queueRevision++
+        setQueued([])
         setNative(undefined)
         setHistoryRevision((value) => value + 1)
       },
       onReady() {
-        if (current) setError(undefined)
+        if (!current) return
+        setError(undefined)
+        void refreshQueue()
       },
       onDisconnected: fail,
       onError: fail,
     })
     return () => {
       current = false
+      historyReads.current = { loading: false }
+      unsubscribe()
       stream.close()
     }
   }, [client, id, engineId, streamGeneration])
@@ -165,51 +190,43 @@ export function useSideSession(
   const loadEarlier = useCallback(
     async (options?: { beforePrepend(): void }) => {
       const current = currentNative.current
-      if (reading.current || !current || current.before === undefined || !id)
+      const reads = historyReads.current
+      if (reads.loading || !current || current.before === undefined || !id)
         return false
       const { before, session } = current
-      reading.current = true
+      reads.loading = true
       setLoading(true)
       try {
-        const page = await client.request("session/turns/list", {
+        const page = await readEarlierTurns(client, {
           sessionId: id,
           rolloutId: session.rolloutId,
-          view: "summary",
           before,
         })
-        if (page.view !== "summary")
-          throw new Error("Expected a session summary page.")
         if (
+          historyReads.current !== reads ||
           currentNative.current?.session.rolloutId !== session.rolloutId ||
           currentNative.current.before !== before
         )
           return false
-        const boundary = session.inheritedThroughSeq ?? 0
+        const earlier = sidePage(session, page.turns, page.historyBefore)
         options?.beforePrepend()
         setNative((state) =>
           state?.session.rolloutId === session.rolloutId &&
           state.before === before
             ? {
                 ...state,
-                before: page.nextBefore,
-                own: prependSessionTurns(
-                  state.own,
-                  page.turns.filter((turn) => turn.completionSeq > boundary),
-                ),
-                inherited: prependSessionTurns(
-                  state.inherited,
-                  page.turns.filter((turn) => turn.completionSeq <= boundary),
-                ),
+                before: earlier.before,
+                execution: prependSessionTurns(state.execution, earlier.turns),
               }
             : state,
         )
         return true
       } catch (cause) {
-        setError(String(cause))
+        if (historyReads.current === reads) setError(String(cause))
         return false
       } finally {
-        reading.current = false
-        setLoading(false)
+        reads.loading = false
+        if (historyReads.current === reads) setLoading(false)
       }
     },
     [client, id],
@@ -217,25 +234,25 @@ export function useSideSession(
 
   const loadTurnActivity = async (turnId: string) => {
     if (!id || !native) return
-    const target =
-      turnId in native.own.deferredTurnActivity ? "own" : "inherited"
-    const before = native[target].deferredTurnActivity[turnId]
+    const before = native.execution.deferredTurnActivity[turnId]
     if (before === undefined || before === "loaded") return
     const { rolloutId } = native.session
+    const reads = historyReads.current
     try {
-      const page = await client.request("session/turn/activity", {
+      const page = await readTurnActivity(client, {
         sessionId: id,
         rolloutId,
         turnId,
-        ...(typeof before === "number" ? { before } : {}),
+        before,
       })
+      if (historyReads.current !== reads) return
       setNative((state) =>
         state?.session.rolloutId === rolloutId &&
-        state[target].deferredTurnActivity[turnId] === before
+        state.execution.deferredTurnActivity[turnId] === before
           ? {
               ...state,
-              [target]: appendTurnActivityPage(
-                state[target],
+              execution: appendTurnActivityPage(
+                state.execution,
                 turnId,
                 page.events,
                 page.nextBefore,
@@ -244,19 +261,11 @@ export function useSideSession(
           : state,
       )
     } catch (cause) {
-      setError(String(cause))
+      if (historyReads.current === reads) setError(String(cause))
     }
   }
 
   const { external, engine } = externalView ?? {}
-  const ownInputIds = useMemo(() => {
-    const ids = new Set<string>()
-    if (!native) return ids
-    for (const entry of executionEntries(native.own)) {
-      if (entry.kind === "user_input") ids.add(entry.inputId)
-    }
-    return ids
-  }, [native])
   const resync = useCallback(
     () => setStreamGeneration((value) => value + 1),
     [],
@@ -267,23 +276,13 @@ export function useSideSession(
   )
   const view = useMemo(
     () =>
-      native
-        ? projectExecutionView(
-            expanded
-              ? prependExecutionState(native.own, native.inherited)
-              : native.own,
-          )
-        : engine?.executionView,
-    [native, expanded, engine],
+      native ? projectExecutionView(native.execution) : engine?.executionView,
+    [native, engine],
   )
   const inheritedBoundary = native?.session.inheritedThroughSeq ?? 0
   const latestCompletionSeq = native?.session.latestCompletionSeq
   const history = native && {
-    historyBefore:
-      native.before !== undefined &&
-      (expanded || native.before > inheritedBoundary)
-        ? native.before
-        : undefined,
+    historyBefore: native.before,
     historyLoading: loading,
     loadEarlierHistory: loadEarlier,
     findHistory: {
@@ -293,9 +292,8 @@ export function useSideSession(
       completionSeq: latestCompletionSeq,
       before: native.before,
       loading,
-      onHistoricalMatch: ({ turnId }: { turnId: string }) => {
-        if (!expanded && native.inherited.turnTimings[turnId]) revealInherited()
-        else if (native.before !== undefined) void loadEarlier()
+      onHistoricalMatch: () => {
+        if (native.before !== undefined) void loadEarlier()
       },
     },
   }
@@ -305,18 +303,17 @@ export function useSideSession(
       : latestCompletionSeq
   return {
     native: native?.session,
+    queued,
     external,
     engine,
     view,
     historyRevision,
-    ownInputIds,
     resync,
     latestRolloutId,
     error,
     clearError: useCallback(() => setError(undefined), []),
     history,
     loadTurnActivity,
-    hasInheritedHistory: inheritedBoundary > 0,
     completionSeq:
       latestOutcomeSeq !== undefined && latestOutcomeSeq > inheritedBoundary
         ? latestOutcomeSeq

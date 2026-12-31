@@ -11,6 +11,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { sessionListKey } from "../../src/gui/store/sidebar-store.ts"
+import { sidebarFixture } from "../support/renderer-state-fixture.ts"
 
 beforeEach(() => useSessionStore.setState(createInitialSessionState()))
 afterEach(cleanup)
@@ -25,7 +26,7 @@ it("renames a sidebar session in place and keeps a reopened draft when an earlie
   )
   useSidebarStore.setState({
     changeSidebar,
-    sessionsByProject: {
+    ...sidebarFixture({
       [sessionListKey(undefined)]: {
         sessions: [
           {
@@ -39,7 +40,7 @@ it("renames a sidebar session in place and keeps a reopened draft when an earlie
           },
         ],
       },
-    },
+    }),
   })
   render(<SessionItems />)
   fireEvent.contextMenu(screen.getByRole("button", { name: "Original" }))

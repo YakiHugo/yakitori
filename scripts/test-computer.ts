@@ -109,6 +109,7 @@ async function waitForLaunchState(
 }
 try {
   const tools = await client.start()
+  assert.equal(client.diagnostics.protocolVersion, "2026-07-28")
   assert.deepEqual(
     tools.map((tool) => tool.name),
     ["observe", "input", "app", "internal"],
@@ -121,7 +122,7 @@ try {
   )
   const observe = tools.find((tool) => tool.name === "observe")
   assert(observe)
-  const refused = await client.bindTool(observe)({
+  const refused = await client.bindObjectTool(observe)({
     action: "clipboard",
     clipboard_action: "clear",
   })

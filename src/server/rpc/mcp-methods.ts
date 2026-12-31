@@ -13,6 +13,7 @@ export const mcpMethods: readonly RpcMethodDefinition[] = (
     "mcp/login",
     "mcp/logout",
     "mcp/reconnect",
+    "mcp/check",
     "mcp/discover",
   ] as const
 ).map((method) => ({
@@ -59,6 +60,8 @@ export const mcpMethods: readonly RpcMethodDefinition[] = (
         throw new RpcMethodError(INVALID_PARAMS, "A server name is required.")
       if (method === "mcp/discover")
         return { result: await service.discover(params.name, sessionId, root) }
+      if (method === "mcp/check")
+        return { result: await service.check(params.name, sessionId, root) }
       if (method === "mcp/login") {
         const expectedUrl =
           "expectedUrl" in params ? params.expectedUrl : undefined
@@ -75,7 +78,7 @@ export const mcpMethods: readonly RpcMethodDefinition[] = (
       }
       if (method === "mcp/logout")
         return { result: await service.logout(params.name, sessionId, root) }
-      if (root)
+      if (!sessionId)
         throw new RpcMethodError(
           INVALID_PARAMS,
           "Reconnect requires a session.",

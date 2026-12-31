@@ -37,8 +37,10 @@ import {
   needsInitialSessionPage,
   type ProjectSessionList,
   sessionListKey,
+  sidebarLists,
   sidebarSessionPageSize,
 } from "../store/sidebar-store.ts"
+import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
 import { attentionReadEntries } from "./session-status.tsx"
 import { ActivityArchiveDialog } from "./sidebar-activity-archive.tsx"
@@ -61,7 +63,7 @@ export function SidebarActivityView() {
   const engines = useEngineStore((state) => state.engines)
   const deletingIds = useSidebarStore((state) => state.deletingSessionIds)
   const projects = useSidebarStore((state) => state.projects)
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const sessionsByProject = useSidebarStore(sidebarLists)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const readSeqs = useSessionReadStore((state) => state.readSeqs)
   const markManyRead = useSessionReadStore((state) => state.markManyRead)
@@ -114,20 +116,13 @@ export function SidebarActivityView() {
     () => collectActivitySessions(sessionsByProject, deletingIds, readSeqs),
     [sessionsByProject, deletingIds, readSeqs],
   )
-  const [activePositions, setActivePositions] = useState<
-    ReadonlyMap<string, number>
-  >(() => new Map())
   const sections = buildActivitySections({
     sessions,
-    activePositions,
     readSeqs,
     options,
     locale,
     t,
   })
-  if (sections.activePositions !== activePositions) {
-    setActivePositions(sections.activePositions)
-  }
 
   const canMarkAll =
     list !== undefined &&
@@ -202,7 +197,7 @@ export function SidebarActivityView() {
 
   const externalEngines = new Map<string, string>()
   for (const engine of engines) {
-    if (engine.kind === "acp") externalEngines.set(engine.id, engine.label)
+    if (engine.kind !== "native") externalEngines.set(engine.id, engine.label)
   }
   for (const session of sessions) {
     if ("engineId" in session && !externalEngines.has(session.engineId)) {
@@ -605,9 +600,18 @@ function ActivityPageControls({
   const { t } = useTranslation()
   if (list?.loading) {
     return (
-      <p role="status" className="sidebar-activity-empty">
-        {t("Loading sessions…")}
-      </p>
+      <div role="status" className="sidebar-session-skeleton">
+        <span className="sr-only">{t("Loading sessions…")}</span>
+        <span className="sidebar-session-skeleton-row w-4/5">
+          <span ref={sweepActivityBar} className="activity-bar" />
+        </span>
+        <span className="sidebar-session-skeleton-row w-3/5">
+          <span ref={sweepActivityBar} className="activity-bar" />
+        </span>
+        <span className="sidebar-session-skeleton-row w-11/12">
+          <span ref={sweepActivityBar} className="activity-bar" />
+        </span>
+      </div>
     )
   }
   if (list?.error) {

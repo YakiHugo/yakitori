@@ -39,6 +39,8 @@ await access(join(runtimeDirectory, "read-pdf-worker.js"))
 await access(join(runtimeDirectory, "script-worker.js"))
 await access(join(runtimeDirectory, "usage-scan-worker.js"))
 await access(join(runtimeDirectory, "quickjs.wasm"))
+await access(join(runtimeDirectory, "visualization-preload.cjs"))
+await access(join(runtimeDirectory, "chart.umd.js"))
 await access(
   join(
     applicationDirectory,
@@ -104,6 +106,12 @@ if (notificationAlertStyle !== "banner") {
   throw new Error(
     `Expected packaged NSUserNotificationAlertStyle to be banner, got ${notificationAlertStyle}.`,
   )
+}
+const packagedSound = await readFile(
+  join(resourcesDirectory, "yakitori-serve.wav"),
+)
+if (!packagedSound.equals(await readFile("assets/sounds/yakitori-serve.wav"))) {
+  throw new Error("The bundled notification sound differs from the source WAV.")
 }
 
 await new Promise<void>((resolve, reject) => {

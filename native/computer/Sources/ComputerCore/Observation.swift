@@ -110,6 +110,17 @@ final class ObservationCanvas {
 
 extension Computer {
     func observe(_ input: [String: Any], readOnly: Bool = false, inputBaseline: Snapshot? = nil) async throws -> [String: Any] {
+        let sample = try await sampleObservation(input, readOnly: readOnly, inputBaseline: inputBaseline)
+        if let changes = sample.changes {
+            return ["structuredContent": sample.data, "input_changes": changes]
+        }
+        return try result(sample.data, screenshotJPEG: sample.jpeg)
+    }
+
+    // Polling and selector resolution need a fresh ticket but only the final
+    // observation needs MCP text rendering and base64 encoding.
+    func sampleObservation(_ input: [String: Any], readOnly: Bool = false, inputBaseline: Snapshot? = nil) async throws
+        -> (data: [String: Any], jpeg: Data?, changes: [String: Any]?) {
         var args = input
         if readOnly {
             let allowed: Set<String> = ["action", "mode", "scope", "pid", "window_id", "display_id", "launch_time"]
@@ -177,6 +188,11 @@ extension Computer {
             // Transient system overlays (including ScreenCaptureKit's own UI)
             // must not invalidate every display capture as they appear/disappear.
             selected = currentWindows.filter { $0.layer == 0 && $0.frame.intersects(frame) }
+        }
+        if !readOnly {
+            // A display includes unrelated apps. Wait for an addressed input
+            // before attributing any of those windows to this task.
+            try watchInput(in: request.scope == .screen ? [] : selected)
         }
         let revisions: [Int32: UInt64] = readOnly ? [:] : try Dictionary(uniqueKeysWithValues: Set(selected.map(\.pid)).map { ($0, try NativeResources.revision($0)) })
         var image: CGImage?
@@ -348,8 +364,7 @@ extension Computer {
             // references or replacing the caller's cached observation.
             data.removeValue(forKey: "snapshot_id")
             data["input_available"] = false
-            return ["structuredContent": data,
-                    "input_changes": next.changesSinceInput(inputBaseline, diff: data["diff"] as? [String: Any])]
+            return (data, nil, next.changesSinceInput(inputBaseline, diff: data["diff"] as? [String: Any]))
         }
         if readOnly {
             data.removeValue(forKey: "snapshot_id")
@@ -363,7 +378,7 @@ extension Computer {
             snapshot = next; lastObservation = next
             data["input_available"] = true
         }
-        return try result(data, screenshotJPEG: jpeg)
+        return (data, jpeg, nil)
     }
 
     func capture(_ filter: SCContentFilter, width: Int, height: Int, sourceRect: CGRect? = nil) async throws -> CGImage {
@@ -373,12 +388,27 @@ extension Computer {
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         if let sourceRect { configuration.sourceRect = sourceRect }
-        return try await nativeRequest { done in
+        return try await captureFrame { done in
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
                 if let error { done(.failure(error)) }
                 else if let image { done(.success(image)) }
                 else { done(.failure(ComputerFailure("capture_failed", "macOS returned no screenshot."))) }
             }
+        }
+    }
+
+    func captureFrame(_ start: (@escaping (Result<CGImage, Error>) -> Void) -> Void) async throws -> CGImage {
+        // A newly published window can fail stream startup. Retry only that
+        // read, using the same filter and the remainder of the original budget.
+        let deadline = ProcessInfo.processInfo.systemUptime + nativeRequestTimeout
+        do { return try await nativeRequest(start: start) }
+        catch let error as NSError where error.domain == SCStreamError.errorDomain &&
+            [SCStreamError.Code.failedToStart.rawValue, SCStreamError.Code.internalError.rawValue].contains(error.code) {
+            try Task.checkCancellation()
+            try requireUnlockedScreen(screenLocked())
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw error }
+            return try await nativeRequest(timeout: remaining, start: start)
         }
     }
 }

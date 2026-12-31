@@ -8,15 +8,20 @@ export type ConfigurationSnapshot = WireConfigurationSnapshot<UserConfiguration>
 import {
   type AgentConfiguration,
   type ApplicationConfiguration,
+  type ConfigFileSnapshot,
   type ConfigLayerSource,
   type ConfigOrigin,
   type McpSettingsEntry,
+  type WebSearchConfiguration,
+  type WebSearchProviderId,
+  webSearchProviders,
   xSearchModels,
 } from "../protocol/configuration.ts"
 import { isUsageSourceId } from "../protocol/usage.ts"
 import {
   defaultPreferences,
   isAppearance,
+  isComputerPictureSize,
   isDictationLocale,
   isNotificationMode,
   isPreferenceLanguage,
@@ -34,6 +39,7 @@ export type {
   ConfigOrigin,
 } from "../protocol/configuration.ts"
 
+import { isUtf8 } from "node:buffer"
 import { createHash, randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import {
@@ -65,11 +71,19 @@ import type {
 } from "../kernel/events.ts"
 import {
   type HookConfiguration,
+  hookDeclarationKey,
   HookEvent,
   type HookHandler,
+  hookHandlerHash,
   type HookMatcherGroup,
 } from "../runtime/extensions/hooks.ts"
+import type {
+  ExtensionHookSummary,
+  ExtensionHooksListResponse,
+  HookTrustStatus,
+} from "../protocol/extensions.ts"
 import type { McpServerConfig } from "../runtime/extensions/mcp-config.ts"
+import { ToolLimitDefaults } from "../runtime/limits.ts"
 import { MAX_TIMER_DELAY_MS } from "../runtime/models/model-request.ts"
 import type { RolloutBudgetConfig } from "../runtime/rollout-budget.ts"
 import type { SkillConfiguration } from "../runtime/extensions/skills.ts"
@@ -88,8 +102,11 @@ export type UserConfigStore = {
   read(): Promise<ApiUserModelPreference | undefined>
   readConfiguration(input?: ConfigReadInput): Promise<UserConfiguration>
   readSnapshot(input?: ConfigReadInput): Promise<ConfigurationSnapshot>
+  inspectHooks(input?: ConfigReadInput): Promise<ExtensionHooksListResponse>
+  readFile(cwd?: string): Promise<ConfigFileSnapshot>
   write(preference: ApiUserModelPreference): Promise<ApiUserModelPreference>
   writeValue(input: ConfigValueWrite): Promise<ConfigurationSnapshot>
+  writeFile(input: ConfigFileWrite): Promise<ConfigurationSnapshot>
 }
 
 export type ConfigReadInput = Readonly<{ cwd?: string; includeMcp?: boolean }>
@@ -103,6 +120,15 @@ export type ConfigValueWrite = Readonly<{
   project?: Readonly<{ expectedUserVersion: string }>
   projectRoots?: readonly string[]
 }>
+
+type ConfigFileWrite = Pick<
+  ConfigValueWrite,
+  "cwd" | "project" | "projectRoots"
+> &
+  Readonly<{
+    content: string
+    expectedVersion: string
+  }>
 
 export class ConfigVersionConflictError extends Error {
   constructor() {
@@ -182,15 +208,67 @@ export function createUserConfigStore(
         ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       })
     },
+    async inspectHooks(input = {}) {
+      return inspectConfiguredHooks(configPath, {
+        ...input,
+        ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+      })
+    },
+    async readFile(cwd) {
+      if (cwd === undefined) return readEditorFile(configPath)
+      const root = await realpath(cwd)
+      const path = await projectConfigPath(configPath, root, workspaceRoot)
+      const user = await readConfigDocument(configPath)
+      const trust = await projectTrustPaths(user?.value ?? {})
+      return {
+        ...(await readEditorFile(path)),
+        userVersion: user?.version ?? fingerprint(""),
+        readOnly: projectTrustLevel(root, trust) !== "trusted",
+      }
+    },
     write(preference) {
       return enqueueWrite(() => writePreference(configPath, preference))
     },
     writeValue(input) {
-      return enqueueWrite(() =>
-        writeConfigValue(configPath, input, workspaceRoot),
-      )
+      return enqueueWrite(() => writeConfig(configPath, input, workspaceRoot))
+    },
+    writeFile(input) {
+      return enqueueWrite(() => writeConfig(configPath, input, workspaceRoot))
     },
   }
+}
+
+async function readEditorFile(path: string): Promise<ConfigFileSnapshot> {
+  const info = await lstat(path).catch((error) => {
+    if (!isMissingFile(error)) throw error
+  })
+  if (info && (!info.isFile() || info.size > ToolLimitDefaults.fileWriteBytes))
+    throw new ConfigurationError(
+      "Configuration must be a regular file within the editor size limit.",
+      { path },
+    )
+  if (!info) return { path, content: "", version: fingerprint("") }
+  const bytes = await readFile(path)
+  if (bytes.includes(0) || !isUtf8(bytes))
+    throw new ConfigurationError("Configuration must be UTF-8 text.", { path })
+  const content = bytes.toString("utf8")
+  return { path, content, version: fingerprint(content) }
+}
+
+async function projectConfigPath(
+  configPath: string,
+  root: string,
+  workspaceRoot?: string,
+) {
+  if (!workspaceRoot || root !== (await realpath(workspaceRoot)))
+    throw new ConfigurationError("Project edits require the project root.")
+  const path = join(root, ".yakitori", "config.toml")
+  if (path === resolve(configPath))
+    throw new ConfigurationError(
+      "Project and user configuration paths overlap.",
+    )
+  await checkProjectPath(path)
+  return path
 }
 
 async function writePreference(
@@ -286,11 +364,7 @@ async function updatedDocument(
   return candidate
 }
 
-async function writeConfigValue(
-  configPath: string,
-  input: ConfigValueWrite,
-  workspaceRoot: string | undefined,
-): Promise<ConfigurationSnapshot> {
+function validateConfigKey(input: ConfigValueWrite) {
   if (
     input.keyPath.length === 0 ||
     input.keyPath.some(
@@ -317,6 +391,30 @@ async function writeConfigValue(
       "Preferences must be configured in the user configuration.",
       { keyPath: "preferences" },
     )
+  if (
+    input.cwd !== undefined &&
+    input.keyPath[0] === "hooks" &&
+    input.keyPath[1] === "state"
+  )
+    throw new ConfigurationError(
+      "Hook state must be configured in the user configuration.",
+      { keyPath: "hooks.state" },
+    )
+}
+
+async function writeConfig(
+  configPath: string,
+  input: ConfigValueWrite | ConfigFileWrite,
+  workspaceRoot: string | undefined,
+): Promise<ConfigurationSnapshot> {
+  if ("keyPath" in input) validateConfigKey(input)
+  else if (
+    Boolean(input.project) !== (input.cwd !== undefined) ||
+    Buffer.byteLength(input.content) > ToolLimitDefaults.fileWriteBytes ||
+    !input.content.isWellFormed() ||
+    input.content.includes("\0")
+  )
+    throw new ConfigurationError("Invalid configuration file or scope.")
   let path = configPath
   let user: ConfigDocument | undefined
   if (input.project) {
@@ -324,15 +422,14 @@ async function writeConfigValue(
       !workspaceRoot ||
       !input.cwd ||
       input.expectedVersion === undefined ||
-      input.keyPath[0] !== "mcp_servers" ||
-      input.keyPath.length !== 2
+      ("keyPath" in input &&
+        (input.keyPath[0] !== "mcp_servers" || input.keyPath.length !== 2))
     )
       throw new ConfigurationError(
         "Project edits require one MCP server and a version.",
       )
-    const root = await realpath(workspaceRoot)
-    if (root !== (await realpath(input.cwd)))
-      throw new ConfigurationError("Project edits require the project root.")
+    const root = await realpath(input.cwd)
+    path = await projectConfigPath(configPath, root, workspaceRoot)
     user = await readConfigDocument(configPath)
     if (!user || user.version !== input.project.expectedUserVersion)
       throw new ConfigVersionConflictError()
@@ -340,69 +437,37 @@ async function writeConfigValue(
       projectTrustLevel(root, await projectTrustPaths(user.value)) !== "trusted"
     )
       throw new ConfigurationError("Project is not trusted.")
-    path = join(root, ".yakitori", "config.toml")
-    if (path === resolve(configPath))
-      throw new ConfigurationError(
-        "Project and user configuration paths overlap.",
-      )
-    await checkProjectPath(path)
   }
-  const document = await readConfigDocument(path)
-  const version = document?.version ?? fingerprint("")
-  if (
-    input.expectedVersion !== undefined &&
-    input.expectedVersion !== version
-  ) {
-    throw new ConfigVersionConflictError()
-  }
-  const value: TomlTable = { ...document?.value }
-  let target = value
-  for (const segment of input.keyPath.slice(0, -1)) {
-    const current = Object.hasOwn(target, segment) ? target[segment] : undefined
-    if (current !== undefined && !isTomlTable(current)) {
-      throw new ConfigurationError(
-        `Configuration path ${input.keyPath.join(".")} crosses a non-table value.`,
-      )
-    }
-    const next: TomlTable = { ...current }
-    target[segment] = next
-    target = next
-  }
-  const leaf = input.keyPath.at(-1)
-  if (leaf === undefined) throw new Error("Configuration keyPath is empty.")
-  if (input.remove) {
-    if (
-      input.keyPath[0] !== "mcp_servers" ||
-      input.keyPath.length !== 2 ||
-      input.expectedVersion === undefined ||
-      input.value !== undefined ||
-      !Object.hasOwn(target, leaf)
-    )
-      throw new ConfigurationError(
-        "Removal requires an existing MCP server and its version.",
-      )
-    if (!input.project) {
-      const trust = await projectTrustPaths(value)
-      for (const root of input.projectRoots ?? []) {
-        if (projectTrustLevel(root, trust) !== "trusted") continue
-        const localPath = join(root, ".yakitori", "config.toml")
-        const servers = (await readConfigDocument(localPath))?.value.mcp_servers
-        if (!isTomlTable(servers) || !Object.hasOwn(servers, leaf)) continue
-        const entry = servers[leaf]
-        if (
-          isTomlTable(entry) &&
-          entry.command === undefined &&
-          entry.url === undefined
-        )
-          throw new ConfigurationError(
-            `Restore inheritance for ${leaf} in ${localPath} before deleting the global server.`,
-            { code: "dependent_override", path: localPath },
-          )
+  let previous: ConfigDocument | undefined
+  let version: string
+  if ("content" in input) {
+    const current = await readEditorFile(path)
+    version = current.version
+    if (!input.project && current.content) {
+      // A malformed file can still be opened and repaired in the editor.
+      try {
+        previous = parseConfigDocument(path, current.content)
+      } catch (cause) {
+        if (!(cause instanceof ConfigurationError && cause.code === "syntax"))
+          throw cause
       }
     }
-    delete target[leaf]
-  } else target[leaf] = configurationValue(input.value)
-  const candidate = await updatedDocument(path, document, value)
+  } else {
+    previous = await readConfigDocument(path)
+    version = previous?.version ?? fingerprint("")
+  }
+  if (input.expectedVersion !== undefined && input.expectedVersion !== version)
+    throw new ConfigVersionConflictError()
+  const candidate =
+    "content" in input
+      ? parseConfigDocument(path, input.content)
+      : await editConfigValue(path, previous, input)
+  if (!input.project && ("content" in input || input.remove))
+    await checkRemovedServers(
+      previous?.value,
+      candidate.value,
+      input.projectRoots,
+    )
   // Validate the user layer even when the selected project overrides its values.
   if (!input.project && input.cwd !== undefined)
     await readConfigurationSnapshot(configPath, {}, candidate)
@@ -411,7 +476,9 @@ async function writeConfigValue(
     {
       ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-      ...(input.keyPath[0] === "mcp_servers" ? { includeMcp: true } : {}),
+      ...("keyPath" in input && input.keyPath[0] === "mcp_servers"
+        ? { includeMcp: true }
+        : {}),
     },
     input.project ? user : candidate,
     input.project ? { path, ...candidate } : undefined,
@@ -430,6 +497,84 @@ async function writeConfigValue(
       : undefined,
   )
   return snapshot
+}
+
+async function editConfigValue(
+  path: string,
+  document: ConfigDocument | undefined,
+  input: ConfigValueWrite,
+) {
+  const value: TomlTable = { ...document?.value }
+  let target = value
+  for (const segment of input.keyPath.slice(0, -1)) {
+    const current = Object.hasOwn(target, segment) ? target[segment] : undefined
+    if (current !== undefined && !isTomlTable(current)) {
+      throw new ConfigurationError(
+        `Configuration path ${input.keyPath.join(".")} crosses a non-table value.`,
+      )
+    }
+    const next: TomlTable = { ...current }
+    target[segment] = next
+    target = next
+  }
+  const leaf = input.keyPath.at(-1)
+  if (leaf === undefined) throw new Error("Configuration keyPath is empty.")
+  if (input.remove) {
+    const removableMcp =
+      input.keyPath[0] === "mcp_servers" && input.keyPath.length === 2
+    const removableHookState =
+      input.keyPath[0] === "hooks" &&
+      input.keyPath[1] === "state" &&
+      input.keyPath.length === 3
+    const removableHookEvent =
+      input.keyPath[0] === "hooks" &&
+      input.keyPath.length === 2 &&
+      Object.values(HookEvent).includes(input.keyPath[1] as HookEvent)
+    if (
+      !(removableMcp || removableHookState || removableHookEvent) ||
+      input.expectedVersion === undefined ||
+      input.value !== undefined ||
+      !Object.hasOwn(target, leaf)
+    )
+      throw new ConfigurationError(
+        "Removal requires an existing removable entry and its version.",
+      )
+    delete target[leaf]
+  } else target[leaf] = configurationValue(input.value)
+  return updatedDocument(path, document, value)
+}
+
+async function checkRemovedServers(
+  previous: TomlTable | undefined,
+  next: TomlTable,
+  roots: readonly string[] = [],
+) {
+  if (!previous || !isTomlTable(previous.mcp_servers)) return
+  const remaining = isTomlTable(next.mcp_servers) ? next.mcp_servers : {}
+  const removed = Object.keys(previous.mcp_servers).filter(
+    (name) => !Object.hasOwn(remaining, name),
+  )
+  if (!removed.length) return
+  const trust = await projectTrustPaths(next)
+  for (const root of roots) {
+    if (projectTrustLevel(root, trust) !== "trusted") continue
+    const localPath = join(root, ".yakitori", "config.toml")
+    const servers = (await readConfigDocument(localPath))?.value.mcp_servers
+    if (!isTomlTable(servers)) continue
+    for (const leaf of removed) {
+      if (!Object.hasOwn(servers, leaf)) continue
+      const entry = servers[leaf]
+      if (
+        isTomlTable(entry) &&
+        entry.command === undefined &&
+        entry.url === undefined
+      )
+        throw new ConfigurationError(
+          `Restore inheritance for ${leaf} in ${localPath} before deleting the global server.`,
+          { code: "dependent_override", path: localPath },
+        )
+    }
+  }
 }
 
 async function checkProjectPath(path: string) {
@@ -476,7 +621,7 @@ function configurationValue(value: unknown): TomlValue {
   )
 }
 
-async function withConfigWriteLock<T>(
+export async function withConfigWriteLock<T>(
   configPath: string,
   write: () => Promise<T>,
 ): Promise<T> {
@@ -662,6 +807,7 @@ async function readConfigurationSnapshot(
         paths: dirname(origins["skills.paths"]?.path ?? configPath),
         config: dirname(origins["skills.config"]?.path ?? configPath),
       },
+      hooksFromLayers(layers),
     )
   } catch (error) {
     if (!(error instanceof ConfigurationError) || error.path !== undefined) {
@@ -733,6 +879,11 @@ async function readProjectLayer(
     throw new ConfigurationError(
       "Preferences must be configured in the user configuration.",
       { path, keyPath: "preferences" },
+    )
+  if (isTomlTable(value.hooks) && value.hooks.state !== undefined)
+    throw new ConfigurationError(
+      "Hook state must be configured in the user configuration.",
+      { path, keyPath: "hooks.state" },
     )
   return {
     source: "project",
@@ -866,6 +1017,7 @@ async function configurationFromConfig(
   value: TomlTable,
   baseDirectory: string,
   skillDirectories = { paths: baseDirectory, config: baseDirectory },
+  layeredHooks?: HookConfiguration,
 ): Promise<UserConfiguration> {
   const agents = agentsFromConfig(value.agents)
   const plugins = pluginsFromConfig(value.plugins)
@@ -882,7 +1034,7 @@ async function configurationFromConfig(
   const rolloutBudget = rolloutBudgetFromConfig(value)
   const mcpServers = mcpServersFromConfig(value)
   const modelProviders = providersFromConfig(value.model_providers)
-  const hooks = hooksFromConfig(value)
+  const hooks = layeredHooks ?? hooksFromConfig(value)
   const instructionConfiguration = instructionsFromConfig(
     value,
     skillDirectories,
@@ -1033,6 +1185,15 @@ function preferencesFromConfig(
       { keyPath: "preferences.quit_shortcut" },
     )
   }
+  if (
+    value.computer_picture_size !== undefined &&
+    !isComputerPictureSize(value.computer_picture_size)
+  ) {
+    throw new ConfigurationError(
+      'preferences.computer_picture_size must be "small" or "large".',
+      { keyPath: "preferences.computer_picture_size" },
+    )
+  }
   return normalizePreferences(value)
 }
 
@@ -1131,13 +1292,20 @@ function pluginsFromConfig(
   if (value === undefined) return undefined
   if (
     !isTomlTable(value) ||
-    Object.keys(value).some((key) => key !== "x_search")
+    Object.keys(value).some((key) => key !== "x_search" && key !== "web_search")
   )
-    throw new ConfigurationError("plugins accepts only x_search.", {
-      keyPath: "plugins",
-    })
+    throw new ConfigurationError(
+      "plugins accepts only web_search and x_search.",
+      {
+        keyPath: "plugins",
+      },
+    )
+  const plugins =
+    value.web_search === undefined
+      ? {}
+      : { webSearch: webSearchFromConfig(value.web_search) }
   const search = value.x_search
-  if (search === undefined) return {}
+  if (search === undefined) return plugins
   if (!isTomlTable(search))
     throw new ConfigurationError("plugins.x_search must be a table.", {
       keyPath: "plugins.x_search",
@@ -1170,6 +1338,7 @@ function pluginsFromConfig(
       { keyPath: "plugins.x_search.model" },
     )
   return {
+    ...plugins,
     xSearch: {
       enabled,
       ...(account_id === undefined
@@ -1178,6 +1347,38 @@ function pluginsFromConfig(
       ...(model === undefined ? {} : { model }),
     },
   }
+}
+
+function webSearchFromConfig(value: TomlValue): WebSearchConfiguration {
+  if (
+    !isTomlTable(value) ||
+    Object.keys(value).some(
+      (key) => key !== "providers" && key !== "use_environment_keys",
+    )
+  )
+    throw new ConfigurationError(
+      "plugins.web_search accepts only providers and use_environment_keys.",
+      { keyPath: "plugins.web_search" },
+    )
+  const { providers, use_environment_keys = false } = value
+  if (
+    !Array.isArray(providers) ||
+    providers.length === 0 ||
+    !providers.every((id): id is WebSearchProviderId =>
+      webSearchProviders.some((provider) => provider === id),
+    ) ||
+    new Set(providers).size !== providers.length
+  )
+    throw new ConfigurationError(
+      `Select one or more distinct providers from ${webSearchProviders.join(", ")}.`,
+      { keyPath: "plugins.web_search.providers" },
+    )
+  if (typeof use_environment_keys !== "boolean")
+    throw new ConfigurationError(
+      "plugins.web_search.use_environment_keys must be a boolean.",
+      { keyPath: "plugins.web_search.use_environment_keys" },
+    )
+  return { providers, useEnvironmentKeys: use_environment_keys }
 }
 
 function agentsFromConfig(
@@ -1549,6 +1750,245 @@ function instructionsFromConfig(
   })
   result.skills = paths === undefined ? { config } : { paths, config }
   return result
+}
+
+type HookStateEntry = Readonly<{
+  enabled?: boolean
+  trustedHash?: string
+}>
+
+function hookStatesFromConfig(
+  value: TomlTable,
+): Readonly<Record<string, HookStateEntry>> {
+  const configured = value.hooks
+  if (configured === undefined) return {}
+  if (!isTomlTable(configured)) {
+    throw new ConfigurationError("hooks must be a table.")
+  }
+  const stateTable = configured.state
+  if (stateTable === undefined) return {}
+  if (!isTomlTable(stateTable)) {
+    throw new ConfigurationError("hooks.state must be a table.", {
+      keyPath: "hooks.state",
+    })
+  }
+  const states: Record<string, HookStateEntry> = {}
+  for (const [key, raw] of Object.entries(stateTable)) {
+    if (!isTomlTable(raw)) {
+      throw new ConfigurationError(`hooks.state.${key} must be a table.`, {
+        keyPath: `hooks.state.${key}`,
+      })
+    }
+    if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") {
+      throw new ConfigurationError(
+        `hooks.state.${key}.enabled must be a boolean.`,
+        { keyPath: `hooks.state.${key}.enabled` },
+      )
+    }
+    if (
+      raw.trusted_hash !== undefined &&
+      typeof raw.trusted_hash !== "string"
+    ) {
+      throw new ConfigurationError(
+        `hooks.state.${key}.trusted_hash must be a string.`,
+        { keyPath: `hooks.state.${key}.trusted_hash` },
+      )
+    }
+    states[key] = {
+      ...(raw.enabled === undefined ? {} : { enabled: raw.enabled }),
+      ...(raw.trusted_hash === undefined
+        ? {}
+        : { trustedHash: raw.trusted_hash }),
+    }
+  }
+  return states
+}
+
+function hooksFromLayers(
+  layers: readonly LoadedConfigLayer[],
+): HookConfiguration | undefined {
+  const userLayer = layers.find((layer) => layer.source === "user")
+  const userStates = userLayer ? hookStatesFromConfig(userLayer.value) : {}
+  const accumulated: Partial<Record<HookEvent, HookMatcherGroup[]>> = {}
+  let hasHooksTable = false
+  for (const layer of layers) {
+    if (layer.disabledReason !== undefined) continue
+    let parsed: HookConfiguration | undefined
+    try {
+      parsed = hooksFromConfig(layer.value)
+    } catch (error) {
+      if (error instanceof ConfigurationError && error.path === undefined)
+        throw new ConfigurationError(error.message, {
+          path: layer.path,
+          cause: error,
+          ...(error.keyPath === undefined ? {} : { keyPath: error.keyPath }),
+        })
+      throw error
+    }
+    if (parsed === undefined) continue
+    hasHooksTable = true
+    for (const [eventName, groups] of Object.entries(parsed)) {
+      const event = eventName as HookEvent
+      if (!groups) continue
+      let target = accumulated[event]
+      if (!target) {
+        target = []
+        accumulated[event] = target
+      }
+      for (const [groupIndex, group] of groups.entries()) {
+        const effectiveHooks: HookHandler[] = []
+        for (const [handlerIndex, handler] of group.hooks.entries()) {
+          const key = hookDeclarationKey(
+            layer.path,
+            event,
+            groupIndex,
+            handlerIndex,
+          )
+          const state = userStates[key]
+          if (state?.enabled === false) continue
+          // Project layers cannot self-attest trust via inline trusted_hash.
+          const trustedHash =
+            layer.source === "project"
+              ? state?.trustedHash
+              : (state?.trustedHash ?? handler.trustedHash)
+          const { trustedHash: _inline, ...identity } = handler
+          effectiveHooks.push({
+            ...identity,
+            ...(trustedHash === undefined ? {} : { trustedHash }),
+          })
+        }
+        if (effectiveHooks.length > 0) {
+          target.push({
+            ...(group.matcher === undefined ? {} : { matcher: group.matcher }),
+            hooks: effectiveHooks,
+          })
+        }
+      }
+    }
+  }
+  return hasHooksTable ? accumulated : undefined
+}
+
+async function inspectConfiguredHooks(
+  configPath: string,
+  input: ConfigReadInput & Readonly<{ workspaceRoot?: string }>,
+): Promise<ExtensionHooksListResponse> {
+  const user = await readConfigDocument(configPath)
+  const userVersion = user?.version ?? fingerprint("")
+  const userStates = user ? hookStatesFromConfig(user.value) : {}
+  const trust = await projectTrustPaths(user?.value ?? {})
+  const layers: {
+    source: ConfigLayerSource
+    path: string
+    content: string
+    value?: TomlTable
+    projectUntrusted?: boolean
+  }[] = [
+    {
+      source: "user",
+      path: configPath,
+      content: user?.content ?? "",
+      value: user?.value ?? {},
+    },
+  ]
+  if (input.cwd !== undefined) {
+    const workspaceRoot = await realpath(input.workspaceRoot ?? input.cwd)
+    const cwd = await realpath(input.cwd)
+    requireInside(workspaceRoot, cwd, "Configuration cwd")
+    for (const directory of directoriesFromRoot(workspaceRoot, cwd)) {
+      const projectPath = join(directory, ".yakitori", "config.toml")
+      let content: string
+      try {
+        content = await readFile(projectPath, "utf8")
+      } catch (error) {
+        if (isMissingFile(error)) continue
+        throw error
+      }
+      const untrusted = projectTrustLevel(directory, trust) !== "trusted"
+      layers.push({
+        source: "project",
+        path: projectPath,
+        content,
+        projectUntrusted: untrusted,
+      })
+    }
+  }
+
+  const hooks: ExtensionHookSummary[] = []
+  const warnings: string[] = []
+  for (const layer of layers) {
+    let table: TomlTable | undefined = layer.value
+    if (table === undefined) {
+      if (layer.content.trim() === "") continue
+      try {
+        table = parseConfigDocument(layer.path, layer.content).value
+      } catch (error) {
+        warnings.push(
+          `${layer.path}: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        continue
+      }
+    }
+    let parsed: HookConfiguration | undefined
+    try {
+      parsed = hooksFromConfig(table)
+    } catch (error) {
+      warnings.push(
+        `${layer.path}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      continue
+    }
+    if (!parsed) continue
+    for (const [eventName, groups] of Object.entries(parsed)) {
+      const event = eventName as HookEvent
+      if (!groups) continue
+      for (const [groupIndex, group] of groups.entries()) {
+        for (const [handlerIndex, handler] of group.hooks.entries()) {
+          const { trustedHash: inlineTrust, ...identity } = handler
+          const currentHash = hookHandlerHash(identity)
+          const key = hookDeclarationKey(
+            layer.path,
+            event,
+            groupIndex,
+            handlerIndex,
+          )
+          const state = userStates[key]
+          const recordedTrust =
+            layer.source === "project"
+              ? state?.trustedHash
+              : (state?.trustedHash ?? inlineTrust)
+          const trustStatus: HookTrustStatus =
+            recordedTrust === undefined
+              ? "untrusted"
+              : recordedTrust === currentHash
+                ? "trusted"
+                : "modified"
+          hooks.push({
+            key,
+            event,
+            ...(group.matcher === undefined ? {} : { matcher: group.matcher }),
+            command: handler.command,
+            timeoutMs: handler.timeoutMs ?? 10_000,
+            async: handler.async ?? false,
+            source: layer.source,
+            sourcePath: layer.path,
+            groupIndex,
+            handlerIndex,
+            enabled: state?.enabled ?? true,
+            currentHash,
+            trustStatus,
+            ...(layer.projectUntrusted ? { projectUntrusted: true } : {}),
+          })
+        }
+      }
+    }
+  }
+  return {
+    hooks,
+    warnings,
+    userConfigVersion: userVersion,
+    userConfigPath: configPath,
+  }
 }
 
 function hooksFromConfig(value: TomlTable): HookConfiguration | undefined {

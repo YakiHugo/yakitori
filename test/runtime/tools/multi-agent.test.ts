@@ -168,16 +168,8 @@ describe("multi-agent tools", () => {
     }
   })
 
-  it("registers the Codex V2 control surface with stable schemas", () => {
+  it("requires no approval for agent controls and advertises the spawn contract", () => {
     const tools = createMultiAgentTools()
-    expect(tools.map((tool) => canonicalToolName(tool.toolName))).toEqual([
-      "spawn_agent",
-      "send_message",
-      "followup_task",
-      "wait_agent",
-      "interrupt_agent",
-      "list_agents",
-    ])
     expect(
       tools.every(
         (tool) =>

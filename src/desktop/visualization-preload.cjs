@@ -1,0 +1,331 @@
+// Only the trusted shell gets this isolated preload. There is no contextBridge
+// or Electron preload in the generated document.
+const { ipcRenderer } = require("electron")
+
+// Serialized into the first script of the opaque srcdoc. Bind the port before
+// running generated code. It has no action for submitting a conversation.
+function bootstrap() {
+  const { port1, port2 } = new MessageChannel()
+  const send = port1.postMessage.bind(port1)
+  const body = document.body
+  const bounds = body.getBoundingClientRect.bind(body)
+  let placed = false
+  let lastHeight
+  const measure = (observed = false) => {
+    if (!placed || document.readyState === "loading") return
+    const height = Math.ceil(bounds().height)
+    // An inactive native view can still report a zero box before Chromium
+    // lays it out. Only the observer can confirm an initially empty document.
+    if (height === 0 && lastHeight === undefined && !observed) return
+    if (height === lastHeight) return
+    lastHeight = height
+    send(["height", height])
+  }
+  let revision = -1
+  const switches = "input[type=checkbox][id],input[type=radio][id]"
+  const choices = `select[id]:not([multiple]),input[type=range][id],${switches}`
+  const local = "details[id],[data-scroll][id]"
+  const checked = (node) => node.matches(switches)
+  const field = (node) =>
+    node.matches("details")
+      ? "open"
+      : node.hasAttribute("data-scroll")
+        ? "scrollTop"
+        : checked(node)
+          ? "checked"
+          : "value"
+  const key = (node) => `${field(node)}:${node.id}`
+  const capture = (selection) => {
+    if (revision < 0) return
+    const privateContent = Object.create(null)
+    const summary = []
+    for (const node of document.querySelectorAll(`${choices},${local}`)) {
+      if (!node.id) continue
+      privateContent[key(node)] = String(node[field(node)])
+      if (
+        !selection ||
+        !node.matches(choices) ||
+        !node.dataset.selection ||
+        node.disabled ||
+        !node.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        })
+      )
+        continue
+      if (node.type === "radio" && !node.checked) continue
+      const value =
+        node.selectedOptions?.[0]?.label ??
+        (node.type === "checkbox" ? (node.checked ? "✓" : "✗") : node.value)
+      summary.push(
+        `${node.dataset.selection} · ${value}`.replace(/\s+/gu, " ").trim(),
+      )
+    }
+    send([
+      "interaction",
+      {
+        revision,
+        selection,
+        content: { privateContent, modelContent: summary.join(" / ") },
+      },
+    ])
+  }
+  let scrollRestore
+  function restore(state) {
+    if (state.revision < revision) return
+    revision = state.revision
+    scrollRestore?.disconnect()
+    scrollRestore = undefined
+    if (!Object.keys(state.privateContent).length) return
+    const changed = []
+    // Install a whole selection before calling the document's change handlers.
+    // The handlers may rebuild details or scroll containers.
+    for (const selector of [choices, local]) {
+      for (const node of document.querySelectorAll(selector)) {
+        const name = field(node)
+        const saved = state.privateContent[key(node)]
+        if (typeof saved !== "string" || String(node[name]) === saved) continue
+        if (name === "scrollTop") {
+          // Opening a details element does not lay out its contents until
+          // the next layout pass. Earlier scroll assignments clamp to zero.
+          scrollRestore ??= new ResizeObserver((entries, observer) => {
+            for (const { target, contentRect } of entries) {
+              if (!contentRect.height) continue
+              observer.unobserve(target)
+              const offset = state.privateContent[key(target)]
+              if (
+                revision === state.revision &&
+                scrolling !== target &&
+                target.isConnected &&
+                Number.isFinite(Number(offset))
+              )
+                target.scrollTop = Number(offset)
+            }
+          })
+          scrollRestore.observe(node)
+          continue
+        }
+        node[name] = name === "value" ? saved : saved === "true"
+        if (selector === choices) changed.push(node)
+      }
+      if (selector === choices)
+        for (const node of changed) {
+          node.dispatchEvent(new Event("input", { bubbles: true }))
+          node.dispatchEvent(new Event("change", { bubbles: true }))
+        }
+    }
+  }
+  // Neither JS-driven changes nor replaying a saved form should create a
+  // follow-up. Capture native edits only for the field the user operated.
+  let editing, toggling, scrolling
+  const interact = (event) => {
+    if (!event.isTrusted) return
+    const node = event.target
+    if (!(node instanceof Element)) return
+    editing = node.closest(choices) ?? node.closest("label")?.control
+    toggling = node.closest("summary")?.closest("details[id]")
+    scrolling = node.closest("[data-scroll][id]")
+  }
+  for (const type of ["pointerdown", "keydown", "click"])
+    addEventListener(type, interact, true)
+  addEventListener(
+    "change",
+    (event) => {
+      const node = event.target
+      if (!event.isTrusted || editing !== node || !node.matches(choices)) return
+      editing = undefined
+      // A native event can drain the microtask queue between listeners.
+      // Let the document update dependent controls before reading the form.
+      const selection = Boolean(node.dataset.selection)
+      setTimeout(() => capture(selection), 0)
+    },
+    true,
+  )
+  addEventListener(
+    "toggle",
+    (event) => {
+      if (event.isTrusted && toggling === event.target) {
+        toggling = undefined
+        capture(false)
+      }
+    },
+    true,
+  )
+  addEventListener(
+    "scrollend",
+    (event) => {
+      if (event.isTrusted && scrolling === event.target) {
+        scrolling = undefined
+        capture(false)
+      }
+    },
+    true,
+  )
+  parent.postMessage("ready", "*", [port2])
+  port1.onmessage = ({ data }) => {
+    if (typeof data === "object" && data) {
+      if (document.readyState === "loading")
+        document.addEventListener("DOMContentLoaded", () => restore(data), {
+          once: true,
+        })
+      else restore(data)
+      return
+    }
+    if (typeof data !== "boolean") return
+    placed = true
+    document.documentElement.classList.toggle("dark", data)
+    // The first native layout can arrive before the first paint, especially
+    // in an inactive window. Measure on both sides of DOM readiness.
+    measure()
+  }
+  const prevent = Function.prototype.call.bind(Event.prototype.preventDefault)
+  const stop = Function.prototype.call.bind(
+    Event.prototype.stopImmediatePropagation,
+  )
+  for (const name of [
+    "dragenter",
+    "dragover",
+    "drop",
+    "paste",
+    "copy",
+    "cut",
+  ]) {
+    addEventListener(
+      name,
+      (event) => {
+        prevent(event)
+        stop(event)
+      },
+      true,
+    )
+  }
+  // Ordinary connection directives don't cover peer-to-peer transports.
+  for (const name of [
+    "RTCPeerConnection",
+    "webkitRTCPeerConnection",
+    "showOpenFilePicker",
+    "showDirectoryPicker",
+    "showSaveFilePicker",
+  ]) {
+    Object.defineProperty(window, name, {
+      value: undefined,
+      configurable: false,
+      writable: false,
+    })
+  }
+  addEventListener("error", () => send(["failed"]))
+  addEventListener("unhandledrejection", () => send(["failed"]))
+  addEventListener(
+    "wheel",
+    (event) => {
+      if (!event.isTrusted || event.ctrlKey || event.deltaY === 0) return
+      const region = event.target.closest?.("[data-scroll][id]")
+      if (
+        region &&
+        (event.deltaY < 0
+          ? region.scrollTop > 0
+          : region.scrollTop + region.clientHeight < region.scrollHeight)
+      ) {
+        scrolling = region
+        return
+      }
+      prevent(event)
+      send(["wheel", event.deltaY])
+    },
+    { capture: true, passive: false },
+  )
+  document.addEventListener("DOMContentLoaded", () => measure(), { once: true })
+  new ResizeObserver(() => measure(true)).observe(body)
+}
+
+// Runs inside the opaque document after the locally bundled UMD script.
+function chartTheme() {
+  const { Chart } = window
+  // Chart.js copies scale options on first render. Resolve the defaults on
+  // each redraw, leaving any per-axis color set by the document intact.
+  const { scale } = Chart.defaults
+  scale.ticks.color = () => Chart.defaults.color
+  scale.title.color = () => Chart.defaults.color
+  scale.grid.color = () => Chart.defaults.borderColor
+  scale.border.color = () => Chart.defaults.borderColor
+  let previous
+  const apply = () => {
+    const dark = document.documentElement.classList.contains("dark")
+    if (dark === previous) return
+    previous = dark
+    Chart.defaults.color = dark ? "#c8ccd2" : "#495361"
+    Chart.defaults.borderColor = dark ? "#ffffff24" : "#17212f1f"
+    for (const chart of Object.values(Chart.instances)) chart.update("none")
+  }
+  apply()
+  new MutationObserver(apply).observe(document.documentElement, {
+    attributeFilter: ["class"],
+  })
+}
+
+let frame, port, dark, lastWidth
+let state
+ipcRenderer.on("restore", (_, next) => {
+  state = next
+  port?.postMessage(state)
+})
+ipcRenderer.on("layout", (_, { x, y, width, height, dark: next }) => {
+  if (!frame) return
+  Object.assign(frame.style, {
+    left: `${x}px`,
+    top: `${y}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+  })
+  if (next !== dark || width !== lastWidth) {
+    lastWidth = width
+    dark = next
+    port?.postMessage(dark)
+  }
+})
+ipcRenderer.once("mount", (_, html, chart) => {
+  frame = document.createElement("iframe")
+  frame.sandbox = "allow-scripts"
+  frame.referrerPolicy = "no-referrer"
+  frame.style.cssText = "position:absolute;border:0"
+  window.addEventListener("message", (event) => {
+    if (
+      port ||
+      event.source !== frame.contentWindow ||
+      event.origin !== "null" ||
+      event.data !== "ready" ||
+      event.ports.length !== 1
+    )
+      return
+    port = event.ports[0]
+    port.onmessage = ({ data }) => {
+      if (!Array.isArray(data)) return
+      const [kind, value] = data
+      if (kind === "failed") ipcRenderer.send("metric", "failed")
+      else if (kind === "interaction") ipcRenderer.send("metric", kind, value)
+      else if (
+        Number.isFinite(value) &&
+        (kind === "height" || kind === "wheel")
+      )
+        ipcRenderer.send("metric", kind, value)
+    }
+    ipcRenderer.send("metric", "ready")
+    if (state) port.postMessage(state)
+  })
+  const library =
+    chart === undefined
+      ? ""
+      : `<script>${chart}\n</script><script>(${chartTheme.toString()})()</script>`
+  frame.srcdoc = `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<style>
+  html{overflow:hidden;color-scheme:light;background:transparent}
+  html.dark{color-scheme:dark}
+  body{margin:0;display:flow-root;font:14px/1.6 system-ui,sans-serif;color:CanvasText}
+  button,input,select,textarea{font:inherit}
+</style>
+<body><script>(${bootstrap.toString()})()</script>${library}${html}`
+  document.body.append(frame)
+})
+window.addEventListener("pagehide", () => port?.close())

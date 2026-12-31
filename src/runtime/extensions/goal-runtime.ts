@@ -15,6 +15,7 @@ import {
   type TokenUsage,
 } from "../../kernel/index.ts"
 import type { GoalReview, GoalReviewer } from "../../protocol/goal.ts"
+import { isJsonObject } from "../../protocol/json.ts"
 import { ModelFailureError } from "../errors.ts"
 import { type ReviewGoal, reviewPacket, reviewText } from "./goal-review.ts"
 
@@ -34,8 +35,8 @@ type RunningGoalTurn = {
   automatic: boolean
   output: boolean
   tool: boolean
-  successfulTool: boolean
-  failedExecution: boolean
+  toolProgress: boolean
+  execution?: "unavailable" | "available"
   failed?: "blocked" | "usage_limited"
 }
 
@@ -68,6 +69,8 @@ export class GoalRuntime {
   readonly #emptyTurns = new Map<string, number>()
   readonly #executionFailures = new Map<string, number>()
   readonly #timeRemainders = new Map<string, number>()
+  readonly #suppressed = new Map<string, number>()
+  readonly #nonInteractiveIdle = new Set<string>()
   #stopping = false
 
   constructor(options: {
@@ -246,8 +249,20 @@ export class GoalRuntime {
     this.wake(thread.id)
   }
 
+  suppress(threadId: string): () => void {
+    this.#suppressed.set(threadId, (this.#suppressed.get(threadId) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const remaining = (this.#suppressed.get(threadId) ?? 1) - 1
+      if (remaining <= 0) this.#suppressed.delete(threadId)
+      else this.#suppressed.set(threadId, remaining)
+    }
+  }
+
   wake(threadId: string): void {
-    if (this.#stopping) return
+    if (this.#stopping || this.#suppressed.has(threadId)) return
     if (this.#continuing.has(threadId)) {
       this.#pendingWake.add(threadId)
       return
@@ -286,6 +301,10 @@ export class GoalRuntime {
         return {
           ...task,
           run: async (session, execution) => {
+            if (input.executionPolicy?.approvalMode !== undefined) {
+              this.#nonInteractiveIdle.add(threadId)
+              return task.run(session, execution)
+            }
             if (input.goalId === undefined)
               this.#store.setContinuationDeferred(threadId, false)
             const ownGoal = this.#store.read(threadId)
@@ -315,8 +334,7 @@ export class GoalRuntime {
               automatic: input.goalId !== undefined,
               output: false,
               tool: false,
-              successfulTool: false,
-              failedExecution: false,
+              toolProgress: false,
             }
             const items: ResponseItemEnvelope[] = []
             this.#running.set(threadId, turn)
@@ -333,15 +351,28 @@ export class GoalRuntime {
                   case "tool_started":
                     turn.tool = true
                     break
-                  case "tool_result":
-                    if (record.completion.error === undefined)
-                      turn.successfulTool = true
+                  case "tool_result": {
+                    const { name, output, error } = record.completion
                     if (
-                      record.completion.name === "exec_command" &&
-                      record.completion.error?.code === "exec_command_failed"
+                      name === "exec_command" &&
+                      error?.code === "exec_command_failed"
                     )
-                      turn.failedExecution = true
+                      turn.execution ??= "unavailable"
+                    if (error) break
+                    if (name === "exec_command" || name === "write_stdin") {
+                      // A nonzero exit (e.g. grep with no matches) or a live
+                      // process proves availability but not a successful check.
+                      if (!isJsonObject(output)) break
+                      if (
+                        typeof output.exit_code === "number" ||
+                        typeof output.session_id === "number"
+                      )
+                        turn.execution = "available"
+                      if (output.exit_code !== 0) break
+                    }
+                    turn.toolProgress = true
                     break
+                  }
                   case "conversation":
                     if (turn.goalId !== undefined) items.push(...record.items)
                     if (
@@ -543,7 +574,7 @@ export class GoalRuntime {
       recent.length === 3 &&
       recent.every((review) => review.verdict === "continue") &&
       (recent.every((review) => review.reason === verdict.reason) ||
-        (!turn.successfulTool &&
+        (!turn.toolProgress &&
           recent.every((review) => review.response === packet.response)))
     let status: GoalStatus = current.status
     if (verdict.verdict === "complete") status = GoalStatus.Complete
@@ -648,10 +679,11 @@ export class GoalRuntime {
       if (cause === "failed" || turn?.failed !== undefined)
         this.#changeStatus(goal, turn?.failed ?? "blocked")
       else if (cause !== "interrupted" && turn !== undefined) {
-        const failures = turn.successfulTool
-          ? 0
-          : (this.#executionFailures.get(threadId) ?? 0) +
-            Number(turn.failedExecution)
+        const failures =
+          turn.toolProgress || turn.execution === "available"
+            ? 0
+            : (this.#executionFailures.get(threadId) ?? 0) +
+              Number(turn.execution === "unavailable")
         this.#executionFailures.set(threadId, failures)
         if (failures >= 3) this.#changeStatus(goal, "blocked")
       }
@@ -670,7 +702,8 @@ export class GoalRuntime {
         if (empty >= 3) this.#changeStatus(goal, "blocked")
       }
     }
-    if (!this.#stopping) this.wake(threadId)
+    if (this.#nonInteractiveIdle.delete(threadId)) return
+    if (!this.#stopping && !this.#suppressed.has(threadId)) this.wake(threadId)
   }
 
   async #continue(threadId: string): Promise<void> {
@@ -678,7 +711,8 @@ export class GoalRuntime {
     if (
       installed === undefined ||
       installed.thread.status !== "idle" ||
-      this.#stopping
+      this.#stopping ||
+      this.#suppressed.has(threadId)
     )
       return
     if (!(await installed.eligible())) return

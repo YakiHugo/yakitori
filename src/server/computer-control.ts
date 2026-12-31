@@ -1,7 +1,15 @@
+import {
+  type ComputerPreviewTarget,
+  type ComputerPreviewTurn,
+  type ComputerPreviewWindow,
+  parseComputerPreviewTarget,
+} from "../protocol/computer-preview.ts"
+import { windowInputReason } from "../protocol/turn-recovery.ts"
+
 export type ComputerUseOwner = Readonly<{
   sessionId: string
   turnId: string
-  interrupt(): Promise<void>
+  interrupt(reason?: string): Promise<void>
   released: Promise<void>
 }>
 
@@ -14,12 +22,14 @@ export class ComputerControl {
   // A completed observation leaves an input ticket on that turn's native
   // helper. It does not exclude other turns, but takeover must retire it.
   readonly #observingTurns = new Set<ComputerUseOwner>()
+  readonly #previews = new Map<ComputerUseOwner, ComputerPreviewWindow | null>()
+  readonly #yielded = new WeakSet<ComputerUseOwner>()
   #owner: ComputerUseOwner | undefined
   #takenOver = false
   #disconnected = false
   #cleanupPending = false
   #stopping: Promise<void> | undefined
-  #epoch = 0
+  #epoch = new AbortController()
 
   get takenOver(): boolean {
     return this.#takenOver
@@ -29,13 +39,74 @@ export class ComputerControl {
     return this.#takenOver || this.#disconnected
   }
 
+  // An approval started before disconnect must not survive a later reconnect.
+  get epoch(): AbortSignal {
+    return this.#epoch.signal
+  }
+
+  #revoke(): void {
+    this.#previews.clear()
+    const previous = this.#epoch
+    this.#epoch = new AbortController()
+    previous.abort()
+  }
+
   disconnect(): void {
     this.#disconnected = true
-    this.#epoch++
+    this.#revoke()
   }
 
   get owner(): ComputerUseOwner | undefined {
     return this.#owner
+  }
+
+  // A user can open the picture before the first tool is approved. Tracking
+  // a turn grants neither a computer lease nor permission to capture a frame.
+  trackPreview(owner: ComputerUseOwner): void {
+    this.#previews.set(owner, null)
+  }
+
+  endPreview(owner: ComputerUseOwner): void {
+    this.#previews.delete(owner)
+  }
+
+  setPreviewTarget(owner: ComputerUseOwner, params: unknown): void {
+    if (
+      !this.#previews.has(owner) ||
+      this.admissionPaused ||
+      (this.#owner !== owner && !this.#observingTurns.has(owner))
+    )
+      return
+    const previous = this.#previews.get(owner)?.target
+    this.#previews.set(owner, null)
+    if (!params || typeof params !== "object" || !("target" in params)) return
+    let target: ComputerPreviewTarget
+    try {
+      target = parseComputerPreviewTarget(params.target)
+    } catch (cause) {
+      if (cause instanceof TypeError) return
+      throw cause
+    }
+    if (target.scope !== "window") return
+    const app =
+      "app" in params && typeof params.app === "string" ? params.app : ""
+    // Repeated observations of the same window must not invalidate its
+    // in-flight capture. A switch away and back must invalidate it.
+    const same =
+      previous?.pid === target.pid &&
+      previous.launchTime === target.launchTime &&
+      previous.windowId === target.windowId
+    this.#previews.set(owner, { target: same ? previous : target, app })
+  }
+
+  previewWindow(
+    turn: ComputerPreviewTurn,
+  ): ComputerPreviewWindow | null | undefined {
+    if (this.admissionPaused) return
+    for (const [owner, window] of this.#previews) {
+      if (owner.sessionId === turn.sessionId && owner.turnId === turn.turnId)
+        return window
+    }
   }
 
   acquire(
@@ -45,10 +116,12 @@ export class ComputerControl {
     | "computer_busy"
     | "computer_taken_over"
     | "computer_disconnected"
+    | "computer_user_input"
     | "computer_cleanup_pending"
     | undefined {
     if (this.#takenOver) return "computer_taken_over"
     if (this.#disconnected) return "computer_disconnected"
+    if (this.#yielded.has(owner)) return "computer_user_input"
     if (this.#cleanupPending) return "computer_cleanup_pending"
     if (this.#owner && this.#owner !== owner) return "computer_busy"
     if (operation === "observe") {
@@ -69,11 +142,26 @@ export class ComputerControl {
     else this.#readers.set(owner, count - 1)
   }
 
+  async yieldWindow(owner: ComputerUseOwner): Promise<void> {
+    if (
+      this.#takenOver ||
+      this.#yielded.has(owner) ||
+      (this.#owner !== owner && !this.#observingTurns.has(owner))
+    )
+      return
+    // Seal this turn before cancellation. Other sessions and the connection
+    // stay live, and the existing lease still covers native cleanup.
+    this.#yielded.add(owner)
+    this.endPreview(owner)
+    await owner.interrupt(windowInputReason)
+  }
+
   markCleanupPending(owner: ComputerUseOwner): void {
     if (this.#owner === owner) this.#cleanupPending = true
   }
 
   release(owner: ComputerUseOwner): void {
+    this.endPreview(owner)
     this.#observingTurns.delete(owner)
     if (this.#owner === owner) {
       this.#owner = undefined
@@ -82,6 +170,9 @@ export class ComputerControl {
   }
 
   releaseSession(sessionId: string): void {
+    for (const owner of this.#previews.keys()) {
+      if (owner.sessionId === sessionId) this.endPreview(owner)
+    }
     for (const owner of this.#observingTurns) {
       if (owner.sessionId === sessionId) this.#observingTurns.delete(owner)
     }
@@ -90,7 +181,7 @@ export class ComputerControl {
 
   takeOver(disconnect: () => Promise<void> = async () => {}): Promise<void> {
     this.#takenOver = true
-    this.#epoch++
+    this.#revoke()
     if (this.#stopping) return this.#stopping
     const active = new Set(this.#observingTurns)
     if (this.#owner) active.add(this.#owner)
@@ -126,14 +217,14 @@ export class ComputerControl {
       )
   }
 
-  prepareResume(): number {
+  prepareResume(): AbortSignal {
     this.#assertCanResume()
-    return this.#epoch
+    return this.epoch
   }
 
-  resume(epoch: number): void {
+  resume(epoch: AbortSignal): void {
     this.#assertCanResume()
-    if (epoch !== this.#epoch)
+    if (epoch !== this.epoch)
       throw new ComputerControlError(
         "The user took over while computer use was connecting. Reconnect again to allow input.",
       )

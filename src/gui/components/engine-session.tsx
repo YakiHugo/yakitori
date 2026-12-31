@@ -1,7 +1,12 @@
+import { BookOpen, Server } from "lucide-react"
 import { useMemo } from "react"
 import { resolveDraftControls } from "../../protocol/acp-config.ts"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
-import { inputContent, inputContentText } from "../../protocol/user-input.ts"
+import {
+  inputContent,
+  inputContentAttachments,
+  inputContentText,
+} from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
@@ -30,9 +35,10 @@ import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { ArchivedConversationBar } from "./archived-conversation-bar.tsx"
 import { EngineConversationPane } from "./engine-conversation-pane.tsx"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
-import { NewSessionWelcome } from "./new-session-welcome.tsx"
-import { SessionStatus } from "./session-status.tsx"
 import { EditableSessionHeadingTitle } from "./inline-title-input.tsx"
+import { NewSessionWelcome } from "./new-session-welcome.tsx"
+import { SessionCommandPanel } from "./session-command-panel.tsx"
+import { SessionStatus } from "./session-status.tsx"
 import {
   submitWorkbenchCommand,
   workbenchCommands,
@@ -85,7 +91,9 @@ export function EngineSessionHeading() {
   )
 }
 
-export function EngineConversation() {
+export function EngineConversation({
+  active = true,
+}: Readonly<{ active?: boolean }> = {}) {
   const { t } = useTranslation()
   const state = useEngineStore()
   const { sessionId, snapshot } = state
@@ -95,6 +103,10 @@ export function EngineConversation() {
   )
   const sidebarPending = useSessionStore((app) =>
     app.inFlightActions.has("sidebar-update"),
+  )
+  const commandPanel = useUiOverlayStore((overlay) => overlay.commandPanel)
+  const closeCommandPanel = useUiOverlayStore(
+    (overlay) => overlay.closeCommandPanel,
   )
   const summary =
     snapshot?.session ??
@@ -125,7 +137,10 @@ export function EngineConversation() {
     sessionId === undefined
       ? newSessionExcerpts
       : (state.draft.references ?? [])
-  const inheritedSummary = summary?.inheritedContext?.summary
+  const inheritedSummary =
+    summary?.placement === "side"
+      ? undefined
+      : summary?.inheritedContext?.summary
   const currentThread = () => {
     const current = useEngineStore.getState()
     if (
@@ -154,6 +169,7 @@ export function EngineConversation() {
 
   return (
     <EngineConversationPane
+      active={active}
       apiBase={apiBase}
       engineId={state.engineId}
       sessionId={sessionId}
@@ -163,6 +179,7 @@ export function EngineConversation() {
       rememberMode={!!(sessionId ? summary?.projectId : state.draftProjectId)}
       view={view}
       cwd={cwd}
+      projectId={summary?.projectId ?? state.draftProjectId}
       loading={state.loading}
       sending={state.sending}
       stopping={state.stopping}
@@ -308,6 +325,23 @@ export function EngineConversation() {
           })
         )
           return
+        const submittedText = inputContentText(submittedParts)
+        const submittedImages = inputContentAttachments(submittedParts)
+        if (submittedImages.length === 0 && excerpts.length === 0) {
+          if (submittedText === "/mcp") {
+            useUiOverlayStore.getState().openCommandPanel("mcp", sessionId)
+            if (sessionId === undefined)
+              useSessionStore.getState().setPromptDraft(textInputDraft(""))
+            else useEngineStore.setState({ draft: textInputDraft("") })
+            return
+          }
+          if (submittedText === "/skills") {
+            if (sessionId === undefined)
+              useSessionStore.getState().setPromptDraft(textInputDraft("$"))
+            else useEngineStore.setState({ draft: textInputDraft("$") })
+            return
+          }
+        }
         const content = inputContent(
           submittedParts,
           excerpts.length ? excerpts : undefined,
@@ -322,7 +356,7 @@ export function EngineConversation() {
       onConfigure={configureEngineSession}
       onOpenSideChat={
         state.engineId
-          ? () => {
+          ? (throughSeq) => {
               const currentEngineId = state.engineId
               if (!currentEngineId) return
               const parent =
@@ -333,7 +367,7 @@ export function EngineConversation() {
               useWorkspaceStore.getState().addTab("chat", sessionId, {
                 engineId: currentEngineId,
                 ...(parent
-                  ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+                  ? { throughSeq: throughSeq ?? parent.events.at(-1)?.seq ?? 0 }
                   : {}),
                 ...(sideCwd ? { cwd: sideCwd } : {}),
                 ...(sideProjectId ? { projectId: sideProjectId } : {}),
@@ -363,17 +397,42 @@ export function EngineConversation() {
           return acknowledgeEngineRequest(requestId)
       }}
       onDismissError={dismissEngineError}
-      extraCommands={workbenchCommands(t, {
-        hideSessionCommands: sessionId === undefined,
-        completeSide: true,
-      })}
+      commandPanel={
+        commandPanel !== undefined &&
+        commandPanel.kind === "mcp" &&
+        commandPanel.sessionId === sessionId ? (
+          <SessionCommandPanel />
+        ) : null
+      }
+      dismissCommandPanel={closeCommandPanel}
+      extraCommands={[
+        {
+          name: "/mcp",
+          label: "MCP",
+          description: t("Show MCP server status"),
+          icon: Server,
+          allowWhileBusy: true,
+        },
+        ...workbenchCommands(t, {
+          hideSessionCommands: sessionId === undefined,
+          completeSide: true,
+        }),
+        {
+          name: "/skills",
+          label: "Skills",
+          description: t("Browse skills in the composer"),
+          icon: BookOpen,
+        },
+      ]}
       emptyState={sessionId === undefined ? <NewSessionWelcome /> : undefined}
       beforeMessages={
         inheritedSummary && (
-          <details>
-            <summary>{t("Show inherited conversation")}</summary>
-            <p className="whitespace-pre-wrap">{inheritedSummary}</p>
-          </details>
+          <section className="space-y-2 border-b pb-4 text-sm text-muted-foreground">
+            <h3 className="font-medium">{t("Parent conversation summary")}</h3>
+            <p className="whitespace-pre-wrap wrap-anywhere">
+              {inheritedSummary}
+            </p>
+          </section>
         )
       }
       footerNotice={

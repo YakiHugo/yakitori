@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { deepFreeze } from "../../kernel/deep-freeze.ts"
 import type { JsonValue, ToolExecutionDescriptor } from "../../kernel/index.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
 import type { ModelToolDefinition, ToolWireProtocol } from "../models/model.ts"
@@ -30,8 +31,9 @@ import type {
 } from "./types.ts"
 import { createUnifiedExecTools } from "./unified-exec.ts"
 import { createUserQuestionsTool } from "./user-questions.ts"
+import { createVisualizationTool } from "./visualization.ts"
 import { createWebFetchTool } from "./web-fetch.ts"
-import { createWebSearchTool } from "./web-search.ts"
+import { createWebSearchTool, type WebSearchProvider } from "./web-search.ts"
 import { createWriteFileTool } from "./write-file.ts"
 
 type ToolSource =
@@ -55,6 +57,7 @@ const TOOL_SEARCH_NAME = "tool_search"
 const USE_TOOL_NAME = "use_tool"
 const DEFAULT_TOOL_SEARCH_LIMIT = 8
 const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
+  "create_visualization",
   "exec_command",
   "write_stdin",
   "apply_patch",
@@ -64,6 +67,8 @@ const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
 
 export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
+  shellFirst?: boolean
+  textOnly?: boolean
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
   enabledTrustedTools: ReadonlySet<string>
@@ -119,6 +124,7 @@ export type ToolRegistry = Readonly<{
 
 export function createToolRegistry(
   trustedTools: ReadonlyArray<RuntimeTool> = createDefaultTools(),
+  environment: { readonly shellHasRipgrep?: boolean } = {},
 ): ToolRegistry {
   let registered = new Map<string, RegisteredTool>()
   const trustedToolNames: string[] = []
@@ -238,14 +244,31 @@ export function createToolRegistry(
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
         if (entry === undefined || entry[1].source.kind !== "trusted") continue
+        const [name, registeredTool] = entry
         const runtime =
-          entry[0] === "skill"
+          name === "skill"
             ? options.skillTool
-            : entry[0] === "spawn_agent"
+            : name === "spawn_agent"
               ? createSpawnAgentTool(options.agentModelOverrides)
               : undefined
-        if (runtime !== undefined)
-          eligible[index] = [entry[0], { ...entry[1], runtime }]
+        let exposure = registeredTool.exposure
+        if (
+          options.shellFirst &&
+          environment.shellHasRipgrep &&
+          exposure !== "hidden"
+        ) {
+          if (name === "run_script") exposure = "direct"
+          if (name === "grep" || name === "glob") exposure = "deferred"
+        }
+        if (runtime || exposure !== registeredTool.exposure)
+          eligible[index] = [
+            name,
+            {
+              ...registeredTool,
+              runtime: runtime ?? registeredTool.runtime,
+              exposure,
+            },
+          ]
       }
       const selected = new Map([
         ...eligible.filter(([, entry]) => entry.source.kind === "trusted"),
@@ -260,7 +283,7 @@ export function createToolRegistry(
       const snapshot = new Map(
         [...selected].map(([name, entry]) => [
           name,
-          { ...entry, runtime: snapshotRuntime(entry.runtime) },
+          { ...entry, runtime: snapshotRuntime(entry.runtime, options.textOnly) },
         ]),
       )
       const deferred = [...snapshot.values()].filter(
@@ -801,7 +824,11 @@ function snapshotDefinition(entry: RegisteredTool): ModelToolDefinition {
   )
 }
 
-function snapshotRuntime(tool: RuntimeTool): RuntimeTool {
+function snapshotRuntime(
+  tool: RuntimeTool,
+  textOnly = false,
+): RuntimeTool {
+  const definition = textOnly ? tool.textOnlyDefinition?.() ?? tool : tool
   const approvalRequirement =
     typeof tool.approvalRequirement === "function"
       ? tool.approvalRequirement.bind(tool)
@@ -813,17 +840,17 @@ function snapshotRuntime(tool: RuntimeTool): RuntimeTool {
   return Object.freeze({
     toolName: deepFreeze(structuredClone(tool.toolName)),
     ...(tool.exposure === undefined ? {} : { exposure: tool.exposure }),
-    ...(tool.search === undefined
+    ...(definition.search === undefined
       ? {}
-      : { search: deepFreeze(structuredClone(tool.search)) }),
+      : { search: deepFreeze(structuredClone(definition.search)) }),
     ...(tool.supportsParallelToolCalls === undefined
       ? {}
       : { supportsParallelToolCalls: tool.supportsParallelToolCalls }),
     ...(tool.composesTools === undefined
       ? {}
       : { composesTools: tool.composesTools }),
-    description: tool.description,
-    inputSchema: deepFreeze(structuredClone(tool.inputSchema)),
+    description: definition.description,
+    inputSchema: deepFreeze(structuredClone(definition.inputSchema)),
     ...(tool.customInputFormat === undefined
       ? {}
       : {
@@ -843,17 +870,10 @@ function snapshotRuntime(tool: RuntimeTool): RuntimeTool {
   })
 }
 
-function deepFreeze<T>(value: T): T {
-  if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
-    return value
-  }
-  for (const child of Object.values(value)) deepFreeze(child)
-  return Object.freeze(value)
-}
-
 export function createDefaultTools(
   input: Readonly<{
     userShellEnv?: UserShellEnv
+    webSearch?: WebSearchProvider
     execCommandLog?: (message: string) => void
     includeMultiAgent?: boolean
   }> = {},
@@ -878,7 +898,8 @@ export function createDefaultTools(
         : { log: input.execCommandLog }),
     }),
     createWebFetchTool(),
-    createWebSearchTool(),
+    createWebSearchTool(input.webSearch && { provider: input.webSearch }),
+    createVisualizationTool(),
     createUserQuestionsTool(),
     ...(input.includeMultiAgent === false
       ? []

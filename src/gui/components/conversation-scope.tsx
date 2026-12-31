@@ -14,14 +14,15 @@ export type ConversationCapabilities = Readonly<{
 
 export type ConversationScope = {
   sessionId: string | undefined
+  rolloutId?: string | undefined
   engineId?: string | undefined
   threadId: string
   apiBase: string
   workspaceRoot: string | undefined
   capabilities: ConversationCapabilities
   interactiveQuestions: boolean
-  canEditInput?(inputId: string): boolean
   editBusy?: boolean
+  renderTurnActions?(turnId: string): ReactNode
   onEditInput?(inputId: string, content: InputContent): Promise<void>
   renderApproval?(
     entry: Extract<ExecutionEntry, { kind: "permission" }>,

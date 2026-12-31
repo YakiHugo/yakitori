@@ -12,9 +12,9 @@ import { createHash, randomUUID } from "node:crypto"
 import type {
   ElicitRequest,
   ElicitResult,
-} from "@modelcontextprotocol/sdk/types.js"
-import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation"
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
+  JsonSchemaType,
+} from "@modelcontextprotocol/client"
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv"
 import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
 import { parseUserQuestions } from "../protocol/user-interaction.ts"
@@ -28,7 +28,11 @@ import type {
 export class UserInteractionError extends Error {}
 
 export function createElicitationBroker(
-  notifyChanged?: (sessionId: string) => void,
+  notifyChanged?: (
+    sessionId: string,
+    request: PendingElicitation,
+    pending: boolean,
+  ) => void,
 ) {
   const pending = new Map<
     string,
@@ -60,17 +64,18 @@ export function createElicitationBroker(
           if (!pending.delete(requestId)) return
           signal.removeEventListener("abort", cancel)
           resolve(result)
-          notifyChanged?.(sessionId)
+          notifyChanged?.(sessionId, request, false)
         }
         const cancel = () => finish({ action: "cancel" })
+        const request = {
+          requestId,
+          serverName,
+          params,
+          ...(turn === undefined ? {} : { turn }),
+        }
         pending.set(requestId, {
           sessionId,
-          request: {
-            requestId,
-            serverName,
-            params,
-            ...(turn === undefined ? {} : { turn }),
-          },
+          request,
           finish,
           validate(content) {
             const result = validator?.(content)
@@ -82,7 +87,7 @@ export function createElicitationBroker(
         })
         signal.addEventListener("abort", cancel, { once: true })
         if (signal.aborted) cancel()
-        else notifyChanged?.(sessionId)
+        else notifyChanged?.(sessionId, request, true)
       })
     },
     list(sessionId: string): readonly PendingElicitation[] {
@@ -125,7 +130,8 @@ export function createSessionInteractions(
     > {
       const stored = await store.readThread(request.sessionId)
       const completed = stored?.rollout.find(
-        ({ item }) =>
+        ({ threadId, item }) =>
+          threadId === request.sessionId &&
           item.type === "item_completed" &&
           "toolCallId" in item.item &&
           item.item.toolCallId === request.toolCallId &&
@@ -136,7 +142,11 @@ export function createSessionInteractions(
         completed?.type === "item_completed" && "output" in completed.item
           ? parseUserQuestions(completed.item.output)
           : undefined
-      if (questions === undefined)
+      if (
+        stored === undefined ||
+        completed?.type !== "item_completed" ||
+        questions === undefined
+      )
         throw new UserInteractionError(
           "The question request was not found in this conversation.",
         )
@@ -153,6 +163,10 @@ export function createSessionInteractions(
       // and restart; ordinary composer sends remain separate human inputs.
       return handlers.admitQuestionAnswer({
         sessionId: request.sessionId,
+        questionOrigin: {
+          rolloutId: stored.metadata.rolloutId,
+          turnId: completed.turnId,
+        },
         requestId: `question_${createHash("sha256").update(request.toolCallId).digest("hex")}`,
         role: "user",
         content: createUserInput(

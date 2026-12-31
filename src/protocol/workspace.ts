@@ -24,6 +24,12 @@ export type WorkspaceReadMediaResponse = Readonly<{
   base64: string
 }>
 
+export type WorkspaceReadHtmlResponse = Readonly<{
+  content: string
+  /** Only for rendering. Copy and edit always use the original file. */
+  withLocalAssets?: string
+}>
+
 export type WorkspaceReadForEditResponse = Readonly<{
   path: string
   content: string
@@ -69,26 +75,6 @@ export type WorkspaceGitInfo = Readonly<{
   branch?: string
   originUrl?: string
 }>
-
-export type WorkspacePullRequest = Readonly<{
-  number: number
-  title: string
-  state: "OPEN" | "CLOSED" | "MERGED"
-  isDraft: boolean
-  url: string
-  headRefName: string
-  updatedAt: string
-}>
-
-export type GitPullRequestsResponse =
-  | Readonly<{
-      available: true
-      pullRequests: readonly WorkspacePullRequest[]
-    }>
-  | Readonly<{
-      available: false
-      reason: "not_configured" | "unavailable"
-    }>
 
 export type GitDiffResponse = {
   path: string

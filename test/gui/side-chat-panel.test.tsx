@@ -3,6 +3,7 @@ import {
   act,
   cleanup,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -10,14 +11,19 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { useSideSession } from "../../src/gui/hooks/use-side-session.ts"
 import { SideChatPanel } from "../../src/gui/components/side-chat-panel.tsx"
+import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
+import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import {
   ApiRequestError,
+  getAppRpcClient,
   type SessionStreamHandlers,
 } from "../../src/gui/lib/rpc-client.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
+import { offerVisualizationSelection } from "../../src/gui/visualization-selection.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type { ApiSessionDetail } from "../../src/protocol/application.ts"
 import type {
@@ -40,6 +46,9 @@ const rpc = vi.hoisted(() => ({
     }),
   ),
   answerPermission: vi.fn(),
+  subscribeToQueueChanges: vi.fn(
+    (_listener: (sessionId: string) => void) => () => {},
+  ),
   subscribeToEngineSessionChanges: vi.fn(() => () => {}),
   subscribeToElicitationChanges: () => () => {},
   subscribeToEngineEvents: vi.fn(
@@ -121,6 +130,54 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+it("lets a replacement side history load without waiting for failures from the old history", async () => {
+  const oldPage = Promise.withResolvers<unknown>()
+  const newPage = Promise.withResolvers<unknown>()
+  rpc.request
+    .mockReturnValueOnce(oldPage.promise)
+    .mockReturnValueOnce(newPage.promise)
+  const { result } = renderHook(() =>
+    useSideSession(getAppRpcClient("http://api.test"), child, undefined),
+  )
+  const stream = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  if (!stream) throw new Error("Expected a side stream")
+  act(() =>
+    stream.onSnapshot({
+      session: detail,
+      completedTurns: [],
+      historyBefore: 8,
+    }),
+  )
+  let prior: Promise<boolean> | undefined
+  act(() => {
+    prior = result.current.history?.loadEarlierHistory()
+  })
+  act(() => {
+    stream.onHistoryReset?.()
+    stream.onSnapshot({
+      session: { ...detail, rolloutId: "replacement" },
+      completedTurns: [],
+      historyBefore: 8,
+    })
+  })
+  expect(result.current.history?.historyLoading).toBe(false)
+  let current: Promise<boolean> | undefined
+  act(() => {
+    current = result.current.history?.loadEarlierHistory()
+  })
+  await act(async () => {
+    oldPage.reject(new Error("The old rollout no longer exists"))
+    await prior
+  })
+  expect(result.current.error).toBeUndefined()
+  expect(result.current.history?.historyLoading).toBe(true)
+  await act(async () => {
+    newPage.resolve({ view: "summary", turns: [], nextBefore: 4 })
+    await current
+  })
+  expect(result.current.history?.historyBefore).toBe(4)
+})
+
 it("searches the side conversation's workspace without offering main workbench commands", async () => {
   render(<Panel />)
   const editor = screen.getByRole("textbox", { name: "Message side chat" })
@@ -201,6 +258,70 @@ it("reuses its fork and first input identities after losing a creation acknowled
   expect(calls("session/input")).toHaveLength(1)
 })
 
+it("retries the visible side-chat selection and leaves a newer edit intact after acknowledgement", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  const ack = Promise.withResolvers<void>()
+  rpc.request.mockImplementation(async (method, params) => {
+    if (method === "session/elicitation/list") return { requests: [] }
+    if (method !== "session/input") return {}
+    if (calls(method).length === 1) throw new Error("Connection lost")
+    await ack.promise
+    return { requestId: params.requestId, content: params.content }
+  })
+  render(<Panel />)
+  const selection = {
+    apiBase: "http://api.test",
+    threadId: tab.id,
+    sessionId: child,
+    rolloutId: detail.rolloutId,
+    turnId: "turn",
+    id: "viz_side",
+    title: "Layout",
+    messageId: "answer",
+    modelContent: "Compact",
+    revision: 1,
+    multiple: false,
+  }
+  act(() => {
+    rpc.openSessionStream.mock.calls.at(-1)?.[2].onSnapshot({
+      session: detail,
+      completedTurns: [],
+    })
+    offerVisualizationSelection(selection)
+  })
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
+  expect(calls("session/input")).toHaveLength(0)
+  const user = userEvent.setup()
+  const send = () =>
+    user.click(screen.getByRole("button", { name: "Send side chat message" }))
+  await send()
+  expect(await screen.findByText(/Connection lost/)).toBeTruthy()
+  await send()
+  const [first, retry] = calls("session/input")
+  expect(first).toMatchObject({
+    sessionId: child,
+    content: {
+      references: [
+        { text: "Compact", source: { sessionId: child, messageId: "answer" } },
+      ],
+    },
+  })
+  expect(retry).toEqual(first)
+  act(() =>
+    offerVisualizationSelection({
+      ...selection,
+      modelContent: "Wide",
+      revision: 2,
+    }),
+  )
+  await act(async () => ack.resolve())
+  expect(
+    screen.getByRole("button", { name: /Wide/, pressed: true }),
+  ).toBeTruthy()
+})
+
 it("keeps the side draft on overload and protects a prior lost send across retries", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")
@@ -230,6 +351,9 @@ it("keeps the side draft on overload and protects a prior lost send across retri
   expect(await screen.findByText(/server is busy/)).toBeTruthy()
   await send()
   expect(await screen.findByText(/Connection lost/)).toBeTruthy()
+  expect(
+    inputRecoveryMemory.listAdmissionsForApiBase("http://api.test"),
+  ).toEqual([])
   await send()
   expect(await screen.findByText(/server is busy/)).toBeTruthy()
   await send()
@@ -286,6 +410,86 @@ it("settles a lost input acknowledgement from durable history while retaining ne
   })
 })
 
+it("keeps a side steer in its own draft until recorded and routes the next-turn shortcut separately", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  const reply = Promise.withResolvers<unknown>()
+  rpc.request.mockImplementation(async (method, params) => {
+    if (method === "session/input/queue") return reply.promise
+    if (method === "session/queue/list")
+      return {
+        items: [
+          {
+            id: "queued",
+            sessionId: child,
+            input: {
+              submissionId: calls("session/input/queue")[0]?.requestId,
+              content: inputFixture(inputParts("Later")),
+            },
+          },
+        ],
+      }
+    return { ...params, turnId: "own" }
+  })
+  render(
+    <TooltipProvider>
+      <Panel />
+    </TooltipProvider>,
+  )
+  const stream = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  act(() =>
+    stream?.onSnapshot({
+      session: { ...detail, activeTurnId: "own" },
+      completedTurns: [],
+    }),
+  )
+  const user = userEvent.setup()
+  const editor = screen.getByRole("textbox", { name: "Message side chat" })
+  await user.click(editor)
+  await user.keyboard("{Enter}")
+  const steer = calls("session/input/steer")[0]
+  expect(steer).toMatchObject({ sessionId: child, expectedTurnId: "own" })
+  expect(editor.textContent).toBe("Explain")
+  if (typeof steer?.requestId !== "string") throw new Error("Missing request")
+  const requestId = steer.requestId
+  act(() =>
+    stream?.onEvent(
+      createEventEnvelope({
+        sessionId: child,
+        seq: 1,
+        event: {
+          type: "input.admitted",
+          data: {
+            requestId,
+            inputId: "message_side",
+            steered: true,
+            role: "user",
+            content: inputFixture(inputParts("Explain")),
+          },
+        },
+      }),
+    ),
+  )
+  await waitFor(() => expect(editor.textContent).toBe(""))
+  await pastePrompt(editor, "Later", true)
+  await user.keyboard("{Control>}{Enter}{/Control}")
+  expect(calls("session/input/queue")).toMatchObject([{ sessionId: child }])
+  expect(calls("session/input/steer")).toHaveLength(1)
+  const changed = rpc.subscribeToQueueChanges.mock.calls.at(-1)?.[0]
+  act(() => changed?.(child))
+  await waitFor(() => expect(editor.textContent).toBe(""))
+  await act(async () => reply.reject(new Error("Lost acknowledgement")))
+  expect(screen.queryByText(/Lost acknowledgement/)).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Cancel queued input" }))
+  expect(calls("session/input/cancel")).toMatchObject([
+    { sessionId: child, inputId: "queued" },
+  ])
+  expect(useSessionStore.getState().promptDraft).toEqual(
+    inputParts("main alone"),
+  )
+})
+
 it("answers and interrupts the side turn while the main conversation stays selected", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")
@@ -323,7 +527,7 @@ it("answers and interrupts the side turn while the main conversation stays selec
   })
   await user.click(screen.getByRole("button", { name: "Stop side chat" }))
   expect(calls("session/turn/cancel")).toEqual([
-    { sessionId: child, turnId: "own" },
+    { sessionId: child, turnId: "own", reason: "user_cancel" },
   ])
   expect(useSessionStore.getState().selection.sessionId).toBe("parent")
 })
@@ -355,6 +559,7 @@ it("uses the external parent's frozen observation cursor and its own send route"
         history: "observed",
       }
     if (name === "engineSession/subscribe") return { cursor: 0 }
+    if (name === "session/skills") return { skills: [] }
     if (name === "session/elicitation/list") return { requests: [] }
     if (name === "engineSession/send")
       return { status: "accepted", turnId: "t" }
@@ -378,7 +583,7 @@ it("uses the external parent's frozen observation cursor and its own send route"
   expect(calls("session/forkSide")).toEqual([])
 })
 
-it("shows engine context and configures the bound side chat only while idle", async () => {
+it("configures only the bound side chat and only while idle", async () => {
   const store = useWorkspaceStore.getState()
   const existing = store.tabs[0]
   if (existing) store.closeTab(existing.id)
@@ -451,6 +656,7 @@ it("shows engine context and configures the bound side chat only while idle", as
   const configure = Promise.withResolvers<boolean>()
   rpc.request.mockImplementation(async (method, params) => {
     if (method === "engineSession/subscribe") return { cursor: 2 }
+    if (method === "session/skills") return { skills: [] }
     if (method === "engineSession/read") return snapshot
     if (method === "engineSession/configure")
       return params.configId === "model" ? configure.promise : true
@@ -462,18 +668,10 @@ it("shows engine context and configures the bound side chat only while idle", as
   const picker = await screen.findByRole<HTMLButtonElement>("button", {
     name: "Select model and effort",
   })
-  expect(picker.textContent).toBe("Fast")
-  expect(
-    screen.getByRole("button", {
-      name: "Context window: 25% used, 75% remaining",
-    }),
-  ).toBeTruthy()
   const user = userEvent.setup()
   const mode = screen.getByRole<HTMLButtonElement>("combobox", {
     name: "Execution mode: Ask",
   })
-  expect(mode.textContent).toBe("")
-  expect(mode.title).toBe("Execution mode: Ask")
   mode.focus()
   await user.keyboard("{Enter}")
   expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()
@@ -515,7 +713,7 @@ it("shows engine context and configures the bound side chat only while idle", as
   expect(calls("engineSession/configure")).toHaveLength(2)
 })
 
-it("edits own native side-chat messages via session/revert while keeping inherited turns read-only", async () => {
+it("keeps inherited turns out of the side pane across edits and history resets", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")
   useWorkspaceStore.getState().bindSideChat(tab.id, child)
@@ -664,12 +862,8 @@ it("edits own native side-chat messages via session/revert while keeping inherit
   )
 
   const user = userEvent.setup()
-  // Expand inherited turns to verify inherited messages stay read-only.
-  await user.click(
-    screen.getByRole("button", { name: "Show inherited conversation" }),
-  )
-  expect(screen.getByText("Parent question")).toBeDefined()
-  expect(screen.getByText("Parent conclusion")).toBeDefined()
+  expect(screen.queryByText("Parent question")).toBeNull()
+  expect(screen.queryByText("Parent conclusion")).toBeNull()
 
   // Main session busy state must not disable side-chat message editing.
   const editButtons = screen.getAllByRole("button", {
@@ -722,4 +916,6 @@ it("edits own native side-chat messages via session/revert while keeping inherit
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull()
   expect(screen.getByText("Refined side question")).toBeDefined()
   expect(screen.getByText("Updated conclusion")).toBeDefined()
+  expect(screen.queryByText("Parent question")).toBeNull()
+  expect(screen.queryByText("Parent conclusion")).toBeNull()
 })

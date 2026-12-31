@@ -5,12 +5,18 @@ import type {
 } from "../../protocol/engine.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { ExecutionView } from "../../protocol/execution-view.ts"
+import type { QueuedInput } from "../../protocol/input-queue.ts"
 import {
   type InputContent,
   type InputDraft,
   inputContent,
   inputContentText,
 } from "../../protocol/user-input.ts"
+import {
+  nativeInputRoute,
+  submitEngineInput,
+  submitNativeInput,
+} from "../conversation-submission.ts"
 import { translate } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import {
@@ -36,6 +42,12 @@ import {
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
+import {
+  consumeVisualizationSelection,
+  isCurrentVisualizationSelection,
+  selectionReferences,
+  type VisualizationSelection,
+} from "../visualization-selection.ts"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 
@@ -43,11 +55,13 @@ export function useSideChatSubmission({
   tab,
   cwd,
   apiBase,
+  rolloutId,
   client,
   selectedModel,
   activeTurnId,
   routeError,
   view,
+  queued,
   external,
   config,
   onRejectedConfig,
@@ -55,16 +69,19 @@ export function useSideChatSubmission({
   tab: ChatTab
   cwd: string | undefined
   apiBase: string
+  rolloutId: string | undefined
   client: AppRpcClient
   selectedModel: ModelSelection | undefined
   activeTurnId: string | undefined
   routeError: string | undefined
   view: ExecutionView | undefined
+  queued: readonly QueuedInput[]
   external: EngineSessionSnapshot | undefined
   config?: readonly EngineConfigChoice[]
   onRejectedConfig?: (error: unknown) => void
 }) {
   const [pending, setPending] = useState(false)
+  const [awaitingTurn, setAwaitingTurn] = useState<string>()
   const [error, setError] = useState<string>()
   const [startingInput, setStartingInput] = useState<
     Readonly<{ content: InputContent; startedAt: string }> | undefined
@@ -83,6 +100,7 @@ export function useSideChatSubmission({
   const captured = useRef<
     | (Pick<ChatTab, "draft" | "excerpts"> & {
         clearedOptimistically?: boolean
+        visualization: VisualizationSelection | undefined
       })
     | undefined
   >(undefined)
@@ -120,13 +138,20 @@ export function useSideChatSubmission({
     if (!anchor.current && !observedAnchor.current) captureAnchor()
     return () => {
       mounted.current = false
+      if (!submitting.current && attempt.current) {
+        inputRecoveryMemory.acknowledgeAdmission(attempt.current)
+        attempt.current = undefined
+      }
     }
   }, [captureAnchor])
   const finish = (request: PendingAdmission) => {
     if (attempt.current !== request) return
+    if (mounted.current) setAwaitingTurn(undefined)
     inputRecoveryMemory.acknowledgeAdmission(request)
     attempt.current = undefined
     const original = captured.current
+    if (original?.visualization)
+      consumeVisualizationSelection(original.visualization)
     const store = useWorkspaceStore.getState()
     const current = store.tabs.find((entry) => entry.id === tab.id)
     if (
@@ -148,35 +173,45 @@ export function useSideChatSubmission({
   }
   // A durable input can precede a lost RPC response. The pane keeps the same
   // request for an explicit retry until either confirmation arrives.
-  const reconcile = useEffectEvent(() => {
+  const reconcile = useEffectEvent((waitingFor: string | undefined) => {
     const request = attempt.current
     if (!request) return
     const accepted = view?.entries.find(
       (entry) =>
         entry.kind === "user_input" && entry.requestId === request.requestId,
     )
+    const recorded =
+      accepted?.kind === "user_input"
+        ? accepted.content
+        : queued.find((item) => item.input.submissionId === request.requestId)
+            ?.input.content
     const receipt = external?.requests.find(
       (entry) => entry.requestId === request.requestId,
     )
     if (
-      accepted?.kind === "user_input" ||
+      recorded !== undefined ||
       receipt?.status === "accepted" ||
       receipt?.status === "terminal" ||
       receipt?.status === "queued"
     ) {
-      if (!engineId && accepted?.kind === "user_input")
-        inputAttachmentOwnership.promote(
-          apiBase,
-          request.content,
-          accepted.content,
-        )
+      if (!engineId && recorded)
+        inputAttachmentOwnership.promote(apiBase, request.content, recorded)
       finish(request)
       setError(undefined)
+    } else if (waitingFor && view && view.activeTurnId !== waitingFor) {
+      // An interrupted turn may never record a steer. Keep the original
+      // draft available for an explicit retry, never forward it automatically.
+      setAwaitingTurn(undefined)
+      setError(
+        translate(
+          "Input acknowledgement is pending. It will not be sent again automatically.",
+        ),
+      )
     }
   })
   useEffect(() => {
-    if (view || external) reconcile()
-  }, [view, external])
+    if (view || external || queued.length) reconcile(awaitingTurn)
+  }, [view, queued, external, awaitingTurn])
   useEffect(() => {
     if (
       startingInput &&
@@ -184,10 +219,20 @@ export function useSideChatSubmission({
     )
       setStartingInput(undefined)
   }, [startingInput, view, activeTurnId])
-  const submit = async (parts: InputDraft, mode?: "auto" | "queue") => {
+  const submit = async (
+    parts: InputDraft,
+    mode?: "auto" | "queue",
+    visualization?: VisualizationSelection,
+  ) => {
     if (
       submitting.current ||
-      (!engineId && activeTurnId) ||
+      awaitingTurn ||
+      (visualization &&
+        (engineId ||
+          !isCurrentVisualizationSelection(
+            { apiBase, threadId: tab.id, sessionId, rolloutId },
+            visualization,
+          ))) ||
       routeError ||
       (!hasInputDraft(parts) && !tab.excerpts.length)
     )
@@ -197,7 +242,7 @@ export function useSideChatSubmission({
     setError(undefined)
     const content = inputContent(
       parts,
-      tab.excerpts.length ? tab.excerpts : undefined,
+      selectionReferences(tab.excerpts, visualization),
     )
     const previousAttempt = attempt.current
     if (
@@ -210,6 +255,7 @@ export function useSideChatSubmission({
         inputRecoveryMemory.acknowledgeAdmission(attempt.current)
       attempt.current = inputRecoveryMemory.reserveAdmission({
         apiBase,
+        sideTabId: tab.id,
         sessionId: sessionId ?? draftId.current,
         content,
         ...(selectedModel ? { modelSelection: selectedModel } : {}),
@@ -235,6 +281,7 @@ export function useSideChatSubmission({
       draft: submittedDraft,
       excerpts: submittedExcerpts,
       clearedOptimistically: startedFromDraft,
+      visualization,
     }
     if (startedFromDraft) {
       setStartingInput({ content, startedAt: new Date().toISOString() })
@@ -281,11 +328,11 @@ export function useSideChatSubmission({
         useWorkspaceStore.getState().bindSideChat(tab.id, id)
       }
       if (engineId) {
-        const result = await client.request("engineSession/send", {
+        const result = await submitEngineInput(client, {
           sessionId: id,
           requestId: request.requestId,
-          text: inputContentText(content),
-          content,
+          text: inputContentText(request.content),
+          content: request.content,
           ...(mode === undefined ? {} : { mode }),
         })
         if (result.status === "rejected") {
@@ -296,14 +343,18 @@ export function useSideChatSubmission({
           return
         }
       } else {
-        const accepted = await client.request("session/input", {
-          sessionId: id,
-          requestId: request.requestId,
-          content,
-          ...(selectedModel ? { modelSelection: selectedModel } : {}),
-        })
-        if (accepted.requestId !== request.requestId)
-          throw new Error("Side chat input acknowledgement did not match.")
+        const accepted = await submitNativeInput(
+          client,
+          id,
+          request,
+          nativeInputRoute(mode, activeTurnId, "current"),
+        )
+        if (!("inputId" in accepted)) {
+          // Routing alone does not transfer ownership of draft attachments.
+          if (attempt.current === request && mounted.current)
+            setAwaitingTurn(accepted.turnId)
+          return
+        }
         inputAttachmentOwnership.promote(apiBase, content, accepted.content)
       }
       finish(request)
@@ -348,6 +399,8 @@ export function useSideChatSubmission({
     } finally {
       submitting.current = false
       if (mounted.current) setPending(false)
+      else if (attempt.current === request)
+        inputRecoveryMemory.acknowledgeAdmission(request)
     }
   }
   const autoSubmit = useEffectEvent(() => {
@@ -362,7 +415,7 @@ export function useSideChatSubmission({
   }, [sessionId, tab.origin?.question])
   return {
     submit,
-    pending,
+    pending: pending || awaitingTurn !== undefined,
     startingInput,
     error,
     clearError: useCallback(() => setError(undefined), []),

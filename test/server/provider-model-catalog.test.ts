@@ -15,13 +15,11 @@ afterEach(async () => {
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "yakitori-provider-catalog-"))
   let models = [{ id: "coder", context_length: 32000 }]
-  let status = 200
-  let now = 1_000_000
   const requests: { key: string | undefined; path: string | undefined }[] = []
   const endpoint = createServer((request, response) => {
     requests.push({ key: request.headers.authorization, path: request.url })
     if (request.url?.split("?")[0] === "/v1/models") {
-      response.writeHead(status, { "content-type": "application/json" })
+      response.writeHead(200, { "content-type": "application/json" })
       response.end(JSON.stringify({ data: models }))
       return
     }
@@ -53,8 +51,6 @@ async function fixture() {
         configPath: join(directory, "config.toml"),
       }),
       credentialDirectory: join(directory, "keys"),
-      now: () => now,
-      catalogTtlMs: 1000,
       apply: (providers) => {
         void registrySource.replace(providers)
       },
@@ -69,12 +65,6 @@ async function fixture() {
     requests,
     models: (next: typeof models) => {
       models = next
-    },
-    status: (value: number) => {
-      status = value
-    },
-    advance: () => {
-      now += 1001
     },
   }
 }
@@ -128,6 +118,33 @@ it("isolates catalog and connection results when credentials change", async () =
 it("previews without a write and restores model-authored changes after restart without exposing keys", async () => {
   const f = await fixture()
   const tool = createModelSourceTool(f.service)
+  const flash = {
+    action: "preview",
+    preset: "deepseek",
+    api_key: "private",
+    model_ids: ["deepseek-flash"],
+  }
+  const context = { workspaceRoot: f.directory }
+  expect(await tool.execute(flash, context)).toMatchObject({
+    ok: true,
+    output: {
+      configuration: {
+        wireApi: "anthropic_messages",
+        baseURL: "https://api.deepseek.com/anthropic",
+      },
+    },
+  })
+  expect(
+    await tool.execute({ ...flash, api_backend: "chat_completions" }, context),
+  ).toMatchObject({
+    ok: true,
+    output: {
+      configuration: {
+        wireApi: "openai_chat_completions",
+        baseURL: "https://api.deepseek.com",
+      },
+    },
+  })
   const preview = await tool.execute(
     {
       action: "preview",

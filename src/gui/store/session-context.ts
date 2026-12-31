@@ -33,13 +33,8 @@ export function createSessionContext(
 ) {
   const { getState: get, setState: set } = store
   const revisions = createSidebarRevisions()
-  const {
-    sessionListRevisions,
-    goalSnapshots,
-    summarySnapshots,
-    summaryReadRevisions,
-    unpublishedSessionIds,
-  } = revisions
+  const { goalSnapshots, summaryReadRevisions, unpublishedSessionIds } =
+    revisions
   let activeTaskCount = 0
   const pendingCreateIntents = new Set<number>()
   const inFlightAdmissions = new Set<string>()
@@ -67,6 +62,7 @@ export function createSessionContext(
     revision: number
     applied: number
     notification?: Promise<void>
+    latest?: Promise<void>
   } = { revision: 0, applied: 0 }
   const recovery = createInputRecovery(
     store,
@@ -128,7 +124,7 @@ export function createSessionContext(
       sessionId,
       goal,
     )
-    sidebarStore.setState({ sessionsByProject: next.sessionsByProject })
+    sidebarStore.setState({ sessionsById: next.sessionsById })
     set({ selectedSession: next.selectedSession })
   }
   const activateSession = (sessionId: string): SessionSelection => {
@@ -164,9 +160,10 @@ export function createSessionContext(
     get().sessionSelectionIntentRevision === selection.revision &&
     get().selection.sessionId === selection.sessionId
 
-  const projectQueuedInputs = (
+  const applyQueue = (
+    selection: SessionSelection,
     items: readonly QueuedInput[],
-    revision = queueReads.revision,
+    revision: number,
   ): void => {
     queueReads.applied = revision
     const pendingInputs = items.map((item) => ({
@@ -183,6 +180,49 @@ export function createSessionContext(
         ),
       },
     }))
+    for (const item of items) {
+      confirmAdmissionRequest(item.input.submissionId)
+      const admission = inputRecoveryMemory.readAdmissionByRequestId(
+        selection.apiBase,
+        selection.sessionId,
+        item.input.submissionId,
+      )
+      if (admission === undefined) continue
+      recovery.recordPromotedContent(admission.content, item.input.content)
+      if (admission.restored)
+        recovery.reconcileRecoveredInput(selection.sessionId, admission.content)
+      inputRecoveryMemory.acknowledgeAdmission(admission)
+    }
+    recovery.syncInputRecoveryNotice(selection.sessionId)
+  }
+
+  function refreshQueue(
+    selection: SessionSelection,
+    source: "replay" | "live",
+  ) {
+    const revision = ++queueReads.revision
+    const current = () =>
+      isCurrentSelection(selection) && revision === queueReads.revision
+    const read = getAppRpcClient(selection.apiBase)
+      .request("session/queue/list", { sessionId: selection.sessionId })
+      .then(
+        ({ items }) => {
+          if (current()) applyQueue(selection, items, revision)
+        },
+        (error: unknown) => {
+          // A failed replay keeps unconfirmed submissions available for retry.
+          if (
+            source === "live" &&
+            current() &&
+            get().message !== UNCONFIRMED_INPUT_NOTICE
+          )
+            set({
+              message: errorMessage(error, "Could not load queued inputs."),
+            })
+        },
+      )
+    queueReads.latest = read
+    return read
   }
 
   const retireRolloutRecovery = (apiBase: string, sessionId: string) => {
@@ -235,7 +275,6 @@ export function createSessionContext(
     get().streamCache.earlierHistoryLoads.delete(sessionId)
     get().streamCache.backgroundStreams.drop(cacheKey)
     get().streamCache.executionViews.delete(cacheKey)
-    summarySnapshots.delete(sessionId)
     summaryReadRevisions.set(
       sessionId,
       (summaryReadRevisions.get(sessionId) ?? 0) + 1,
@@ -265,34 +304,8 @@ export function createSessionContext(
       readThreadScopeValue(findScope, "find.revision", 0) + 1,
     )
     if (get().selection.sessionId === sessionId) queueReads.revision += 1
+    sidebarStore.getState().resetSessionRow(sessionId)
     set((state) => {
-      sidebarStore.setState({
-        sessionsByProject: Object.fromEntries(
-          Object.entries(sidebarStore.getState().sessionsByProject).map(
-            ([key, list]) => {
-              const { loading: _loading, ...settled } = list
-              return [
-                key,
-                {
-                  ...settled,
-                  sessions: list.sessions.map((session) => {
-                    if (session.id !== sessionId || "engineId" in session)
-                      return session
-                    const {
-                      active: _active,
-                      status: _status,
-                      latestCompletionSeq: _completion,
-                      seq: _seq,
-                      ...retained
-                    } = session
-                    return { ...retained, seq: 0 }
-                  }),
-                },
-              ]
-            },
-          ),
-        ),
-      })
       return {
         sessionHistoryRevisions: {
           ...state.sessionHistoryRevisions,
@@ -441,7 +454,8 @@ export function createSessionContext(
     pendingCancellations,
     pendingCreateIntents,
     pendingHistoryResets,
-    projectQueuedInputs,
+    applyQueue,
+    refreshQueue,
     providersStore,
     queueReads,
     reconcileRecoveryRollout,
@@ -450,12 +464,10 @@ export function createSessionContext(
     releaseUnsentSession,
     revisions,
     runTask,
-    sessionListRevisions,
     set,
     sidebarStore,
     store,
     summaryReadRevisions,
-    summarySnapshots,
     unpublishedSessionIds,
   }
 }

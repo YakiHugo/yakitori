@@ -62,6 +62,7 @@ export type SkillsSnapshot = Readonly<{
 export type SkillLoadInput = Readonly<{
   workspaceRoot?: string
   workingDirectory: string
+  includeRepoSkills?: boolean
   homeDir?: string
   userHomeDir?: string
   maxBytes?: number
@@ -131,11 +132,14 @@ export function createSkillsLoader(
   // Each invocation owns its inventory and parsed metadata. Sharing mutable
   // stat-keyed caches lets concurrent refreshes publish stale mixed snapshots.
   return async (input) => {
-    const directories = await instructionDirectories(
-      input.workingDirectory,
-      input.projectRootMarkers,
-      input.workspaceRoot,
-    )
+    const directories =
+      input.includeRepoSkills === false
+        ? []
+        : await instructionDirectories(
+            input.workingDirectory,
+            input.projectRootMarkers,
+            input.workspaceRoot,
+          )
     const roots = [
       ...directories.map((path) => ({
         path: join(path, ".agents", "skills"),

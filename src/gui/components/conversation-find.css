@@ -10,9 +10,6 @@
   box-shadow: 0 4px 18px #00000012;
   font-size: 12px;
 }
-.conversation-surface:has(.conversation-find) .conversation-content {
-  padding-top: 72px;
-}
 .conversation-find-row {
   display: flex;
   align-items: center;

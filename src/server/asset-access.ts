@@ -76,6 +76,8 @@ export type AssetAccessService = Readonly<{
 export type AssetAccessOptions = Readonly<{
   /** Internal application paths (state, config, credentials) denied to image reads. */
   internalRoots?: readonly string[]
+  /** Expected directory under the canonical store, derived from server metadata. */
+  resolveSessionFilesRoot?(sessionId: string): Promise<string | undefined>
   /** Grant lifetime in milliseconds (defaults to 1 hour). */
   ttlMs?: number
   /** Clock hook for deterministic tests. */
@@ -86,6 +88,7 @@ export type AssetAccessOptions = Readonly<{
 
 type IssuedAssetGrant = Readonly<{
   canonicalPath: string
+  imageSessionId: string | undefined
   basename: string
   mimeType: string
   device: bigint
@@ -118,7 +121,12 @@ export function createAssetAccess(
     .map((entry) => resolve(entry))
   const grants = new Map<string, IssuedAssetGrant>()
 
-  const resolveInternalRoots = async (): Promise<readonly string[]> => {
+  const canReadPath = async (
+    canonicalPath: string,
+    imageSessionId: string | undefined,
+  ): Promise<boolean> => {
+    if (hasGitSegment(canonicalPath) || isPosixDevicePath(canonicalPath))
+      return false
     const resolved = new Set<string>()
     for (const root of rawInternalRoots) {
       resolved.add(root)
@@ -129,7 +137,22 @@ export function createAssetAccess(
         // by its resolved lexical path.
       }
     }
-    return [...resolved]
+    const blocked = [...resolved].filter((root) =>
+      isWithinRoot(root, canonicalPath),
+    )
+    if (blocked.length === 0) return true
+    if (!imageSessionId || !options.resolveSessionFilesRoot) return false
+
+    // Compare the real file to the expected directory. Following a symlink
+    // on the directory itself could authorize a different session's files.
+    const filesRoot = await options.resolveSessionFilesRoot(imageSessionId)
+    return (
+      filesRoot !== undefined &&
+      isWithinRoot(filesRoot, canonicalPath) &&
+      blocked.every(
+        (root) => root !== filesRoot && isWithinRoot(root, filesRoot),
+      )
+    )
   }
 
   const pruneGrants = (currentTime: number): void => {
@@ -145,12 +168,15 @@ export function createAssetAccess(
 
   return {
     async createUrl(resource: AssetResource): Promise<AssetCreateUrlResponse> {
-      const internalRoots = await resolveInternalRoots()
-      const target = await resolveAuthorizedImagePath(
+      const target = await resolveImagePath(
         resource,
-        internalRoots,
         allowExternalConversationImages,
       )
+      const imageSessionId =
+        resource.kind === "conversation-image" ? resource.sessionId : undefined
+      if (!(await canReadPath(target.canonicalPath, imageSessionId))) {
+        throw new AssetAccessError("Image path is not allowed.", "forbidden")
+      }
       const opened = await openVerifiedImageFile(target.canonicalPath)
       let inspected: InspectedImage
       try {
@@ -170,6 +196,7 @@ export function createAssetAccess(
       const fileBasename = basename(target.canonicalPath)
       grants.set(token, {
         canonicalPath: target.canonicalPath,
+        imageSessionId,
         basename: fileBasename,
         mimeType: inspected.mimeType,
         device: opened.info.dev,
@@ -196,8 +223,7 @@ export function createAssetAccess(
       }
       if (input.filename !== grant.basename) return undefined
 
-      const internalRoots = await resolveInternalRoots()
-      if (isBlockedCanonicalPath(grant.canonicalPath, internalRoots)) {
+      if (!(await canReadPath(grant.canonicalPath, grant.imageSessionId))) {
         grants.delete(input.token)
         return undefined
       }
@@ -260,13 +286,12 @@ export function createAssetAccess(
   }
 }
 
-async function resolveAuthorizedImagePath(
+async function resolveImagePath(
   resource: AssetResource,
-  internalRoots: readonly string[],
   allowExternalConversationImages: boolean,
 ): Promise<Readonly<{ canonicalPath: string; mimeType: string }>> {
   if (resource.kind === "workspace-image") {
-    return resolveWorkspaceImagePath(resource.cwd, resource.path, internalRoots)
+    return resolveWorkspaceImagePath(resource.cwd, resource.path)
   }
   const rawPath = resource.path
   if (!rawPath || rawPath.includes("\0") || isNetworkOrDevicePath(rawPath)) {
@@ -279,7 +304,7 @@ async function resolveAuthorizedImagePath(
         "invalid_input",
       )
     }
-    return resolveWorkspaceImagePath(resource.cwd, rawPath, internalRoots)
+    return resolveWorkspaceImagePath(resource.cwd, rawPath)
   }
   if (hasGitSegment(rawPath) || isPosixDevicePath(rawPath)) {
     throw new AssetAccessError("Image path is not allowed.", "forbidden")
@@ -301,7 +326,7 @@ async function resolveAuthorizedImagePath(
           "invalid_input",
         )
       }
-      return resolveWorkspaceImagePath(resource.cwd, rel, internalRoots)
+      return resolveWorkspaceImagePath(resource.cwd, rel)
     }
   }
   if (!allowExternalConversationImages) {
@@ -328,9 +353,6 @@ async function resolveAuthorizedImagePath(
     )
   }
   const canonicalPath = await realpathOrThrow(candidate)
-  if (isBlockedCanonicalPath(canonicalPath, internalRoots)) {
-    throw new AssetAccessError("Image path is not allowed.", "forbidden")
-  }
   const canonicalMime = imageMimeFromExtension(
     extname(canonicalPath).toLowerCase(),
   )
@@ -346,7 +368,6 @@ async function resolveAuthorizedImagePath(
 async function resolveWorkspaceImagePath(
   cwd: string,
   path: string,
-  internalRoots: readonly string[],
 ): Promise<Readonly<{ canonicalPath: string; mimeType: string }>> {
   if (
     !path ||
@@ -386,12 +407,6 @@ async function resolveWorkspaceImagePath(
       "Path must stay within the workspace.",
       "forbidden",
     )
-  }
-  if (
-    hasGitSegment(relative(canonicalCwd, canonicalPath)) ||
-    isBlockedCanonicalPath(canonicalPath, internalRoots)
-  ) {
-    throw new AssetAccessError("Image path is not allowed.", "forbidden")
   }
   const canonicalMime = imageMimeFromExtension(
     extname(canonicalPath).toLowerCase(),
@@ -636,15 +651,6 @@ function isWithinRoot(root: string, target: string): boolean {
     rel === "" ||
     (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`))
   )
-}
-
-function isBlockedCanonicalPath(
-  canonicalPath: string,
-  internalRoots: readonly string[],
-): boolean {
-  if (hasGitSegment(canonicalPath) || isPosixDevicePath(canonicalPath))
-    return true
-  return internalRoots.some((root) => isWithinRoot(root, canonicalPath))
 }
 
 function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {

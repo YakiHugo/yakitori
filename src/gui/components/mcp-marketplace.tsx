@@ -289,19 +289,22 @@ export function McpMarketplace({
                 )}
               </div>
               <p>{t(preset.description)}</p>
-              <small>
-                {waiting
-                  ? t("Waiting for sign-in in your browser…")
-                  : server?.loginState === "failed"
-                    ? t("Sign-in failed. Try logging in again.")
-                    : server?.authenticated
-                      ? t("Signed in")
-                      : !preset.signIn
-                        ? t("No sign-in needed")
+              {waiting ||
+              server?.loginState === "failed" ||
+              server?.authenticated ||
+              preset.signIn ? (
+                <small>
+                  {waiting
+                    ? t("Waiting for sign-in in your browser…")
+                    : server?.loginState === "failed"
+                      ? t("Sign-in failed. Try logging in again.")
+                      : server?.authenticated
+                        ? t("Signed in")
                         : needsLogin
                           ? t("Added · sign in to finish")
                           : t("Sign in with {0}", preset.title)}
-              </small>
+                </small>
+              ) : null}
             </li>
           )
         })}

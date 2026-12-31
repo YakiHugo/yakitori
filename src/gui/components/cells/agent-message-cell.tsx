@@ -33,11 +33,7 @@ export function AgentMessageCell({
       >
         <p
           className="mb-1 text-caption text-muted-foreground"
-          title={
-            entry.sourceSessionId === undefined
-              ? undefined
-              : t("From session {0}", entry.sourceSessionId)
-          }
+          data-find-ignore=""
         >
           {label}
         </p>

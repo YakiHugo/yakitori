@@ -129,7 +129,8 @@ in the composer. An empty installation starts with account setup available.
 | `XAI_API_KEY` | Available to accounts explicitly using this environment variable |
 | `GROK_CREDENTIALS` | Grok CLI credentials file (default `~/.grok/auth.json`) |
 | `KIMI_API_KEY` | Available to Kimi Code accounts explicitly using this environment variable |
-| `EXA_API_KEY` | Optional; raises the Exa free-tier quota used by `web_search` |
+| `EXA_API_KEY` | Optional Exa credential for `web_search` |
+| `PARALLEL_API_KEY` / `TAVILY_API_KEY` | Optional search credentials when enabled in Runtime settings |
 | `HOST` / `PORT` | Server listen address (default `127.0.0.1:4141`) |
 
 Shell commands inherit the complete user environment by default. Optional
@@ -162,14 +163,66 @@ The model picker lists model identities across connected accounts. The host
 chooses an eligible account before creating a Turn and retains that account for
 its requests and retries. Account-local deployment aliases are equivalent only
 when their model configuration explicitly declares the same identity. External
-ACP engines remain separate execution owners.
+engines own their execution loop and context.
 
-Open **Settings → Engines** to find local ACP entry points. Yakitori checks
+Open **Settings → Engines** to find local engines. Yakitori checks
 known names on PATH without running candidates, installing packages or saving
 settings. Use **Rescan** after installing an engine or changing your login
-shell's PATH. `agy acp`, `cursor-agent acp`, `gemini --acp` and `opencode acp`
-run directly. Claude Code, Codex and Pi need `claude-agent-acp`, `codex-acp` and `pi-acp`
-respectively. Use **Add manually** for other commands or additional accounts.
+shell's PATH.
+
+Each product has one **Connect** action. Yakitori checks the direct interface
+first and tries an installed ACP fallback only if the direct handshake fails.
+Only the verified command is saved. A failed turn, login or configuration
+write never sends your message through a second engine.
+
+| Engine | Preferred connection | ACP fallback |
+| --- | --- | --- |
+| Codex | `codex app-server` | `codex-acp` |
+| OpenCode | `opencode serve` on authenticated loopback | `opencode acp` |
+| Claude Code | `claude` with bidirectional stream JSON | `claude-agent-acp` |
+| Pi | `pi --mode rpc` | `pi-acp` |
+
+Use **Update connection** on an existing standard ACP entry to verify the
+direct CLI. New conversations and favorites then use the direct connection.
+Existing sessions keep their original engine and remain accessible under
+**Previous connections**. Custom arguments and environments can select
+different accounts or policies and remain independent.
+
+The external CLI owns the tools and its permission policy. Yakitori forwards
+supported approvals for one-time decisions. Pi only asks for confirmation
+when a Pi extension requests it. These direct connections support text,
+streaming, model selection, interruption and continuing local conversations.
+OpenCode also imports session history. Its HTTP adapter checks the 1.x API
+and requires password authentication. Tested locally with OpenCode 1.15.10,
+Claude Code 2.1.318 and Pi 1.11.0.
+
+**Codex** connects directly to `codex app-server` over stdio.
+Sign in using the Codex CLI first. Connect verifies the protocol only. The CLI
+owns its configuration, sandbox, tools and threads. Use **Session history** to
+open an existing thread. On a completed reply, **Fork from here** starts a new
+conversation through that turn. **Start a side chat from here** uses the same
+cutoff when you send the first side message. Both leave the original thread
+and the workspace files intact. This requires `thread/turns/list` and bounded
+`thread/fork` support (tested with Codex CLI 0.163.0). Yakitori verifies the
+new history before binding it. An unverified fork can remain in Codex history.
+
+Keep existing ACP entries under their original IDs. Direct connections
+use a separate ID. For a custom executable, add a user configuration entry
+like the following in `~/.yakitori/config.toml`.
+
+```toml
+[engines.codex-app-server]
+protocol = "codex-app-server"
+label = "Codex"
+command = "codex"
+args = ["app-server"]
+```
+
+The other direct protocol values are `opencode-http`, `claude-stream-json`
+and `pi-rpc`. Omit `args` to use the default command arguments.
+Entries without `protocol` use ACP. Antigravity, Cursor, Gemini CLI and Grok
+Build expose ACP directly through `agy acp`, `cursor-agent acp`, `gemini --acp`
+and `grok agent stdio`. Use **Add manually** for additional ACP commands.
 
 **Browse ACP Registry** fetches the public index on demand. For these seven
 engines, **Install and verify** installs a private copy under `acp-engines/`
@@ -198,6 +251,30 @@ must be recreated with an explicit service and authentication source.
 
 Never commit API key values. `pnpm test` and `pnpm check` never require network
 access or credentials.
+
+### Web search
+
+Native sessions use Exa by default, with `EXA_API_KEY` if set. In **Settings →
+Runtime → Web search**, choose **Keyless · Exa → Parallel → Tavily** to use
+the three public services without sending keys. The equivalent user setting
+in `~/.yakitori/config.toml` is
+
+```toml
+[plugins.web_search]
+providers = ["exa", "parallel", "tavily"]
+use_environment_keys = false
+```
+
+Order matters. A timeout, network failure, service error or rate limit can send
+the same query to the next selected provider. Cancellation and denied access
+stop the search. Searches share a 25-second budget across all attempts and
+respect provider cooldowns. Projects cannot change this list.
+
+With an explicit list, environment keys are off unless you enable them.
+Keys can incur charges. To use your local Claude Code login, add `claude`
+to the list. This starts `claude mcp serve` in an empty directory and calls
+only `WebSearch`. It consumes Claude usage independently of the API key
+setting. External engines manage their own searches.
 
 ### Optional X search
 

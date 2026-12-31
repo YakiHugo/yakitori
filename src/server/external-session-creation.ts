@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { EngineSessionStateError } from "./engines/engine.ts"
+import type { ApprovalIntent } from "../protocol/acp-config.ts"
 import type { EngineConfigChoice } from "../protocol/engine.ts"
 
 // ACP session/new has no idempotency key. Persist the intent immediately before
@@ -12,6 +13,7 @@ export type ExternalSessionCreate = Readonly<{
   requestId?: string
   config?: readonly EngineConfigChoice[]
   selection?: Readonly<{ model: string; reasoningEffort?: string }>
+  approvalIntent?: ApprovalIntent
 }>
 
 export class ExternalSessionCreation<Session> {

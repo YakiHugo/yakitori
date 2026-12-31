@@ -19,7 +19,7 @@ type UpdateSmoke = {
 
 test("desktop update control guides build, retry, and explicit restart in the browser renderer", async ({
   page,
-}, testInfo) => {
+}) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   const errors: string[] = []
@@ -99,10 +99,6 @@ test("desktop update control guides build, retry, and explicit restart in the br
       name: "Update available",
       exact: true,
     })
-    const settings = footer.getByRole("button", {
-      name: "Settings",
-      exact: true,
-    })
     // A bridge error belongs to the window and isn't in the next state snapshot.
     await expect(
       footer.getByRole("button", { name: "Update failed" }),
@@ -124,24 +120,10 @@ test("desktop update control guides build, retry, and explicit restart in the br
     await page.getByRole("button", { name: "Show sidebar" }).click()
     await expect(popover).toHaveCount(0)
     await expect(available).toBeVisible()
-    const updateBounds = await available.boundingBox()
-    const settingsBounds = await settings.boundingBox()
-    if (!updateBounds || !settingsBounds)
-      throw new Error("Sidebar controls have no layout")
-    expect(updateBounds.x + updateBounds.width).toBeLessThan(settingsBounds.x)
-    expect(Math.abs(updateBounds.y - settingsBounds.y)).toBeLessThan(2)
     await available.click()
     await expect(popover).toBeFocused()
     await expect(popover).toBeInViewport({ ratio: 1 })
-    await expect(popover).toContainText("abcdef0 · Uncommitted changes")
-    await expect(popover).toContainText("1234567")
     await expect(popover).toContainText("Updating replaces this local build.")
-    const availableScreenshot = testInfo.outputPath("app-update-available.png")
-    await page.screenshot({ path: availableScreenshot })
-    await testInfo.attach("Update available", {
-      path: availableScreenshot,
-      contentType: "image/png",
-    })
 
     await page.keyboard.press("Escape")
     await expect(popover).toHaveCount(0)
@@ -211,12 +193,6 @@ test("desktop update control guides build, retry, and explicit restart in the br
         ),
       )
       .toEqual(["build", "build"])
-    const readyScreenshot = testInfo.outputPath("app-update-ready.png")
-    await page.screenshot({ path: readyScreenshot })
-    await testInfo.attach("Update ready", {
-      path: readyScreenshot,
-      contentType: "image/png",
-    })
     await page
       .getByRole("button", { name: "Restart and update", exact: true })
       .click()

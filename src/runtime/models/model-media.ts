@@ -1,14 +1,14 @@
 import { InvalidImageDataError } from "../../kernel/image-metadata.ts"
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
 import { formatPromptMentionContext } from "../../shared/prompt-mentions.ts"
-import { formatInputContext } from "../input-context.ts"
+import { formatInputContext } from "../../shared/input-context.ts"
 import type {
   ModelImageBlock,
   ModelMessage,
   ModelTarget,
-  ModelToolContentBlock,
+  ModelUserContentBlock,
 } from "./model.ts"
-import type { ModelCapabilities } from "./model-catalog.ts"
+import type { ModelCapabilities, ResolvedModel } from "./model-catalog.ts"
 import { adaptImagesForModel } from "./model-images.ts"
 import type { DocumentReadingCapabilities } from "./prepare-model-document.ts"
 import { prepareModelImage, validateModelImage } from "./prepare-model-image.ts"
@@ -18,6 +18,7 @@ export async function prepareModelMedia(
   input: Readonly<{
     deferImagePreparation?: boolean
     target: ModelTarget
+    nativeVideo?: ResolvedModel["nativeVideo"]
     imageCapabilities: Pick<
       ModelCapabilities,
       "imageDetailModes" | "inputModalities"
@@ -33,6 +34,7 @@ export async function prepareModelMedia(
     messages,
     input.target,
     input.imageCapabilities,
+    input.nativeVideo,
   ).messages
   const { createNativePdfBudget, prepareModelDocuments } = await import(
     "./prepare-model-document.ts"
@@ -79,7 +81,7 @@ export async function prepareModelMedia(
       }
       return image
     }
-    const content: ModelToolContentBlock[] = []
+    const content: ModelUserContentBlock[] = []
     // PDF raster/text fallback expands at its source slot, not after later text
     // or other assets. Keep the existing sequential PDF cache/budget boundary.
     for (const [contentIndex, block] of message.content.entries()) {
@@ -94,7 +96,8 @@ export async function prepareModelMedia(
             )
           throw cause
         }
-      } else if (block.type === "text") content.push(block)
+      } else if (block.type === "video" || block.type === "text")
+        content.push(block)
       else {
         const projected = await prepareModelDocuments(
           [block],
@@ -125,7 +128,9 @@ export async function prepareModelMedia(
           text: formatInputContext(contextAttachments),
         })
       resolved.push({ ...user, content })
-    } else resolved.push({ ...message, content })
+    } else if (content.every((block) => block.type !== "video"))
+      resolved.push({ ...message, content })
+    else throw new Error("Tool results cannot contain video attachments.")
   }
   return resolved
 }

@@ -1,13 +1,8 @@
-import type {
-  ApiSessionDetail,
-  ApiSessionSummary,
-} from "../../protocol/application.ts"
 import {
   isInputAdmittedEvent,
   isTurnCompletedEvent,
 } from "../../protocol/event-validation.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import type { LiveSessionEvent } from "../../protocol/live-events.ts"
 import {
   appendTurnActivityPage,
   createExecutionViewState,
@@ -19,18 +14,14 @@ import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,
 } from "../input-recovery-memory.ts"
+import { getAppRpcClient, type SessionStream } from "../lib/rpc-client.ts"
 import {
-  ApiRequestError,
-  getAppRpcClient,
-  type SessionStream,
-} from "../lib/rpc-client.ts"
-import {
-  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
-  reduceSessionExecution,
+  reduceSessionStream,
   sessionDisplayEvents,
-  turnHistoryPage,
+  readEarlierTurns,
+  readTurnActivity,
 } from "../lib/session-turn-history.ts"
 import type { RetainedSessionStream } from "./background-session-streams.ts"
 import { persistModelSelections } from "./session-composer-slice.ts"
@@ -41,7 +32,11 @@ import {
   executionViewKey,
   type SessionSelection,
 } from "./session-stream-cache.ts"
-import { type ProjectSessionList, withGoal } from "./sidebar-store.ts"
+import {
+  findSessionSummary,
+  withGoal,
+  withSidebarPresentation,
+} from "./sidebar-store.ts"
 export function createSessionStream(context: SessionContext) {
   const {
     authoritativeTurnRevisions,
@@ -55,7 +50,7 @@ export function createSessionStream(context: SessionContext) {
     isCurrentHistory,
     isCurrentSelection,
     pendingCancellations,
-    projectQueuedInputs,
+    refreshQueue,
     queueReads,
     reconcileRecoveredInput,
     reconcileRecoveryRollout,
@@ -81,18 +76,11 @@ export function createSessionStream(context: SessionContext) {
     if (!selection || before === undefined || rolloutId === undefined) return
     const cached = get().streamCache.earlierHistoryPage
     if (cached && isCurrentEarlierPage(cached)) return cached
-    const response = getAppRpcClient(selection.apiBase)
-      .request("session/turns/list", {
-        sessionId: selection.sessionId,
-        rolloutId,
-        before,
-        view: "summary",
-      })
-      .then((history) => {
-        if (history.view !== "summary")
-          throw new ApiRequestError("Expected a Turn summary page.")
-        return turnHistoryPage(history)
-      })
+    const response = readEarlierTurns(getAppRpcClient(selection.apiBase), {
+      sessionId: selection.sessionId,
+      rolloutId,
+      before,
+    })
     const page = {
       selection,
       rolloutId,
@@ -255,6 +243,10 @@ export function createSessionStream(context: SessionContext) {
       }))
     }
     const goalAtSubscribe = goalSnapshots.get(selection.sessionId)
+    const rowAtSubscribe = findSessionSummary(
+      sidebarStore.getState(),
+      selection.sessionId,
+    )
     try {
       const source = getAppRpcClient(get().apiBase).openSessionStream(
         selection.sessionId,
@@ -275,10 +267,34 @@ export function createSessionStream(context: SessionContext) {
             const previous = parked?.execution ?? get().execution
             const execution = hydrateSessionExecution(response, previous)
             const latestGoal = goalSnapshots.get(selection.sessionId)
-            const selectedSession =
+            const detail =
               latestGoal !== undefined && latestGoal !== goalAtSubscribe
                 ? withGoal(response.session, latestGoal.goal)
                 : response.session
+            const sidebar = sidebarStore.getState()
+            const row = findSessionSummary(sidebar, detail.id)
+            // Opening or reconnecting can race a pin, approval or side-chat
+            // update. A delayed transcript must not undo that navigation.
+            const changed =
+              row &&
+              (row !== rowAtSubscribe ||
+                (row.rolloutId === detail.rolloutId && row.seq > detail.seq))
+            let selectedSession = detail
+            if (changed) {
+              const { sideChats: _oldSides, ...base } = detail
+              selectedSession = withSidebarPresentation(
+                {
+                  ...base,
+                  ...(row.title === undefined ? {} : { title: row.title }),
+                  ...(row.sideChats ? { sideChats: row.sideChats } : {}),
+                },
+                sidebar.sidebar,
+              )
+            }
+            if (row) {
+              if (changed) sidebar.applySessionProgress(detail)
+              else sidebar.applySessionSummary(detail)
+            }
             if (parked !== undefined) {
               get().streamCache.executionViews.set(viewKey, {
                 queuedItems: parked.queuedItems,
@@ -309,10 +325,6 @@ export function createSessionStream(context: SessionContext) {
               restoringModelSelectionFor = undefined
             }
             sidebarStore.setState({
-              sessionsByProject: replaceSessionSummaryInLists(
-                sidebarStore.getState().sessionsByProject,
-                selectedSession,
-              ),
               currentProject: response.session.projectId,
             })
             set({
@@ -485,42 +497,22 @@ export function createSessionStream(context: SessionContext) {
                   checkedRequestIds,
                 )
               }
-              let queuedRequestIds = new Set<string>()
-              try {
-                const revision = ++queueReads.revision
-                const queue = await getAppRpcClient(get().apiBase).request(
-                  "session/queue/list",
-                  { sessionId: selection.sessionId },
-                )
-                if (!isCurrentSelection(selection)) return
-                if (revision === queueReads.revision)
-                  projectQueuedInputs(queue.items)
-                queuedRequestIds = new Set(
-                  queue.items.map((item) => item.input.submissionId),
-                )
-                for (const item of queue.items) {
-                  const pending = inputRecoveryMemory.readAdmissionByRequestId(
-                    get().apiBase,
-                    selection.sessionId,
-                    item.input.submissionId,
-                  )
-                  if (pending)
-                    recordPromotedContent(pending.content, item.input.content)
-                }
-              } catch {
-                // A failed queue lookup leaves the in-memory snapshot available
-                // for retry. Restoring it favors recovery over deduplication.
+              // Queue notifications can supersede replay. Only decide which
+              // drafts remain unconfirmed after the newest read has settled.
+              let read = refreshQueue(selection, "replay")
+              for (;;) {
+                await read
+                if (!isCurrentSelection(selection) || get().stream !== source)
+                  return
+                if (!queueReads.latest || queueReads.latest === read) break
+                read = queueReads.latest
               }
-              if (!isCurrentSelection(selection)) return
               const execution = get().execution
               for (const admission of inputRecoveryMemory.listAdmissionsForSession(
                 get().apiBase,
                 selection.sessionId,
               )) {
-                if (
-                  execution.admittedRequestIds[admission.requestId] ||
-                  queuedRequestIds.has(admission.requestId)
-                ) {
+                if (execution.admittedRequestIds[admission.requestId]) {
                   confirmAdmissionRequest(admission.requestId)
                   if (admission.restored)
                     reconcileRecoveredInput(
@@ -551,18 +543,15 @@ export function createSessionStream(context: SessionContext) {
               if (parked === undefined || event.seq <= parked.execution.lastSeq)
                 return
               reconcileAdmissionEvent(event)
-              const execution = reduceSessionExecution(parked.execution, {
-                type: "durable",
-                event,
-              })
-              const session = applyDurableSessionDetail(
-                parked.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(parked.selectedSession, parked.execution, {
+                  type: "durable",
+                  event,
+                })
               get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
-                selectedSession: session,
+                selectedSession,
               })
               if (isTurnCompletedEvent(event)) {
                 authoritativeTurns.set(
@@ -582,35 +571,22 @@ export function createSessionStream(context: SessionContext) {
                 restoreQuestionDrafts(selection.sessionId, parked.execution)
               }
               updateParkedActivity(execution)
-              sidebarStore.setState((sidebar) => ({
-                sessionsByProject: updateSessionSummaryInLists(
-                  sidebar.sessionsByProject,
-                  session,
-                ),
-              }))
+              if (selectedSession)
+                sidebarStore.getState().applySessionProgress(selectedSession)
               return
             }
             if (event.seq <= get().execution.lastSeq) return
             reconcileAdmissionEvent(event)
             const questionsBeforeEvent = get().execution
             set((state) => {
-              const selectedSession = applyDurableSessionDetail(
-                state.selectedSession,
-                event,
-              )
-              sidebarStore.setState({
-                sessionsByProject: updateSessionSummaryInLists(
-                  sidebarStore.getState().sessionsByProject,
-                  selectedSession,
-                ),
-              })
-              return {
-                selectedSession,
-                execution: reduceSessionExecution(state.execution, {
+              const { session: selectedSession, execution } =
+                reduceSessionStream(state.selectedSession, state.execution, {
                   type: "durable",
                   event,
-                }),
-              }
+                })
+              if (selectedSession)
+                sidebarStore.getState().applySessionProgress(selectedSession)
+              return { selectedSession, execution }
             })
             if (isTurnCompletedEvent(event)) {
               authoritativeTurns.set(
@@ -635,14 +611,11 @@ export function createSessionStream(context: SessionContext) {
             if (get().stream !== source || !isCurrentSelection(selection)) {
               const parked = parkedView(source)
               if (parked === undefined) return
-              const execution = reduceExecutionView(parked.execution, {
-                type: "transient",
-                event,
-              })
-              const selectedSession = applyTransientSessionDetail(
-                parked.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(parked.selectedSession, parked.execution, {
+                  type: "transient",
+                  event,
+                })
               get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
@@ -654,23 +627,24 @@ export function createSessionStream(context: SessionContext) {
               return
             }
             const questionsBeforeEvent = get().execution
-            set((state) => ({
-              selectedSession: applyTransientSessionDetail(
-                state.selectedSession,
-                event,
-              ),
-              execution: reduceExecutionView(state.execution, {
-                type: "transient",
-                event,
-              }),
-              ...(event.type === "runtime.warning" &&
-              event.code !== "model.retry"
-                ? { message: event.message, messageKind: "warning" as const }
-                : event.type === "session.error" &&
-                    event.operation !== "turn_input"
-                  ? { message: event.message, messageKind: "error" as const }
-                  : {}),
-            }))
+            set((state) => {
+              const { session: selectedSession, execution } =
+                reduceSessionStream(state.selectedSession, state.execution, {
+                  type: "transient",
+                  event,
+                })
+              return {
+                selectedSession,
+                execution,
+                ...(event.type === "runtime.warning" &&
+                event.code !== "model.retry"
+                  ? { message: event.message, messageKind: "warning" as const }
+                  : event.type === "session.error" &&
+                      event.operation !== "turn_input"
+                    ? { message: event.message, messageKind: "error" as const }
+                    : {}),
+              }
+            })
             if (event.type === "turn.finished")
               restoreQuestionDrafts(selection.sessionId, questionsBeforeEvent)
           },
@@ -814,13 +788,12 @@ export function createSessionStream(context: SessionContext) {
       const key = JSON.stringify([selection.revision, rolloutId, turnId])
       const ongoing = activityLoads.get(key)
       if (ongoing) return ongoing
-      const request = getAppRpcClient(selection.apiBase)
-        .request("session/turn/activity", {
-          sessionId: selection.sessionId,
-          rolloutId,
-          turnId,
-          ...(before === "unloaded" ? {} : { before }),
-        })
+      const request = readTurnActivity(getAppRpcClient(selection.apiBase), {
+        sessionId: selection.sessionId,
+        rolloutId,
+        turnId,
+        before,
+      })
         .then((page) => {
           if (
             !isCurrentSelection(selection) ||
@@ -828,12 +801,6 @@ export function createSessionStream(context: SessionContext) {
             get().execution.deferredTurnActivity[turnId] !== before
           )
             return
-          if (
-            before !== "unloaded" &&
-            page.nextBefore !== undefined &&
-            page.nextBefore >= before
-          )
-            throw new ApiRequestError("Earlier activity did not advance.")
           set((current) => ({
             execution: appendTurnActivityPage(
               current.execution,
@@ -853,7 +820,7 @@ export function createSessionStream(context: SessionContext) {
     loadEarlierHistory: async (options) => {
       const page = readEarlierHistory()
       if (!page) return false
-      const { selection, before } = page
+      const { selection } = page
       const sessionId = selection.sessionId
       const key = `history:${sessionId}`
       const loading = get().streamCache.earlierHistoryLoads.get(sessionId)
@@ -865,12 +832,6 @@ export function createSessionStream(context: SessionContext) {
       try {
         const response = await page.response
         if (!isCurrentEarlierPage(page)) return false
-        if (
-          response.historyBefore !== undefined &&
-          response.historyBefore >= before
-        ) {
-          throw new ApiRequestError("Earlier history did not advance.")
-        }
         options?.beforePrepend?.()
         if (!isCurrentEarlierPage(page)) return false
         if (get().streamCache.earlierHistoryPage === page)
@@ -939,88 +900,4 @@ export function createSessionStream(context: SessionContext) {
       runningSessionIds = active
     },
   }
-}
-function applyTransientSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: LiveSessionEvent,
-): ApiSessionDetail | undefined {
-  if (session === undefined || event.sessionId !== session.id) return session
-  if (event.type === "turn.finished" && event.turnId === session.activeTurnId) {
-    const { activeTurnId: _, ...withoutActiveTurn } = session
-    return { ...withoutActiveTurn, active: false }
-  }
-  return session
-}
-
-// Both sides are Object.is-stable when no summary field would change, so
-// durable stream events do not rebuild lists the selected session is not in.
-function updateSessionSummary(
-  sessions: ProjectSessionList["sessions"],
-  selectedSession: ApiSessionDetail | undefined,
-): ProjectSessionList["sessions"] {
-  if (selectedSession === undefined) return sessions
-  const index = sessions.findIndex(
-    (session) => session.id === selectedSession.id,
-  )
-  const session = index < 0 ? undefined : sessions[index]
-  if (
-    session === undefined ||
-    "engineId" in session ||
-    selectedSession.seq < session.seq ||
-    (session.seq === selectedSession.seq &&
-      session.updatedAt === selectedSession.updatedAt)
-  ) {
-    return sessions
-  }
-  return sessions.map((entry, entryIndex) =>
-    entryIndex === index && !("engineId" in entry)
-      ? {
-          ...entry,
-          seq: selectedSession.seq,
-          updatedAt: selectedSession.updatedAt,
-          ...(selectedSession.latestCompletionSeq === undefined
-            ? {}
-            : {
-                latestCompletionSeq: Math.max(
-                  entry.latestCompletionSeq ?? 0,
-                  selectedSession.latestCompletionSeq,
-                ),
-              }),
-        }
-      : entry,
-  )
-}
-
-function updateSessionSummaryInLists(
-  lists: Record<string, ProjectSessionList>,
-  selectedSession: ApiSessionDetail | undefined,
-): Record<string, ProjectSessionList> {
-  if (selectedSession === undefined) return lists
-  let changed = false
-  const next = Object.fromEntries(
-    Object.entries(lists).map(([key, list]) => {
-      const sessions = updateSessionSummary(list.sessions, selectedSession)
-      if (sessions === list.sessions) return [key, list]
-      changed = true
-      return [key, { ...list, sessions }]
-    }),
-  )
-  return changed ? next : lists
-}
-
-export function replaceSessionSummaryInLists(
-  lists: Record<string, ProjectSessionList>,
-  summary: ApiSessionSummary,
-): Record<string, ProjectSessionList> {
-  return Object.fromEntries(
-    Object.entries(lists).map(([key, list]) => [
-      key,
-      {
-        ...list,
-        sessions: list.sessions.map((session) =>
-          session.id === summary.id ? summary : session,
-        ),
-      },
-    ]),
-  )
 }

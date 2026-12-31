@@ -33,7 +33,10 @@ extension Computer {
         try requireUnlockedScreen(screenLocked())
         let axWindows = try applicationAXWindows(pid)
         let window: AXUIElement?
-        if ["activate", "hide", "show"].contains(action) { window = nil }
+        if ["activate", "hide", "show"].contains(action) {
+            window = nil
+            onPreviewTarget?([:])
+        }
         else {
             guard let id = args["window_id"] as? UInt32,
                   let identity = try windows(includeHidden: true).first(where: { $0.pid == pid && $0.windowID == id }),
@@ -41,6 +44,7 @@ extension Computer {
                 throw ComputerFailure("window_not_found", "The exact window is no longer accessible; list with include_hidden=true for minimized windows.")
             }
             window = element
+            try watchInput(in: [identity])
         }
         var change: (String, CFTypeRef)?
         switch action {
@@ -58,6 +62,7 @@ extension Computer {
             change = (kAXSizeAttribute, encoded)
         default: break
         }
+        try Task.checkCancellation()
         try requireIdleForeground(action == "activate")
         snapshot = nil
         try resource.advanceRevision(pid)

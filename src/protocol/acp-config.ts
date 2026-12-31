@@ -123,6 +123,53 @@ function executionOptions(control: AcpConfigControl): AcpConfigControl {
 
 export const clientBypassMode = "yakitori:bypass"
 
+export const approvalIntents = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const
+
+export type ApprovalIntent = (typeof approvalIntents)[number]
+
+export function isApprovalIntent(value: unknown): value is ApprovalIntent {
+  return (
+    typeof value === "string" &&
+    (approvalIntents as readonly string[]).includes(value)
+  )
+}
+
+export function approvalIntentRank(intent: ApprovalIntent): number {
+  return approvalIntents.indexOf(intent)
+}
+
+const modeIntentAliases: Readonly<Record<string, ApprovalIntent>> = {
+  default: "approval-required",
+  ask: "approval-required",
+  approvalrequired: "approval-required",
+  requestapproval: "approval-required",
+  manual: "approval-required",
+  onrequest: "approval-required",
+  untrusted: "approval-required",
+  acceptedits: "auto-accept-edits",
+  autoedit: "auto-accept-edits",
+  autoacceptedits: "auto-accept-edits",
+  auto: "auto",
+  "yakitori:bypass": "full-access",
+  bypass: "full-access",
+  bypasspermissions: "full-access",
+  fullaccess: "full-access",
+  dangerfullaccess: "full-access",
+}
+
+export function approvalIntentForModeOption(
+  value: string,
+): ApprovalIntent | undefined {
+  const trimmed = value.trim().toLowerCase()
+  if (trimmed === clientBypassMode) return "full-access"
+  return modeIntentAliases[trimmed.replace(/[-_\s]/g, "")]
+}
+
 export function isAcpBypassOption(value: string): boolean {
   return [
     clientBypassMode,
@@ -141,6 +188,70 @@ export function antigravityPermissionControl(
       isAcpModeControl(control) &&
       control.options.some(({ value }) => value === "default"),
   )
+}
+
+export function resolveApprovalIntentFromControls(
+  controls: readonly AcpConfigControl[],
+  selectedPermissionMode?: string,
+): ApprovalIntent | undefined {
+  if (selectedPermissionMode !== undefined) {
+    const selected = approvalIntentForModeOption(selectedPermissionMode)
+    if (selected !== undefined) return selected
+  }
+  for (const control of controls) {
+    if (!isAcpModeControl(control)) continue
+    const intent = approvalIntentForModeOption(control.value)
+    if (intent !== undefined) return intent
+  }
+  return undefined
+}
+
+// Resolve a requested intent against the target engine's mode options without
+// ever escalating past the requested rank. Unknown options are ignored.
+export function resolveApprovalIntentChoice(
+  controls: readonly AcpConfigControl[],
+  intent: ApprovalIntent,
+  options?: Readonly<{ includeClientBypass?: boolean }>,
+):
+  | Readonly<{
+      control: AcpConfigControl
+      value: string
+      intent: ApprovalIntent
+    }>
+  | undefined {
+  const ceiling = approvalIntentRank(intent)
+  const agyControl = options?.includeClientBypass
+    ? antigravityPermissionControl(controls)
+    : undefined
+  const modeControls = controls.filter(isAcpModeControl)
+  const ordered = agyControl
+    ? [agyControl, ...modeControls.filter((control) => control !== agyControl)]
+    : modeControls
+  for (const control of ordered) {
+    const candidates: Array<{ value: string; intent: ApprovalIntent }> = []
+    for (const option of control.options) {
+      const mapped = approvalIntentForModeOption(option.value)
+      if (mapped !== undefined)
+        candidates.push({ value: option.value, intent: mapped })
+    }
+    if (control === agyControl) {
+      candidates.push({ value: clientBypassMode, intent: "full-access" })
+    }
+    if (candidates.length === 0) continue
+    let best: { value: string; intent: ApprovalIntent; rank: number } | undefined
+    for (const candidate of candidates) {
+      const rank = approvalIntentRank(candidate.intent)
+      if (rank > ceiling) continue
+      if (best === undefined || rank > best.rank) {
+        best = { ...candidate, rank }
+      }
+    }
+    if (best !== undefined) {
+      return { control, value: best.value, intent: best.intent }
+    }
+    return undefined
+  }
+  return undefined
 }
 
 export function withClientBypassMode(

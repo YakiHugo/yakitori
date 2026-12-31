@@ -1,3 +1,11 @@
+import { isDeepStrictEqual } from "node:util"
+import type { WebSearchConfiguration } from "../../protocol/configuration.ts"
+import {
+  SEARCH_WINDOW_MS,
+  type WebSearchFailureCode,
+  type WebSearchOutcome,
+} from "./web-search-results.ts"
+import { searchWebApi, type WebSearchHttpOptions } from "./web-search-http.ts"
 import type { RuntimeTool, ToolExecutionResult } from "./types.ts"
 import { plainToolName } from "./tool-name.ts"
 import { noToolApprovalRequired } from "./approval-requirements.ts"
@@ -6,144 +14,100 @@ import {
   webSearchExecution,
 } from "./execution-descriptors.ts"
 
-// Exa's public MCP is the intentional cross-provider default: free access
-// without separate search credentials or a paid search-model request.
-// https://exa.ai/mcp — a direct tools/call POST requires no handshake.
-// EXA_API_KEY raises the quota; it is sent as a query parameter because that
-// is the endpoint's auth mechanism, so the key appears in the request URL
-// and in any URL logging. This is an accepted tradeoff.
-const DEFAULT_ENDPOINT = "https://mcp.exa.ai/mcp"
-const EXA_TOOL_NAME = "web_search_exa"
-const NUM_RESULTS = 8
-const DEFAULT_TIMEOUT_MS = 25_000
+// Keep the original Exa destination and credential behavior until the user
+// explicitly chooses which additional services may receive a query.
+const DEFAULT_SEARCH: WebSearchConfiguration = {
+  providers: ["exa"],
+  useEnvironmentKeys: true,
+}
 const MAX_QUERY_CHARACTERS = 2_048
-// Result digests are small JSON; cap the buffered response so a misbehaving
-// endpoint cannot exhaust memory.
-const MAX_RESPONSE_BYTES = 1_048_576
 const CITATION_REMINDER =
   "Cite the relevant URLs from these results as markdown links when you use them."
-
-export type WebSearchFailureCode =
-  | "search_timeout"
-  | "aborted"
-  | "network_error"
-  | "search_error"
-
-export type WebSearchOutcome =
-  | { readonly ok: true; readonly text: string }
-  | {
-      readonly ok: false
-      readonly code: WebSearchFailureCode
-      readonly message: string
-    }
 
 export type WebSearchProvider = (
   query: string,
   signal?: AbortSignal,
 ) => Promise<WebSearchOutcome>
 
-export type ExaMcpSearchProviderOptions = {
-  readonly endpoint?: string
-  readonly apiKey?: string
-  readonly fetchFn?: typeof fetch
+export type WebSearchProviderOptions = WebSearchHttpOptions & {
+  readonly readConfiguration?: () => Promise<WebSearchConfiguration | undefined>
+  readonly claude?: WebSearchProvider
   readonly timeoutMs?: number
 }
 
-export function createExaMcpSearchProvider(
-  options: ExaMcpSearchProviderOptions = {},
+export function createWebSearchProvider(
+  options: WebSearchProviderOptions = {},
 ): WebSearchProvider {
-  const endpoint = endpointUrl(
-    options.endpoint ?? DEFAULT_ENDPOINT,
-    options.apiKey ?? process.env.EXA_API_KEY,
-  )
-  const fetchFn = options.fetchFn ?? fetch
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-
   return async (query, signal) => {
-    // One deadline for the whole exchange, including the body read.
-    const timeout = new AbortController()
-    const timer = setTimeout(() => timeout.abort(), timeoutMs)
-    const combined =
-      signal === undefined
-        ? timeout.signal
-        : AbortSignal.any([timeout.signal, signal])
-    try {
-      const response = await fetchFn(endpoint, {
-        method: "POST",
-        redirect: "manual",
-        signal: combined,
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "user-agent": "yakitori web_search",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: EXA_TOOL_NAME,
-            arguments: { query, numResults: NUM_RESULTS },
-          },
-        }),
-      })
-      // Unlike web_fetch, a non-2xx here carries nothing useful for the model.
-      if (!response.ok) {
-        await response.body?.cancel()
+    const deadline = performance.now() + (options.timeoutMs ?? SEARCH_WINDOW_MS)
+    const config = (await options.readConfiguration?.()) ?? DEFAULT_SEARCH
+    const failures: string[] = []
+    let code: WebSearchFailureCode = "search_error"
+    for (const [index, id] of config.providers.entries()) {
+      // A settings change may withdraw permission while an earlier provider
+      // is in flight. Never forward an existing query to a newly selected one.
+      if (
+        index > 0 &&
+        options.readConfiguration &&
+        !isDeepStrictEqual(
+          config,
+          (await options.readConfiguration()) ?? DEFAULT_SEARCH,
+        )
+      )
         return {
           ok: false,
           code: "search_error",
-          message: `web_search endpoint responded HTTP ${response.status} ${response.statusText}.`,
+          message: "Web search settings changed. Retry the search.",
         }
-      }
-      return parseMcpBody(await readResponseText(response, MAX_RESPONSE_BYTES))
-    } catch (error) {
-      if (signal?.aborted) {
-        return {
-          ok: false,
-          code: "aborted",
-          message: "web_search was aborted.",
-        }
-      }
-      if (timeout.signal.aborted) {
+      if (signal?.aborted) return aborted()
+      // Divide the remaining budget, returning unused time to later services.
+      const remaining = deadline - performance.now()
+      if (remaining <= 0)
         return {
           ok: false,
           code: "search_timeout",
-          message: `web_search timed out after ${Math.round(timeoutMs / 1_000)}s waiting for the search endpoint.`,
+          message: "Web search timed out.",
         }
+      const timeout = AbortSignal.timeout(
+        Math.ceil(remaining / (config.providers.length - index)),
+      )
+      const attempt = signal ? AbortSignal.any([signal, timeout]) : timeout
+      const result =
+        id === "claude"
+          ? await options.claude?.(query, attempt)
+          : await searchWebApi(
+              id,
+              query,
+              attempt,
+              config.useEnvironmentKeys === true,
+              options,
+            )
+      if (signal?.aborted) return aborted()
+      if (timeout.aborted) {
+        code = "search_timeout"
+        failures.push(`${id}: timed out`)
+      } else if (!result) {
+        code = "search_error"
+        failures.push("Claude Code is unavailable.")
+      } else if (result.ok) {
+        return { ...result, provider: id }
+      } else {
+        code = result.code
+        failures.push(`${id}: ${result.message}`)
+        if (
+          result.terminal ||
+          code === "aborted" ||
+          code === "search_access_denied"
+        )
+          break
       }
-      return {
-        ok: false,
-        code: "network_error",
-        message: `web_search failed to reach the search endpoint: ${error instanceof Error ? error.message : String(error)}`,
-      }
-    } finally {
-      clearTimeout(timer)
     }
+    return { ok: false, code, message: failures.join("\n") }
   }
 }
 
-async function readResponseText(
-  response: Response,
-  maxBytes: number,
-): Promise<string> {
-  if (response.body === null) return ""
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let received = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    received += value.byteLength
-    if (received > maxBytes) {
-      const kept = value.subarray(0, value.byteLength - (received - maxBytes))
-      if (kept.byteLength > 0) chunks.push(kept)
-      await reader.cancel().catch(() => {})
-      break
-    }
-    chunks.push(value)
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks))
+function aborted(): WebSearchOutcome {
+  return { ok: false, code: "aborted", message: "web_search was aborted." }
 }
 
 export type WebSearchToolOptions = {
@@ -153,7 +117,7 @@ export type WebSearchToolOptions = {
 export function createWebSearchTool(
   options: WebSearchToolOptions = {},
 ): RuntimeTool {
-  const provider = options.provider ?? createExaMcpSearchProvider()
+  const provider = options.provider ?? createWebSearchProvider()
   return {
     toolName: plainToolName("web_search"),
     description:
@@ -193,7 +157,8 @@ export function createWebSearchTool(
         output: {
           query: parsed.query,
           characters: outcome.text.length,
-          links: extractLinks(outcome.text),
+          ...(outcome.provider && { provider: outcome.provider }),
+          links: outcome.links ?? extractLinks(outcome.text),
           content,
         },
         content,
@@ -221,78 +186,6 @@ function extractLinks(text: string): readonly {
   return links
 }
 
-// The endpoint answers either one JSON-RPC document or an SSE stream of
-// data: lines carrying JSON-RPC payloads (opencode handles both).
-function parseMcpBody(body: string): WebSearchOutcome {
-  for (const payload of mcpPayloads(body)) {
-    const outcome = interpretPayload(payload)
-    if (outcome !== undefined) return outcome
-  }
-  return {
-    ok: false,
-    code: "search_error",
-    message: "web_search could not parse the search endpoint response.",
-  }
-}
-
-function mcpPayloads(body: string): unknown[] {
-  const trimmed = body.trim()
-  if (trimmed.startsWith("{")) return [parseJson(trimmed)]
-  return body
-    .split("\n")
-    .filter((line) => line.startsWith("data: "))
-    .map((line) => parseJson(line.slice("data: ".length)))
-}
-
-function interpretPayload(payload: unknown): WebSearchOutcome | undefined {
-  if (!isRecord(payload)) return undefined
-  if (isRecord(payload.error)) {
-    const detail =
-      typeof payload.error.message === "string"
-        ? payload.error.message
-        : "unknown JSON-RPC error"
-    return {
-      ok: false,
-      code: "search_error",
-      message: `web_search endpoint returned a JSON-RPC error: ${detail}`,
-    }
-  }
-  if (!isRecord(payload.result)) return undefined
-  const { result } = payload
-  const textValue = Array.isArray(result.content)
-    ? result.content
-        .map((item) => (isRecord(item) ? item.text : undefined))
-        .find(
-          (value): value is string => typeof value === "string" && value !== "",
-        )
-    : undefined
-  if (result.isError === true) {
-    return {
-      ok: false,
-      code: "search_error",
-      message:
-        textValue === undefined
-          ? "web_search endpoint reported an error."
-          : `web_search endpoint reported an error: ${textValue}`,
-    }
-  }
-  return textValue === undefined ? undefined : { ok: true, text: textValue }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
-
-function endpointUrl(endpoint: string, apiKey: string | undefined): string {
-  if (apiKey === undefined || apiKey === "") return endpoint
-  const separator = endpoint.includes("?") ? "&" : "?"
-  return `${endpoint}${separator}exaApiKey=${encodeURIComponent(apiKey)}`
-}
-
 function parseWebSearchInput(
   input: unknown,
 ):
@@ -314,10 +207,6 @@ function parseWebSearchInput(
     }
   }
   return { ok: true, query }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function failure(code: string, message: string): ToolExecutionResult {

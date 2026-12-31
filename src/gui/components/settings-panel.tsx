@@ -14,10 +14,11 @@ import {
   type Preferences,
   usePreferencesStore,
 } from "../store/preferences-store.ts"
+import { AppUpdateSettings } from "./app-update-settings.tsx"
 import { Select } from "./ui/select.tsx"
 import "../styles/settings.css"
 
-function usePreferenceSettings() {
+export function usePreferenceSettings() {
   const preferences = usePreferencesStore()
   const [saveFailed, setSaveFailed] = useState(false)
   const update = (patch: Partial<Preferences>) => {
@@ -39,10 +40,7 @@ export function GeneralSettingsSection() {
   return (
     <>
       <div className="settings-group">
-        <SettingRow
-          title={t("Language")}
-          description={t("Choose the language used in the app.")}
-        >
+        <SettingRow title={t("Language")}>
           <Select
             aria-label={t("Language")}
             value={preferences.language}
@@ -55,10 +53,7 @@ export function GeneralSettingsSection() {
           />
         </SettingRow>
         {window.yakitoriDesktop?.voice && (
-          <SettingRow
-            title={t("Dictation language")}
-            description={t("Language spoken when dictating a message.")}
-          >
+          <SettingRow title={t("Dictation language")}>
             <Select
               aria-label={t("Dictation language")}
               value={preferences.dictationLanguage}
@@ -73,10 +68,7 @@ export function GeneralSettingsSection() {
             />
           </SettingRow>
         )}
-        <SettingRow
-          title={t("Appearance")}
-          description={t("Choose a theme, or follow your system.")}
-        >
+        <SettingRow title={t("Appearance")}>
           <Select
             aria-label={t("Appearance")}
             value={preferences.appearance}
@@ -146,6 +138,7 @@ export function GeneralSettingsSection() {
           onChange={(confirmArchive) => update({ confirmArchive })}
         />
       </div>
+      <AppUpdateSettings />
       {saveFailed && (
         <p role="alert" className="text-sm text-destructive">
           {t("Your preferences could not be saved. Check available storage.")}
@@ -155,15 +148,17 @@ export function GeneralSettingsSection() {
   )
 }
 
-function SwitchRow({
+export function SwitchRow({
   title,
   description,
   checked,
+  disabled,
   onChange,
 }: Readonly<{
   title: string
-  description: string
+  description?: string
   checked: boolean
+  disabled?: boolean
   onChange(value: boolean): void
 }>) {
   return (
@@ -174,6 +169,7 @@ function SwitchRow({
         aria-label={title}
         aria-checked={checked}
         checked={checked}
+        disabled={disabled}
         className="settings-switch"
         onChange={(event) => onChange(event.target.checked)}
       />
@@ -282,15 +278,13 @@ function DesktopSettings({
 export function NotificationSettingsSection() {
   const { t } = useTranslation()
   const { preferences, saveFailed, update } = usePreferenceSettings()
+  const disabled = preferences.notificationMode === "off"
   return (
     <>
       <div className="settings-group">
-        <SettingRow
-          title={t("When work finishes")}
-          description={t("Notify when a conversation finishes successfully.")}
-        >
+        <SettingRow title={t("Send notifications")}>
           <Select
-            aria-label={t("When work finishes")}
+            aria-label={t("Send notifications")}
             value={preferences.notificationMode}
             onValueChange={(notificationMode) => update({ notificationMode })}
             options={[
@@ -300,29 +294,47 @@ export function NotificationSettingsSection() {
             ]}
           />
         </SettingRow>
-        <SettingRow
+        <SwitchRow
           title={t("Notification sound")}
-          description={t("Play a sound with system notifications.")}
-        >
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={preferences.notificationSound}
-            aria-label={t("Notification sound")}
-            className="settings-switch"
-            checked={preferences.notificationSound}
-            disabled={preferences.notificationMode === "off"}
-            onChange={(event) =>
-              update({ notificationSound: event.target.checked })
-            }
-          />
-        </SettingRow>
+          checked={preferences.notificationSound}
+          disabled={disabled}
+          onChange={(notificationSound) => update({ notificationSound })}
+        />
+        <SwitchRow
+          title={t("Show notification previews")}
+          description={t(
+            "Conversation titles and message details may appear on your lock screen.",
+          )}
+          checked={preferences.notificationPreviews}
+          disabled={disabled}
+          onChange={(notificationPreviews) => update({ notificationPreviews })}
+        />
       </div>
       <p className="settings-hint">
         {t(
           "“When away” sends notifications only while the app window is not in focus.",
         )}
       </p>
+      <div className="settings-group">
+        <SwitchRow
+          title={t("New replies")}
+          checked={preferences.notificationReplies}
+          disabled={disabled}
+          onChange={(notificationReplies) => update({ notificationReplies })}
+        />
+        <SwitchRow
+          title={t("Approval and input requests")}
+          checked={preferences.notificationRequests}
+          disabled={disabled}
+          onChange={(notificationRequests) => update({ notificationRequests })}
+        />
+        <SwitchRow
+          title={t("Execution failures")}
+          checked={preferences.notificationFailures}
+          disabled={disabled}
+          onChange={(notificationFailures) => update({ notificationFailures })}
+        />
+      </div>
       {window.yakitoriDesktop?.dock && (
         <div className="settings-group">
           <SettingRow
@@ -440,16 +452,20 @@ function NotificationCheck() {
   )
 }
 
-function SettingRow({
+export function SettingRow({
   title,
   description,
   children,
-}: Readonly<{ title: string; description: string; children: ReactNode }>) {
+}: Readonly<{
+  title: string
+  description?: string | undefined
+  children: ReactNode
+}>) {
   return (
     <div className="settings-row">
       <div>
         <h4>{title}</h4>
-        <p>{description}</p>
+        {description ? <p>{description}</p> : null}
       </div>
       {children}
     </div>

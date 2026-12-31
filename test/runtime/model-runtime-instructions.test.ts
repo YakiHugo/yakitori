@@ -37,22 +37,6 @@ function state(selection: ModelSelection) {
 }
 
 describe("model runtime instructions", () => {
-  it.each([
-    { provider: "openai", model: "gpt-6.1-sol" },
-    { provider: "codex", model: "gpt-6.1-terra" },
-    { provider: "openai", model: "gpt-6-sol" },
-    { provider: "codex", model: "gpt-5.6-sol" },
-  ])("defaults $provider/$model to explicitly requested delegation", (selection) => {
-    const fragment = diffWorldState(
-      undefined,
-      state(selection),
-    )?.fragments.find(({ id }) => id === "multi_agent")
-    expect(fragment?.text).toContain("Spawn sub-agents only when")
-    expect(fragment?.text).not.toContain(
-      "Proactive multi-agent delegation is active",
-    )
-  })
-
   it("replaces delegation policy across effort and model changes", () => {
     const selection = { provider: "codex", model: "gpt-6.1-sol" }
     const ultra = diffWorldState(

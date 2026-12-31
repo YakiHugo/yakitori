@@ -3,6 +3,7 @@
 export const websocketRpcPath = "/rpc"
 
 export const sessionCompletedMethod = "session/completed"
+export const sessionAttentionMethod = "session/attention"
 export const goalChangedMethod = "goal/changed"
 export const sessionEventMethod = "session/event"
 export const sessionTransientMethod = "session/transient"
@@ -21,4 +22,5 @@ export const providerConfigurationChangedMethod =
   "provider/configuration/changed"
 export const configChangedMethod = "config/changed"
 export const clientStateChangedMethod = "clientState/changed"
+export const weixinChangedMethod = "weixin/changed"
 export const sessionPermissionRequestMethod = "session/permission/request"

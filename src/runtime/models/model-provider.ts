@@ -18,7 +18,7 @@ export type ProviderToolCapabilities = Readonly<{
   supportsCustomTools: boolean
   nativeDeferredProtocol?: Extract<
     ToolWireProtocol,
-    "anthropic_deferred" | "openai_deferred"
+    "anthropic_deferred" | "openai_deferred" | "gemini_deferred"
   >
   eagerTools?: boolean
 }>

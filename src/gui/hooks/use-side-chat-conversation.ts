@@ -5,10 +5,20 @@ import {
   resolveDraftControls,
   withClientBypassMode,
 } from "../../protocol/acp-config.ts"
+import type { ApiSkillSummary } from "../../protocol/application.ts"
 import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
+import type { VisualizationSelection } from "../visualization-selection.ts"
+import {
+  answerNativePermission,
+  cancelConversationTurn,
+  configureEngineSession,
+  nativeQueue,
+  respondToEnginePermission,
+  revertNativeInput,
+} from "../lib/conversation-actions.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -32,20 +42,18 @@ import { useVisibleSessionRead } from "./use-session-read.ts"
 import { useSideChatSubmission } from "./use-side-chat-submission.ts"
 import { useSideSession } from "./use-side-session.ts"
 
+const emptySkills: readonly ApiSkillSummary[] = []
+
 export function useSideChatConversation({
   tab,
   cwd,
   apiBase,
   active,
-  expanded,
-  revealInherited,
 }: Readonly<{
   tab: Extract<WorkspaceTab, { kind: "chat" }>
   cwd: string | undefined
   apiBase: string
   active: boolean
-  expanded: boolean
-  revealInherited(): void
 }>) {
   const { t } = useTranslation()
   const client = getAppRpcClient(apiBase)
@@ -56,8 +64,6 @@ export function useSideChatConversation({
     client,
     sourceSessionId ? sessionId : undefined,
     engineId,
-    expanded,
-    revealInherited,
   )
   const { native, external, engine, view, completionSeq } = session
   const [error, setError] = useState<string>()
@@ -80,13 +86,13 @@ export function useSideChatConversation({
       defaultProvider,
     })
   })
-  const [sessionSkills] = useState(() =>
-    engineId ? [] : useSessionStore.getState().sessionSkills,
+  const sessionSkills = useSessionStore((state) =>
+    engineId ? emptySkills : state.sessionSkills,
   )
   const selectedModel = selection ?? native?.currentModel
   const preview = useInputRoutePreview(
     engineId ? undefined : selectedModel,
-    tab.draft.attachments.some((file) => file.mediaType.startsWith("image/")),
+    tab.draft.attachments.some((file) => file.mediaType !== "application/pdf"),
     engineId ? undefined : sessionId,
     completionSeq,
   )
@@ -182,11 +188,13 @@ export function useSideChatConversation({
     tab,
     cwd,
     apiBase,
+    rolloutId: native?.rolloutId,
     client,
     selectedModel,
     activeTurnId,
     routeError: nativeRouteError(preview, t),
     view,
+    queued: session.queued,
     external,
     config: sourceSessionId
       ? config
@@ -205,15 +213,14 @@ export function useSideChatConversation({
     setReverting(true)
     setError(undefined)
     try {
-      const response = await client.request("session/revert", {
+      const revised = await revertNativeInput(client, {
         sessionId,
         atInputId,
         reason: "edit",
         content,
-        ...(selectedModel ? { modelSelection: selectedModel } : {}),
+        modelSelection: selectedModel,
       })
-      if (session.latestRolloutId() !== response.session.rolloutId)
-        session.resync()
+      if (session.latestRolloutId() !== revised.rolloutId) session.resync()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -226,9 +233,11 @@ export function useSideChatConversation({
     setError(undefined)
     setStopping(activeTurnId)
     try {
-      await client.request(
-        engineId ? "engineSession/cancel" : "session/turn/cancel",
-        { sessionId, turnId: activeTurnId },
+      await cancelConversationTurn(
+        client,
+        engineId ? "engine" : "native",
+        sessionId,
+        activeTurnId,
       )
     } catch (cause) {
       setError(String(cause))
@@ -236,6 +245,20 @@ export function useSideChatConversation({
     }
   }
 
+  const queueAction = async (operation: Promise<unknown>) => {
+    setError(undefined)
+    try {
+      await operation
+      return true
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+      return false
+    }
+  }
+  const queue =
+    !engineId && sessionId && session.queued[0]?.sessionId === sessionId
+      ? nativeQueue(client, sessionId)
+      : undefined
   const pane = engineId
     ? {
         kind: "engine" as const,
@@ -264,14 +287,7 @@ export function useSideChatConversation({
             return
           }
           try {
-            if (
-              !(await client.request("engineSession/configure", {
-                sessionId,
-                configId,
-                value,
-              }))
-            )
-              throw new Error("The engine did not accept this setting.")
+            await configureEngineSession(client, { sessionId, configId, value })
           } catch (cause) {
             setError(String(cause))
           }
@@ -284,15 +300,12 @@ export function useSideChatConversation({
           if (!sessionId) return
           setError(undefined)
           try {
-            if (
-              !(await client.request("engineSession/respondPermission", {
-                sessionId,
-                turnId,
-                requestId,
-                optionId,
-              }))
-            )
-              throw new Error("The permission request is no longer pending.")
+            await respondToEnginePermission(client, {
+              sessionId,
+              turnId,
+              requestId,
+              optionId,
+            })
           } catch (cause) {
             setError(String(cause))
           }
@@ -312,10 +325,28 @@ export function useSideChatConversation({
       }
     : {
         kind: "native" as const,
+        queue: queue
+          ? {
+              queued: session.queued,
+              cancelQueuedInput: (inputId: string) =>
+                queueAction(queue.cancel(inputId)),
+              startQueuedInput: (inputId: string) =>
+                queueAction(queue.start(inputId)),
+              reorderQueuedInputs: (inputIds: readonly string[]) =>
+                queueAction(queue.reorder(inputIds)),
+              updateQueuedInput: async (inputId: string, draft: InputDraft) => {
+                const item = session.queued.find(
+                  (entry) => entry.id === inputId,
+                )
+                if (!item) return false
+                return queueAction(queue.update(item, draft))
+              },
+            }
+          : undefined,
         historyRevision: session.historyRevision,
+        rolloutId: native?.rolloutId,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,
-        canEditInput: (inputId: string) => session.ownInputIds.has(inputId),
         editBusy: submission.pending || reverting,
         onEditInput,
         model: selectedModel,
@@ -331,19 +362,13 @@ export function useSideChatConversation({
           setError(undefined)
           try {
             setResolving(id)
-            client.answerPermission(id, {
-              behavior,
-              reason: {
-                kind: behavior === "allow" ? "user_allowed" : "user_denied",
-              },
-            })
+            answerNativePermission(client, id, behavior)
           } catch (cause) {
             setError(String(cause))
             setResolving(undefined)
           }
         },
       }
-  const inheritedSummary = external?.session.inheritedContext?.summary
   return {
     pane,
     view,
@@ -352,8 +377,6 @@ export function useSideChatConversation({
       external?.session.cwd ??
       tab.origin?.cwd ??
       cwd,
-    inheritedSummary,
-    hasInheritedHistory: session.hasInheritedHistory || !!inheritedSummary,
     issue: error ?? submission.error ?? session.error,
     dismissIssue: () => {
       setError(undefined)
@@ -370,9 +393,13 @@ export function useSideChatConversation({
       (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,
     isStopping,
-    onSubmit: (parts: InputDraft, mode?: "auto" | "queue") => {
+    onSubmit: (
+      parts: InputDraft,
+      mode?: "auto" | "queue",
+      visualization?: VisualizationSelection,
+    ) => {
       setError(undefined)
-      void submission.submit(parts, mode)
+      void submission.submit(parts, mode, visualization)
     },
     onCancel: () => void onCancel(),
   }

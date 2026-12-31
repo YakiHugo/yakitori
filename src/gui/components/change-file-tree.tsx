@@ -2,7 +2,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { ChevronRight, FileCode2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { WorkspaceGitEntry } from "../../protocol/workspace.ts"
-import { ChangeStats } from "./workspace-change-summary.tsx"
+import { ChangeStats } from "./change-stats.tsx"
 import "./change-file-tree.css"
 
 export type ChangeFileItem = Readonly<{

@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import {
-  CallToolRequestSchema,
+  Server,
   type CallToolResult,
-  ErrorCode,
-  ListToolsRequestSchema,
-  McpError,
-  ToolSchema,
-} from "@modelcontextprotocol/sdk/types.js"
+  ProtocolErrorCode,
+  ProtocolError,
+  specTypeSchemas,
+} from "@modelcontextprotocol/server"
 import { isJsonObject, type JsonObject } from "../../../protocol/json.ts"
 import { SessionExecutionPolicyDefaults } from "../../../runtime/limits.ts"
 import type { ThreadCollaboration } from "../../../runtime/thread-collaboration.ts"
@@ -27,14 +25,17 @@ function refusal(text: string): CallToolResult {
 // External clients own their RPC deadlines. Like T3 Code's thread waits,
 // leave 15s of the MCP TypeScript SDK's default 60s for transport and reads.
 const tools = createThreadCollaborationTools({ waitSliceMs: 45_000 })
-const descriptions = tools.map((tool) =>
-  ToolSchema.parse({
+const descriptions = tools.map((tool) => {
+  const result = specTypeSchemas.Tool["~standard"].validate({
     name: tool.toolName.name,
     description: tool.description,
     inputSchema: tool.inputSchema,
     annotations: { readOnlyHint: tool.effect === "observe" },
-  }),
-)
+  })
+  if (result.issues)
+    throw new Error(`Invalid tool schema for ${tool.toolName.name}`)
+  return result.value
+})
 
 // All MCP connections for an engine session must share one foreground
 // identity and one execution gate, even when the engine reconnects a relay.
@@ -129,24 +130,21 @@ export function createAcpCollaboration(
         { name: "yakitori", version: "1" },
         { capabilities: { tools: {} } },
       )
-      server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      server.setRequestHandler("tools/list", async () => ({
         tools: descriptions,
       }))
-      server.setRequestHandler(
-        CallToolRequestSchema,
-        async ({ params }, extra) => {
-          const tool = tools.find((tool) => tool.toolName.name === params.name)
-          const input = params.arguments ?? {}
-          if (!tool || !isJsonObject(input))
-            throw new McpError(
-              ErrorCode.InvalidParams,
-              "Invalid session tool or arguments.",
-            )
-          if (!active || lifetime.aborted)
-            return refusal("yakitori requires an active foreground prompt.")
-          return active.call(tool, input, extra.signal)
-        },
-      )
+      server.setRequestHandler("tools/call", async ({ params }, extra) => {
+        const tool = tools.find((tool) => tool.toolName.name === params.name)
+        const input = params.arguments ?? {}
+        if (!tool || !isJsonObject(input))
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            "Invalid session tool or arguments.",
+          )
+        if (!active || lifetime.aborted)
+          return refusal("yakitori requires an active foreground prompt.")
+        return active.call(tool, input, extra.mcpReq.signal)
+      })
       return server
     },
   }

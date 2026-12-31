@@ -3,8 +3,21 @@ import { get } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
+import {
+  readRuntimeLock,
+  RuntimeLockHeldError,
+} from "../../src/kernel/runtime-lock.ts"
 import type { YakitoriApplication } from "../../src/server/application.ts"
+import {
+  createHttpServerHost,
+  createInProcessServerHost,
+} from "../../src/server/server-host.ts"
 import { runYakitoriServerProcess } from "../../src/server/server-process.ts"
+import {
+  clearPersistedServerState,
+  readPersistedServerState,
+} from "../../src/server/server-state.ts"
+import { createAppRpcClient } from "../../src/shared/rpc-client.ts"
 
 describe("runYakitoriServerProcess", () => {
   it("does not acquire browser IPC from an embedding host's environment", async () => {
@@ -115,6 +128,130 @@ describe("runYakitoriServerProcess", () => {
       expect(exitSpy).toHaveBeenCalledWith(0)
     } finally {
       exitSpy.mockRestore()
+      await rm(rootDir, { recursive: true, force: true })
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it("publishes server-state.json while listening, revokes it on beginShutdown, and exposes instanceId on initialize", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "yakitori-host-"))
+    const workspace = await mkdtemp(join(tmpdir(), "yakitori-host-ws-"))
+    const host = await createHttpServerHost({
+      host: "127.0.0.1",
+      port: 0,
+      owner: "serve",
+      application: {
+        rootDir,
+        workspace,
+        userConfigPath: join(rootDir, "config.toml"),
+        provider: "faux",
+      },
+    })
+    try {
+      const state = await readPersistedServerState(
+        host.application.sessionStoreRoot,
+      )
+      expect(state).toMatchObject({
+        schemaVersion: 1,
+        instanceId: host.instanceId,
+        pid: process.pid,
+        endpoint: host.url,
+        protocolVersion: 1,
+        owner: "serve",
+      })
+      const lock = await readRuntimeLock(host.application.sessionStoreRoot)
+      expect(lock?.mode).toBe("listening")
+
+      const client = createAppRpcClient({
+        apiBase: host.url,
+        clientName: "test-host-client",
+        reconnect: false,
+        heartbeat: false,
+      })
+      try {
+        const info = await client.connect()
+        expect(info.instanceId).toBe(host.instanceId)
+        expect(info.protocolVersion).toBe(1)
+        expect(info.capabilities?.desktopBrowser).toBe(false)
+      } finally {
+        client.close()
+      }
+
+      // A stale clear with a mismatched instanceId must not delete live state.
+      await clearPersistedServerState(
+        host.application.sessionStoreRoot,
+        "other-instance",
+      )
+      expect(
+        await readPersistedServerState(host.application.sessionStoreRoot),
+      ).toBeDefined()
+
+      // Concurrent start on the same home reports RuntimeLockHeldError with mode.
+      await expect(
+        createHttpServerHost({
+          host: "127.0.0.1",
+          port: 0,
+          application: {
+            rootDir,
+            workspace,
+            userConfigPath: join(rootDir, "config.toml"),
+            provider: "faux",
+          },
+        }),
+      ).rejects.toThrow(RuntimeLockHeldError)
+
+      await host.beginShutdown()
+      expect(
+        await readPersistedServerState(host.application.sessionStoreRoot),
+      ).toBeUndefined()
+      expect(
+        (await readRuntimeLock(host.application.sessionStoreRoot))?.mode,
+      ).toBe("draining")
+    } finally {
+      await host.close()
+      await rm(rootDir, { recursive: true, force: true })
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps in-process transient hosts private without publishing state or registering workspace projects", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "yakitori-private-"))
+    const workspace = await mkdtemp(join(tmpdir(), "yakitori-private-ws-"))
+    const host = await createInProcessServerHost({
+      application: {
+        rootDir,
+        workspace,
+        userConfigPath: join(rootDir, "config.toml"),
+        provider: "faux",
+      },
+    })
+    try {
+      expect(
+        await readPersistedServerState(host.application.sessionStoreRoot),
+      ).toBeUndefined()
+      expect(
+        (await readRuntimeLock(host.application.sessionStoreRoot))?.mode,
+      ).toBe("private")
+      const projects = await host.application.projectStore.listProjects({
+        limit: 100,
+      })
+      expect(projects.projects).toHaveLength(0)
+
+      const client = createAppRpcClient({
+        openTransport: () => host.openTransport(),
+        clientName: "test-in-process",
+        reconnect: false,
+        heartbeat: false,
+      })
+      try {
+        const info = await client.connect()
+        expect(info.instanceId).toBe(host.instanceId)
+        await expect(client.request("server/ping", {})).resolves.toEqual({})
+      } finally {
+        client.close()
+      }
+    } finally {
+      await host.close()
       await rm(rootDir, { recursive: true, force: true })
       await rm(workspace, { recursive: true, force: true })
     }

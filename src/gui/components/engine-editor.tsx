@@ -63,7 +63,10 @@ export function EngineEditor({
         throw new Error(
           t("Environment variables must be a JSON object with string values."),
         )
-      const values = {
+      const computer = fields.get("computer")
+      const values: AcpEngineSettings = {
+        ...(configuration.protocol && { protocol: configuration.protocol }),
+        ...(computer === "always" || computer === "off" ? { computer } : {}),
         label: String(fields.get("label")).trim(),
         command: String(fields.get("command")),
         args,
@@ -169,6 +172,29 @@ export function EngineEditor({
               placeholder="{}"
             />
           </label>
+          <div className="grid gap-1.5">
+            <label className="flex items-center justify-between gap-3 font-medium">
+              {t("Yakitori computer use")}
+              <select
+                name="computer"
+                className="rounded-md border border-input bg-background px-2 py-1.5 text-sm font-normal"
+                defaultValue={configuration.computer ?? "auto"}
+              >
+                <option value="auto">{t("Automatic")}</option>
+                <option value="always">{t("Always offer")}</option>
+                <option value="off">{t("Off")}</option>
+              </select>
+            </label>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {configuration.protocol
+                ? t(
+                    "Automatic leaves computer use off for direct connections. Choose Always offer and start a new session after connecting your Mac. Desktop access requires approval.",
+                  )
+                : t(
+                    "Automatic offers tools to Antigravity when your Mac is connected. Other ACP engines need Always offer. Desktop access requires approval.",
+                  )}
+            </p>
+          </div>
           {probe && <ProbeDetails result={probe} />}
           {error && (
             <p role="alert" className="text-destructive">
@@ -266,7 +292,12 @@ function ProbeDetails({ result }: Readonly<{ result: AcpProbeResult }>) {
       aria-label={t("Connection details")}
       className="grid min-w-0 gap-2 break-words rounded-md border border-border p-3 text-xs"
     >
-      {result.ok ? (
+      {result.ok && "protocol" in result ? (
+        <p role="status" className="font-medium">
+          {t("Connection test succeeded.")} {result.agentInfo.name}{" "}
+          {result.agentInfo.version}
+        </p>
+      ) : result.ok ? (
         <>
           <p role="status" className="font-medium">
             {t("Connection test succeeded.")}

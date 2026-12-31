@@ -1,17 +1,19 @@
 import { Brain, ChevronRight, LoaderCircle, Monitor, Wrench } from "lucide-react"
 import { type ReactNode, useId } from "react"
 import {
+  type ActivityActionEntry,
   type ActivityBatchEntry,
   isComputerToolEntry,
   rawReasoningPreview,
   summarizeToolBatch,
 } from "../conversation-activity.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
 import {
   SingleActivityToggle,
   useActivityBatchDisclosure,
 } from "./activity-disclosure.ts"
-import { spinActivityIcon } from "./activity-motion.ts"
+import { spinActivityIcon, sweepActivityLabel } from "./activity-motion.ts"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible.tsx"
 
@@ -22,11 +24,14 @@ export function ActivityBatch({
   children: ReactNode
   entries: readonly [ActivityBatchEntry, ...ActivityBatchEntry[]]
 }>) {
+  const { t } = useTranslation()
   const { grouped, open, onOpenChange, explicitlyClosed } =
     useActivityBatchDisclosure(entries)
   const contentId = useId()
-  const tools = entries.filter((entry) => entry.kind === "tool")
-  const hosted = entries.filter((entry) => entry.kind === "hosted_tool")
+  const actions = entries.filter(
+    (entry): entry is ActivityActionEntry =>
+      entry.kind === "tool" || entry.kind === "hosted_tool",
+  )
   const streamingReasoning = entries.findLast(
     (entry) => entry.kind === "reasoning" && entry.status === "streaming",
   )
@@ -34,35 +39,36 @@ export function ActivityBatch({
     !open && !explicitlyClosed && streamingReasoning
       ? rawReasoningPreview(streamingReasoning)
       : undefined
-  const showSpinner =
-    !open &&
-    (streamingReasoning !== undefined ||
-      tools.some((entry) => entry.state === "requested") ||
-      hosted.some(({ tool }) => tool.status === "running"))
-  const failed =
-    tools.some(
-      (entry) => entry.state === "failed" || entry.resultError === true,
-    ) || hosted.some(({ tool }) => tool.status === "failed")
-  const interrupted =
-    tools.some((entry) => entry.state === "interrupted") ||
-    hosted.some(({ tool }) => tool.status === "interrupted")
+  const active =
+    streamingReasoning !== undefined ||
+    actions.some((entry) =>
+      entry.kind === "tool"
+        ? entry.state === "requested"
+        : entry.tool.status === "running",
+    )
+  const failed = actions.some((entry) =>
+    entry.kind === "tool"
+      ? entry.state === "failed" || entry.resultError === true
+      : entry.tool.status === "failed",
+  )
+  const interrupted = actions.some((entry) =>
+    entry.kind === "tool"
+      ? entry.state === "interrupted"
+      : entry.tool.status === "interrupted",
+  )
   const hasProblem = failed || interrupted
   const summary =
-    [
-      tools.length > 0 ? summarizeToolBatch(tools) : undefined,
-      hosted.length > 0
-        ? `${hosted.length} hosted ${hosted.length === 1 ? "call" : "calls"}`
-        : undefined,
-    ]
-      .filter(Boolean)
-      .join(", ") || "Reasoning"
+    actions.length > 0 ? summarizeToolBatch(actions, t) : t("Reasoning")
   const computerOnly =
-    hosted.length === 0 && tools.length > 0 && tools.every(isComputerToolEntry)
-  const Icon = showSpinner
+    actions.length > 0 &&
+    actions.every(
+      (entry) => entry.kind === "tool" && isComputerToolEntry(entry),
+    )
+  const Icon = active
     ? LoaderCircle
     : computerOnly
       ? Monitor
-      : tools.length + hosted.length > 0
+      : actions.length > 0
         ? Wrench
         : Brain
 
@@ -83,20 +89,22 @@ export function ActivityBatch({
         >
           <Icon
             aria-hidden="true"
-            ref={showSpinner ? spinActivityIcon : undefined}
+            ref={active ? spinActivityIcon : undefined}
             className="size-4 shrink-0"
           />
           <span
+            ref={active ? sweepActivityLabel : undefined}
             className={cn(
               "min-w-0 truncate",
               preview && "max-w-1/2 shrink-0",
+              active && "tool-running-label",
             )}
           >
             {summary}
           </span>
           {hasProblem ? (
             <span className="shrink-0 text-caption">
-              {failed ? "Failed" : "Interrupted"}
+              {failed ? t("Failed") : t("Interrupted")}
             </span>
           ) : null}
           <ChevronRight
@@ -120,7 +128,7 @@ export function ActivityBatch({
       >
         <section
           className="activity-batch-viewport"
-          aria-label={grouped ? "Activity details" : undefined}
+          aria-label={grouped ? t("Activity details") : undefined}
           tabIndex={grouped ? 0 : undefined}
         >
           <SingleActivityToggle.Provider

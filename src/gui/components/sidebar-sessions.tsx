@@ -24,8 +24,12 @@ import { useNoticeStore } from "../store/notice-store.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
-import type { SidebarListFilter } from "../store/sidebar-store.ts"
-import { sessionListKey } from "../store/sidebar-store.ts"
+import {
+  sessionListKey,
+  type SidebarListFilter,
+  sidebarLists,
+} from "../store/sidebar-store.ts"
+import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { InlineTitleInput } from "./inline-title-input.tsx"
@@ -99,8 +103,6 @@ export function SidebarSessionRow({
   sectionId,
   archived,
   draggable = !archived,
-  canMoveUp = false,
-  canMoveDown = false,
   onMoveUp,
   onMoveDown,
   secondaryLabel,
@@ -112,8 +114,6 @@ export function SidebarSessionRow({
   sectionId?: string | undefined
   archived?: boolean | undefined
   draggable?: boolean | undefined
-  canMoveUp?: boolean | undefined
-  canMoveDown?: boolean | undefined
   onMoveUp?: (() => void) | undefined
   onMoveDown?: (() => void) | undefined
   secondaryLabel?: string | undefined
@@ -159,7 +159,7 @@ export function SidebarSessionRow({
         label={t("Session actions for {0}", title)}
         showTrigger={false}
         items={[
-          ...(canMoveUp && onMoveUp
+          ...(onMoveUp
             ? [
                 {
                   label: t("Move up"),
@@ -168,7 +168,7 @@ export function SidebarSessionRow({
                 },
               ]
             : []),
-          ...(canMoveDown && onMoveDown
+          ...(onMoveDown
             ? [
                 {
                   label: t("Move down"),
@@ -459,7 +459,7 @@ export function SessionItems({
     ...(archived === undefined ? {} : { archived }),
   }
   const layoutKey = sessionListKey(projectId, filter)
-  const list = useSidebarStore((state) => state.sessionsByProject[layoutKey])
+  const list = useSidebarStore((state) => sidebarLists(state)[layoutKey])
   const nativeId = useSessionStore((state) => state.selection.sessionId)
   const externalId = useEngineStore((state) => state.sessionId)
   const selectedId = externalId ?? nativeId
@@ -484,6 +484,29 @@ export function SessionItems({
       : sessions.length
   const visibleSessions = sessions.slice(0, shownCount)
   const hasHiddenRows = visibleSessions.length < sessions.length
+  function moveAction(index: number, direction: -1 | 1) {
+    if (!sectionId || !list || list.initialPagePending) return
+    // The revealed selection can be many pages away from the loaded rows.
+    // A one-step move requires both a known neighbor and a known destination.
+    const session = sessions[index]
+    const neighbor = sessions[index + direction]
+    if (
+      !session ||
+      !neighbor ||
+      session.id === list.revealedId ||
+      neighbor.id === list.revealedId
+    )
+      return
+    const before = direction === -1 ? neighbor : sessions[index + 2]
+    if (before ? before.id === list.revealedId : list.nextCursor) return
+    return () =>
+      void changeSidebar({
+        type: "move-session",
+        sessionId: session.id,
+        sectionId,
+        ...(before ? { beforeSessionId: before.id } : {}),
+      })
+  }
   return (
     <>
       {visibleSessions.map((session, index) => (
@@ -493,46 +516,25 @@ export function SessionItems({
           layoutKey={layoutKey}
           sectionId={sectionId}
           archived={archived}
-          canMoveUp={Boolean(sectionId && index > 0)}
-          canMoveDown={Boolean(
-            sectionId &&
-              index < sessions.length - 1 &&
-              (index < sessions.length - 2 || !list?.nextCursor),
-          )}
-          onMoveUp={
-            sectionId && index > 0
-              ? () =>
-                  void changeSidebar({
-                    type: "move-session",
-                    sessionId: session.id,
-                    sectionId,
-                    beforeSessionId: sessions[index - 1]?.id as string,
-                  })
-              : undefined
-          }
-          onMoveDown={
-            sectionId && index < sessions.length - 1
-              ? () =>
-                  void changeSidebar({
-                    type: "move-session",
-                    sessionId: session.id,
-                    sectionId,
-                    ...(sessions[index + 2] === undefined
-                      ? {}
-                      : {
-                          beforeSessionId: sessions[index + 2]?.id as string,
-                        }),
-                  })
-              : undefined
-          }
+          onMoveUp={moveAction(index, -1)}
+          onMoveDown={moveAction(index, 1)}
           onSelect={onSelect}
           onDelete={setPendingDelete}
         />
       ))}
       {list?.loading && sessions.length === 0 && (
-        <p role="status" className="sidebar-list-note">
-          {t("Loading sessions…")}
-        </p>
+        <div role="status" className="sidebar-session-skeleton">
+          <span className="sr-only">{t("Loading sessions…")}</span>
+          <span className="sidebar-session-skeleton-row w-4/5">
+            <span ref={sweepActivityBar} className="activity-bar" />
+          </span>
+          <span className="sidebar-session-skeleton-row w-3/5">
+            <span ref={sweepActivityBar} className="activity-bar" />
+          </span>
+          <span className="sidebar-session-skeleton-row w-11/12">
+            <span ref={sweepActivityBar} className="activity-bar" />
+          </span>
+        </div>
       )}
       {list?.error ? (
         <div className="sidebar-list-note">

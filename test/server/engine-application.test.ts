@@ -48,14 +48,18 @@ let root: string | undefined
 let stopServer: (() => Promise<void>) | undefined
 let socket: WebSocket | undefined
 
-afterEach(async () => {
+async function stop() {
   socket?.terminate()
   await stopServer?.()
   await app?.close()
-  if (root) await rm(root, { recursive: true, force: true })
   socket = undefined
   stopServer = undefined
   app = undefined
+}
+
+afterEach(async () => {
+  await stop()
+  if (root) await rm(root, { recursive: true, force: true })
   root = undefined
   vi.unstubAllEnvs()
 })
@@ -138,6 +142,7 @@ async function start(
   let id = 0
   const notifications: unknown[] = []
   const completions: unknown[] = []
+  const attention: unknown[] = []
   const events: import("../../src/protocol/engine.ts").EngineSessionChange[] =
     []
   const summaries: import("../../src/protocol/engine.ts").EngineSessionSummary[] =
@@ -148,6 +153,7 @@ async function start(
       summaries.push(frame.params.session)
     if (frame.method === "engineSession/event") events.push(frame.params)
     if (frame.method === "session/completed") completions.push(frame.params)
+    if (frame.method === "session/attention") attention.push(frame.params)
     if (frame.method === "engineSession/changed")
       notifications.push(frame.params)
   })
@@ -182,12 +188,288 @@ async function start(
     events,
     summaries,
     completions,
+    attention,
     call: <M extends keyof EngineRpcParams>(
       method: M,
       params: EngineRpcParams[M],
     ) => callRaw(method, params) as Promise<EngineRpcResponses[M]>,
   }
 }
+
+async function startCodex() {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-codex-")))
+  await writeFile(
+    join(root, "config.toml"),
+    `[engines.direct]
+protocol = "codex-app-server"
+label = "Codex App Server"
+command = ${JSON.stringify(process.execPath)}
+args = [${JSON.stringify(resolve("test/fixtures/codex-app-server.mjs"))}]
+`,
+  )
+  return start()
+}
+
+it("forks only the chosen completed Codex prefix after restart, rejecting ignored cutoffs and cross-protocol reuse", async () => {
+  const rpc = await startCodex()
+  const page = await rpc.call("engineHistory/list", { engineId: "direct" })
+  const entry = page.sessions[0]
+  if (!entry) throw new Error("Missing Codex history.")
+  const original = await rpc.call("engineHistory/open", {
+    engineId: "direct",
+    historyId: entry.historyId,
+  })
+  const parentSessionId = original.id
+  const read = await rpc.call("engineSession/read", {
+    sessionId: parentSessionId,
+  })
+  expect(JSON.stringify([page, read])).not.toContain("private-")
+  const completed = read.events.filter(
+    ({ event }) => event.type === "turn.status" && event.status === "completed",
+  )
+  expect(completed).toHaveLength(2)
+  if (!completed[0]) throw new Error("Missing completed Codex turn.")
+  const fork = {
+    parentSessionId,
+    requestId: "branch",
+    throughSeq: completed[0].seq,
+  }
+  await expect(
+    rpc.call("engineSession/fork", {
+      ...fork,
+      throughSeq: fork.throughSeq - 1,
+    }),
+  ).rejects.toThrow("completed turn")
+  await stop()
+  const restarted = await start()
+  const branch = await restarted.call("engineSession/fork", fork)
+  expect(branch.session.id).not.toBe(parentSessionId)
+  expect((await restarted.call("engineSession/fork", fork)).session.id).toBe(
+    branch.session.id,
+  )
+  const messages = (snapshot: EngineSessionSnapshot) =>
+    snapshot.events.flatMap(({ event }) =>
+      event.type === "message.delta" || event.type === "input.submitted"
+        ? [event.text]
+        : [],
+    )
+  expect(messages(branch)).toEqual(["first", "one"])
+  const side = await restarted.call("engineSession/createSideChat", {
+    ...fork,
+    requestId: "side",
+  })
+  expect(side.session.inheritedContext).toMatchObject({
+    throughSeq: fork.throughSeq,
+    nativeFork: true,
+  })
+  expect(messages(side)).toEqual([])
+  await writeFile(join(original.cwd, "ignore-cutoff"), "")
+  await expect(
+    restarted.call("engineSession/fork", { ...fork, requestId: "ignored" }),
+  ).rejects.toThrow("boundary")
+  expect(
+    messages(
+      await restarted.call("engineSession/read", {
+        sessionId: parentSessionId,
+      }),
+    ),
+  ).toEqual(["first", "one", "second", "two"])
+  expect(
+    (await restarted.call("engineSession/list", {})).sessions,
+  ).toHaveLength(2)
+  const acp = await restarted.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  await expect(
+    restarted.call("engineSession/fork", {
+      ...fork,
+      parentSessionId: acp.session.id,
+    }),
+  ).rejects.toThrow("cannot fork")
+  await writeFile(
+    restarted.configPath,
+    (await readFile(restarted.configPath, "utf8")).replace(
+      'protocol = "codex-app-server"',
+      "",
+    ),
+  )
+  await expect
+    .poll(
+      async () =>
+        (await restarted.call("engine/list", {})).engines.find(
+          (e) => e.id === "direct",
+        )?.available,
+    )
+    .toBe(false)
+  expect(
+    messages(
+      await restarted.call("engineSession/read", {
+        sessionId: parentSessionId,
+      }),
+    ),
+  ).toEqual(messages(read))
+})
+
+it("limits Codex approval to the pending turn, observes interruption, and never resends an uncertain input", async () => {
+  const rpc = await startCodex()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "direct",
+  })
+  const sessionId = session.id
+  const read = () => rpc.call("engineSession/read", { sessionId })
+  const send = (text: string) =>
+    rpc.call("engineSession/send", { sessionId, requestId: text, text })
+  await send("approve once")
+  const view = async () => projectEngineSession(await read())
+  await expect.poll(async () => (await view()).permissions.length).toBe(1)
+  const permission = (await view()).permissions[0]
+  if (!permission) throw new Error("Missing command approval.")
+  expect(permission.tool?.execution).toMatchObject({
+    type: "command_execution",
+    command: "echo fixture",
+    requiresPermission: true,
+  })
+  const { requestId, turnId } = permission
+  const approve = (optionId: string, target = turnId) =>
+    rpc.call("engineSession/respondPermission", {
+      sessionId,
+      requestId,
+      turnId: target,
+      optionId,
+    })
+  expect(await approve("acceptForSession")).toBe(false)
+  expect(await approve("accept", "unrelated")).toBe(false)
+  expect(await approve("accept")).toBe(true)
+  await expect
+    .poll(async () => (await read()).requests[0]?.status)
+    .toBe("terminal")
+  expect(
+    (await view()).executionView.entries.filter(
+      (row) => row.kind === "assistant",
+    ),
+  ).toMatchObject([{ text: "decision accept" }])
+  expect(
+    (await view()).executionView.entries.filter((row) => row.kind === "tool"),
+  ).toMatchObject([
+    {
+      state: "completed",
+      execution: { type: "command_execution", command: "echo fixture" },
+    },
+    {
+      state: "completed",
+      execution: {
+        type: "file_change",
+        changes: [
+          {
+            kind: "update",
+            path: "src/main.ts",
+            diff: { text: "@@ -1 +1 @@\n-old\n+new\n" },
+          },
+          {
+            kind: "add",
+            path: "new.ts",
+            diff: { text: expect.stringContaining("\n+new file\n") },
+          },
+        ],
+      },
+    },
+  ])
+  await send("interrupt")
+  await expect.poll(async () => (await view()).permissions.length).toBe(1)
+  const running = (await view()).activeTurnId
+  if (!running) throw new Error("Missing running turn.")
+  await rpc.call("engineSession/cancel", { sessionId, turnId: running })
+  await expect.poll(async () => (await view()).permissions.length).toBe(0)
+  await send("disconnect")
+  await expect
+    .poll(
+      async () =>
+        (await read()).requests.find((row) => row.requestId === "disconnect")
+          ?.status,
+    )
+    .toBe("unknown")
+  await send("disconnect")
+  expect(await readFile(join(session.cwd, "dispatches"), "utf8")).toBe(
+    "approve once\ninterrupt\ndisconnect\n",
+  )
+})
+
+it.each([
+  ["claude-stream-json", "answer allow echo approved"],
+  ["pi-rpc", "answer true"],
+  ["opencode-http", "answer once"],
+] as const)("scopes %s approval to the active turn and records the streamed reply once", async (protocol, reply) => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-direct-")))
+  await writeFile(
+    join(root, "config.toml"),
+    `[engines.direct]
+protocol = "${protocol}"
+label = "Fixture"
+command = ${JSON.stringify(process.execPath)}
+args = [${JSON.stringify(resolve("test/fixtures/direct-engine.mjs"))}, "${protocol}"]
+`,
+  )
+  const rpc = await start(false)
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "direct",
+  })
+  const sessionId = session.id
+  const read = () => rpc.call("engineSession/read", { sessionId })
+  const view = async () => projectEngineSession(await read())
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "first",
+    text: "run",
+  })
+  await expect.poll(async () => (await view()).permissions.length).toBe(1)
+  const permission = (await view()).permissions[0]
+  if (!permission) throw new Error("Missing approval.")
+  if (protocol === "pi-rpc") {
+    // An extension confirmation has no tool identity, even if its title matches.
+    expect(permission.tool).toBeUndefined()
+  } else {
+    expect(permission.tool?.execution).toMatchObject({
+      type: "command_execution",
+      command: "echo approved",
+      requiresPermission: true,
+    })
+  }
+  const approve = (turnId: string) =>
+    rpc.call("engineSession/respondPermission", {
+      sessionId,
+      turnId,
+      requestId: permission.requestId,
+      optionId: "accept",
+    })
+  expect(await approve("another-turn")).toBe(false)
+  expect(await approve(permission.turnId)).toBe(true)
+  await expect
+    .poll(async () => (await read()).requests[0]?.status)
+    .toBe("terminal")
+  expect(await approve(permission.turnId)).toBe(false)
+  const snapshot = await read()
+  expect(JSON.stringify(snapshot)).not.toMatch(
+    /ses_private|private-permission|unrelated/,
+  )
+  expect(
+    projectEngineSession(snapshot).executionView.entries.filter(
+      (row) => row.kind === "tool",
+    ),
+  ).toMatchObject([
+    {
+      state: "completed",
+      execution: { type: "command_execution", command: "echo approved" },
+      resultText: "approved",
+    },
+  ])
+  expect(
+    snapshot.events
+      .flatMap(({ event }) =>
+        event.type === "message.delta" ? [event.text] : [],
+      )
+      .join(""),
+  ).toBe(reply)
+})
 
 it("refreshes and persists a catalog, and allows the same create receipt after explicit config rejection", async () => {
   const rpc = await start(true, false, undefined, "config")
@@ -227,9 +509,7 @@ it("refreshes and persists a catalog, and allows the same create receipt after e
     config: [{ configId: "thought_level", value: "deep", explicit: true }],
   })
   expect(projectEngineSession(child).chrome.controls[0]?.value).toBe("deep")
-  socket?.terminate()
-  await stopServer?.()
-  await app?.close()
+  await stop()
   const restarted = await start(true, false, undefined, "config")
   expect(
     (await restarted.call("engine/list", {})).engines.find(
@@ -613,9 +893,7 @@ it("keeps queued input paused after cancellation and restart until explicitly se
       (await rpc.call("engineSession/read", { sessionId })).queue,
     ).toMatchObject({ paused: true, items: [{ id: followup.queueId }] })
   })
-  socket?.terminate()
-  await stopServer?.()
-  await app?.close()
+  await stop()
   rpc = await start()
   expect(
     (await rpc.call("engineSession/read", { sessionId })).queue,
@@ -769,9 +1047,7 @@ it("reads history with no engine process and shares the warmed connection with t
   })
   expect(session.selectedModel).toBe("slow")
   const sessionId = session.id
-  socket?.terminate()
-  await stopServer?.()
-  await app?.close()
+  await stop()
   rpc = await open()
   const original = await readFile(trace, "utf8")
   await rpc.call("engineSession/read", { sessionId })
@@ -805,11 +1081,7 @@ it("reads history with no engine process and shares the warmed connection with t
 async function startModelFixture(
   catalogue: "default-a" | "default-c" | "a-only",
 ) {
-  socket?.terminate()
-  await stopServer?.()
-  stopServer = undefined
-  await app?.close()
-  app = undefined
+  await stop()
   const rpc = await start(
     true,
     false,
@@ -944,66 +1216,35 @@ it("shows unsolicited text as background activity and accepts a new foreground p
   await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
     sessions: [{ id: sessionId, active: false, activity: idle }],
   })
+  expect(rpc.completions).toEqual([
+    { sessionId, engineId: "fixture", turnId: expect.any(String) },
+    {
+      sessionId,
+      engineId: "fixture",
+      turnId: expect.any(String),
+      preview: "Here you go",
+    },
+  ])
+  expect(rpc.attention).toEqual([])
 })
 
 it("runs configured ACP through production RPC, persists observed history, and retains it when unconfigured", async () => {
   let rpc = await start()
-  const engines = await rpc.call("engine/list", {})
-  expect(engines.engines.map((engine) => engine.id)).toEqual([
-    "yakitori",
-    "fixture",
-  ])
-  expect(engines.engines[1]?.capabilities.fork).toBe(false)
   const created = await rpc.call("engineSession/create", {
     engineId: "fixture",
     title: "External",
   })
   const sessionId = created.session.id
-  expect(created.session.engineId).toBe("fixture")
   expect(JSON.stringify(created)).not.toContain("engineSessionId")
-  const sent = await rpc.call("engineSession/send", {
-    sessionId,
-    requestId: "request-1",
-    text: "hello",
-  })
-  expect(sent.status).toBe("accepted")
-  let snapshot: EngineSessionSnapshot = created
-  await vi.waitFor(async () => {
-    snapshot = await rpc.call("engineSession/read", { sessionId })
-    expect(
-      snapshot.events.some(
-        ({ event }) =>
-          event.type === "turn.status" && event.status === "completed",
-      ),
-    ).toBe(true)
-  })
+  const snapshot = await finishEngineInput(rpc, sessionId, "hello", "request-1")
   expect(snapshot.history).toBe("observed")
   expect(
     snapshot.events.some(({ event }) => observedText(event, "first")),
   ).toBe(true)
-  expect(rpc.summaries).toContainEqual(
-    expect.objectContaining({
-      id: sessionId,
-      activity: expect.objectContaining({ status: "idle" }),
-    }),
-  )
   expect(rpc.events).toEqual([])
   expect(JSON.stringify(snapshot)).not.toContain("external-session")
   const count = snapshot.events.length
-  const replay = await rpc.call("engineSession/send", {
-    sessionId,
-    requestId: "request-1",
-    text: "hello",
-  })
-  expect(replay.status).toBe("accepted")
-  expect(
-    (await rpc.call("engineSession/read", { sessionId })).events,
-  ).toHaveLength(count)
-  socket?.terminate()
-  await stopServer?.()
-  stopServer = undefined
-  await app?.close()
-  app = undefined
+  await stop()
   rpc = await start(false)
   expect((await rpc.call("engineSession/list", {})).sessions[0]?.id).toBe(
     sessionId,
@@ -1071,11 +1312,7 @@ it("browses engine history without creating local rows and reopens the original 
       observedText(event, "Saved history reply"),
     ),
   ).toHaveLength(1)
-  socket?.terminate()
-  await stopServer?.()
-  stopServer = undefined
-  await app?.close()
-  app = undefined
+  await stop()
   rpc = await start(true, false, undefined, "history")
   await expect(open()).rejects.toThrow("Refresh")
   const fresh = (await rpc.call("engineHistory/list", { engineId })).sessions[0]
@@ -1150,10 +1387,6 @@ it.each([
     expect.objectContaining({
       id: configId,
       value: "full-access",
-      options: [
-        { value: "default", label: "Default" },
-        { value: "full-access", label: "Full access" },
-      ],
     }),
   )
   expect(
@@ -1239,10 +1472,7 @@ it("applies Antigravity Bypass in the client and restores it on reconnect", asyn
     approved.events.some(({ event }) => event.type === "permission.requested"),
   ).toBe(false)
 
-  socket?.terminate()
-  await stopServer?.()
-  await app?.close()
-  app = undefined
+  await stop()
   rpc = await open()
   const restored = await completed(await send("restored-bypass", "permission"))
   expect(restored.session.selectedPermissionMode).toBe("yakitori:bypass")
@@ -1304,6 +1534,15 @@ it("routes permission replies and cancellation without claiming an immediate sto
   )?.event
   if (permission?.type !== "permission.requested")
     throw new Error("Expected permission")
+  const request = {
+    sessionId,
+    engineId: "fixture",
+    turnId: permission.turnId,
+    requestId: permission.requestId,
+  }
+  expect(rpc.attention).toEqual([
+    { ...request, kind: "approval", action: "command_execution" },
+  ])
   expect(
     await rpc.call("engineSession/respondPermission", {
       sessionId,
@@ -1326,6 +1565,7 @@ it("routes permission replies and cancellation without claiming an immediate sto
     requestId: "cancel-1",
     text: "cancel",
   })
+  expect(rpc.attention.at(-1)).toEqual({ ...request, kind: "resolved" })
   if (sent.status !== "accepted") throw new Error("Expected accepted input")
   expect(
     await rpc.call("engineSession/cancel", { sessionId, turnId: sent.turnId }),
@@ -1341,6 +1581,8 @@ it("routes permission replies and cancellation without claiming an immediate sto
       ),
     ).toBe(true)
   })
+  expect(rpc.completions).toHaveLength(1)
+  expect(rpc.attention).toHaveLength(2)
 }, 20_000)
 
 it("rejects executable configuration mistakes instead of silently changing engines", () => {
@@ -1571,7 +1813,7 @@ function observedText(event: ObservedEvent, text: string): boolean {
   )
 }
 
-it("applies user engine changes at runtime and retains history across disable and removal", async () => {
+it("disabling an engine marks pending approval unknown without losing history on re-enable", async () => {
   const rpc = await start()
   const settings = {
     label: "Local engine",
@@ -1581,16 +1823,12 @@ it("applies user engine changes at runtime and retains history across disable an
   const write = (value: Record<string, unknown>) =>
     rpc.callRaw("config/write", { keyPath: ["engines"], value })
   await write({ local: settings, fixture: { ...settings, enabled: false } })
-  expect((await rpc.call("engine/list", {})).engines).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        id: "fixture",
-        source: "environment",
-        label: "Fixture ACP",
-        available: true,
-      }),
-      expect.objectContaining({ id: "local", available: true }),
-    ]),
+  expect((await rpc.call("engine/list", {})).engines).toContainEqual(
+    expect.objectContaining({
+      id: "fixture",
+      source: "environment",
+      available: true,
+    }),
   )
   const { session } = await rpc.call("engineSession/create", {
     engineId: "local",
@@ -1625,19 +1863,7 @@ it("applies user engine changes at runtime and retains history across disable an
   ).rejects.toThrow("not configured")
 
   await write({ local: settings })
-  const accepted = await rpc.call("engineSession/send", {
-    sessionId,
-    requestId: "resumed",
-    text: "hello",
-  })
-  expect(accepted.status).toBe("accepted")
-  await expect
-    .poll(
-      async () =>
-        (await read()).requests.find(({ requestId }) => requestId === "resumed")
-          ?.status,
-    )
-    .toBe("terminal")
+  await finishEngineInput(rpc, sessionId, "hello", "resumed")
   await write({})
   expect((await rpc.call("engine/list", {})).engines).toContainEqual(
     expect.objectContaining({ id: "local", available: false }),
@@ -2480,11 +2706,7 @@ it("forks attached ACP conversations from the selected completed prefix, promote
     return input.content.attachments[0].file
   })
   expect(await app.rolloutAssets.read(copied)).toEqual(pngImageBytes())
-  socket?.terminate()
-  await stopServer?.()
-  stopServer = undefined
-  await app.close()
-  app = undefined
+  await stop()
   rpc = await start(true, false, undefined, "config")
   const reopened = rpc.application
   if (!reopened) throw new Error("Missing restarted application")
@@ -2553,11 +2775,7 @@ it.each([
     text: "cancel",
     requestId: "lost",
   })
-  socket?.terminate()
-  await stopServer?.()
-  stopServer = undefined
-  await app?.close()
-  app = undefined
+  await stop()
   rpc = await start(true, false, undefined, mode)
   const before = await rpc.call("engineSession/read", { sessionId })
   expect(before.requests).toMatchObject([
@@ -2576,4 +2794,31 @@ it.each([
     })
     expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
   }
+})
+
+it("resolves session/skills and mcp/status for external ACP sessions", async () => {
+  const rpc = await start()
+  const projectDir = await mkdtemp(join(tmpdir(), "yakitori-acp-skills-mcp-"))
+  const skillDir = join(projectDir, ".agents", "skills", "demo-skill")
+  await mkdir(skillDir, { recursive: true })
+  await writeFile(
+    join(skillDir, "SKILL.md"),
+    "---\nname: demo-skill\ndescription: Demo ACP skill\n---\nUse this skill.\n",
+  )
+  const created = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+    cwd: projectDir,
+  })
+  const sessionId = created.session.id
+  const skills = await rpc.callRaw("session/skills", { sessionId })
+  expect(skills).toMatchObject({
+    skills: [
+      expect.objectContaining({
+        name: "demo-skill",
+        description: "Demo ACP skill",
+      }),
+    ],
+  })
+  const mcpStatus = await rpc.callRaw("mcp/status", { sessionId })
+  expect(mcpStatus).toMatchObject({ servers: expect.any(Array) })
 })

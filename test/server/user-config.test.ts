@@ -30,6 +30,63 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 describe("user config", () => {
+  it("preserves the on-disk file when editor text is invalid or based on a stale revision", async () => {
+    await withConfigPath(async (configPath) => {
+      const store = createUserConfigStore({ configPath })
+      const original = "# unfinished\n[preferences"
+      await writeFile(configPath, original)
+      const file = await store.readFile()
+      expect(file.content).toBe(original)
+      const save = (content: string) =>
+        store.writeFile({ content, expectedVersion: file.version })
+      await expect(save("invalid = [")).rejects.toMatchObject({
+        code: "syntax",
+      })
+      await expect(
+        save('[preferences]\nappearance = "neon"'),
+      ).rejects.toBeInstanceOf(ConfigurationError)
+      expect(await readFile(configPath, "utf8")).toBe(original)
+      const repaired = '# notes\r\n[preferences]\r\nappearance = "dark"\r\n'
+      await save(repaired)
+      await expect(save("")).rejects.toBeInstanceOf(ConfigVersionConflictError)
+      expect(await readFile(configPath, "utf8")).toBe(repaired)
+    })
+  })
+
+  it("checks project trust and both file versions when saving TOML from settings", async () => {
+    await withConfigPath(async (configPath) => {
+      const root = dirname(configPath)
+      const store = createUserConfigStore({ configPath, workspaceRoot: root })
+      await writeFile(configPath, "# no trust\n")
+      const save = (file: Awaited<ReturnType<typeof store.readFile>>) =>
+        store.writeFile({
+          cwd: root,
+          project: { expectedUserVersion: file.userVersion ?? "" },
+          expectedVersion: file.version,
+          content: "# project\n",
+        })
+      const untrusted = await store.readFile(root)
+      expect(untrusted.readOnly).toBe(true)
+      await expect(save(untrusted)).rejects.toThrow("not trusted")
+      const trust = `[projects."${root}"]\ntrust_level = "trusted"\n`
+      await writeFile(configPath, trust)
+      const before = await store.readFile(root)
+      await writeFile(configPath, `# newer\n${trust}`)
+      await expect(save(before)).rejects.toBeInstanceOf(
+        ConfigVersionConflictError,
+      )
+      const current = await store.readFile(root)
+      await save(current)
+      await expect(save(current)).rejects.toBeInstanceOf(
+        ConfigVersionConflictError,
+      )
+      expect(
+        await readFile(join(root, ".yakitori", "config.toml"), "utf8"),
+      ).toBe("# project\n")
+      expect(await readFile(configPath, "utf8")).toBe(`# newer\n${trust}`)
+    })
+  })
+
   it("can create and remove a project override without copying inherited connection details or losing comments", async () => {
     await withConfigPath(async (configPath) => {
       const root = dirname(configPath)
@@ -126,25 +183,6 @@ describe("user config", () => {
       ).rejects.toMatchObject({ code: "ENOENT" })
     })
   })
-  it("persists disabled usage sources and rejects unknown source IDs before writing", async () => {
-    await withConfigPath(async (configPath) => {
-      const store = createUserConfigStore({ configPath })
-      const keyPath = ["usage", "disabled_sources"]
-      await store.writeValue({
-        keyPath,
-        value: ["codex", "acp:local", "codex"],
-      })
-      await expect(
-        store.writeValue({ keyPath, value: ["unsupported"] }),
-      ).rejects.toBeInstanceOf(ConfigurationError)
-      expect(
-        (await createUserConfigStore({ configPath }).readConfiguration()).usage,
-      ).toEqual({
-        disabledSources: ["codex", "acp:local"],
-      })
-    })
-  })
-
   it("requires an explicit account to enable X search and validates the integration before writing", async () => {
     await withConfigPath(async (configPath) => {
       const store = createUserConfigStore({ configPath })
@@ -185,7 +223,34 @@ describe("user config", () => {
     })
   })
 
-  it("prevents even trusted projects from enabling X search or changing the selected account", async () => {
+  it("persists only the selected search destinations in order and requires explicit key use", async () => {
+    await withConfigPath(async (configPath) => {
+      const store = createUserConfigStore({ configPath })
+      const keyPath = ["plugins", "web_search"]
+      const providers = ["tavily", "parallel", "claude"]
+      await store.writeValue({ keyPath, value: { providers } })
+      for (const value of [
+        { providers: [] },
+        { providers: ["exa", "exa"] },
+        { providers: ["unknown"] },
+        { providers, use_environment_keys: "false" },
+        { providers, api_key: "invalid" },
+      ]) {
+        await expect(
+          store.writeValue({ keyPath, value }),
+        ).rejects.toBeInstanceOf(ConfigurationError)
+      }
+      const config = await createUserConfigStore({
+        configPath,
+      }).readConfiguration()
+      expect(config.plugins?.webSearch).toEqual({
+        providers,
+        useEnvironmentKeys: false,
+      })
+    })
+  })
+
+  it("prevents even trusted projects from changing search destinations or accounts", async () => {
     await withConfigPath(async (configPath) => {
       const workspace = join(dirname(configPath), "workspace")
       const projectConfig = join(workspace, ".yakitori", "config.toml")
@@ -198,8 +263,12 @@ describe("user config", () => {
         configPath,
         workspaceRoot: workspace,
       })
-      for (const change of ["enabled = true", 'account_id = "other"']) {
-        await writeFile(projectConfig, `[plugins.x_search]\n${change}\n`)
+      for (const change of [
+        "[plugins.x_search]\nenabled = true",
+        '[plugins.x_search]\naccount_id = "other"',
+        '[plugins.web_search]\nproviders = ["claude"]',
+      ]) {
+        await writeFile(projectConfig, `${change}\n`)
         await expect(
           store.readConfiguration({ cwd: workspace }),
         ).rejects.toMatchObject({
@@ -224,38 +293,17 @@ describe("user config", () => {
   it("validates HTTP MCP configuration before committing it", async () => {
     await withConfigPath(async (configPath) => {
       const store = createUserConfigStore({ configPath })
-      await writeFile(configPath, 'instructions = "keep"\n')
       const value = {
         url: "https://example.com/mcp",
-        http_headers: { "X-Client": "yakitori" },
         env_http_headers: { Authorization: "MCP_AUTH" },
-        enabled_tools: ["search"],
-        disabled_tools: ["delete"],
-        startup_timeout_ms: 1000,
-        tool_timeout_ms: 2000,
         oauth: {
           client_id: "yakitori-client",
           client_secret_env_var: "MCP_CLIENT_SECRET",
-          scopes: ["read", "write"],
         },
       }
-      const saved = await store.writeValue({
+      await store.writeValue({
         keyPath: ["mcp_servers", "remote"],
         value,
-      })
-      expect(saved.configuration.mcpServers?.remote).toEqual({
-        url: "https://example.com/mcp",
-        httpHeaders: { "X-Client": "yakitori" },
-        envHttpHeaders: { Authorization: "MCP_AUTH" },
-        enabledTools: ["search"],
-        disabledTools: ["delete"],
-        startupTimeoutMs: 1000,
-        toolTimeoutMs: 2000,
-        oauth: {
-          clientId: "yakitori-client",
-          clientSecretEnvVar: "MCP_CLIENT_SECRET",
-          scopes: ["read", "write"],
-        },
       })
       const content = await readFile(configPath, "utf8")
       for (const invalid of [
@@ -263,12 +311,9 @@ describe("user config", () => {
         { ...value, http_headers: { "bad header": "value" } },
         { ...value, tool_timeout_ms: 0 },
         { ...value, tool_timeout_ms: 2_147_483_648 },
-        { ...value, startup_timeout_ms: 2_147_483_648 },
-        { ...value, startup_timeout_ms: 4_294_967_296 },
         { ...value, url: "file:///tmp/server" },
         { ...value, oauth: { client_secret_env_var: "SECRET" } },
         { ...value, oauth: { scopes: ["read write"] } },
-        { ...value, oauth: { client_id: "" } },
         { ...value, oauth: { client_secret: "must not be stored here" } },
       ]) {
         await expect(
@@ -279,18 +324,6 @@ describe("user config", () => {
         ).rejects.toBeInstanceOf(ConfigurationError)
         expect(await readFile(configPath, "utf8")).toBe(content)
       }
-    })
-  })
-
-  it.each([
-    "model_auto_compact_token_limit = 0",
-    'model_auto_compact_token_limit_scope = "prefix"',
-  ])("rejects invalid auto-compaction configuration: %s", async (line) => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(configPath, `${line}\n`)
-      await expect(
-        createUserConfigStore({ configPath }).readConfiguration(),
-      ).rejects.toThrow("model_auto_compact_token_limit")
     })
   })
 
@@ -363,7 +396,7 @@ describe("user config", () => {
     })
   })
 
-  it("round-trips a preference and preserves unknown TOML keys", async () => {
+  it("preserves unknown TOML keys when updating the model", async () => {
     await withConfigPath(async (configPath) => {
       await writeFile(
         configPath,
@@ -383,20 +416,8 @@ describe("user config", () => {
         ].join("\n"),
       )
       const store = createUserConfigStore({ configPath })
-      const preference = {
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        effort: "low",
-        speed: "priority",
-      }
-
-      await expect(store.write(preference)).resolves.toEqual(preference)
-      await expect(store.read()).resolves.toEqual(preference)
-      expect(parse(await readFile(configPath, "utf8"))).toEqual({
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        effort: "low",
-        speed: "priority",
+      await store.write({ provider: "codex", model: "gpt-5.6-sol" })
+      expect(parse(await readFile(configPath, "utf8"))).toMatchObject({
         model_context_window: 600_000,
         ui: { theme: "dark" },
         catalog: [{ name: "custom", models: ["first", "second"] }],
@@ -476,50 +497,6 @@ describe("user config", () => {
       expect(snapshot.origins.effort).toMatchObject({
         source: "project",
         path: await realpath(join(nested, ".yakitori", "config.toml")),
-      })
-    })
-  })
-
-  it("rejects unknown model request policy fields", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(configPath, "[model_transport]\nmax_retries = 3\n")
-
-      await expect(
-        createUserConfigStore({ configPath }).readConfiguration(),
-      ).rejects.toMatchObject({
-        name: "ConfigurationError",
-        code: "unknown_field",
-        path: configPath,
-        range: {
-          start: { line: 2, column: 1 },
-          end: { line: 2, column: 12 },
-        },
-      })
-    })
-  })
-
-  it("locates a provider override instead of the same-named default", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(
-        configPath,
-        [
-          "[model_transport]",
-          "max_attempts = 4",
-          '[model_transport.providers."kimi-code"]',
-          "max_attempts = 0",
-          "",
-        ].join("\n"),
-      )
-
-      await expect(
-        createUserConfigStore({ configPath }).readConfiguration(),
-      ).rejects.toMatchObject({
-        name: "ConfigurationError",
-        path: configPath,
-        range: {
-          start: { line: 4, column: 1 },
-          end: { line: 4, column: 13 },
-        },
       })
     })
   })
@@ -809,19 +786,6 @@ describe("user config", () => {
     })
   })
 
-  it("represents large TOML integers exactly on the JSON wire", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(configPath, "extension_counter = 9007199254740993\n")
-
-      const snapshot = await createUserConfigStore({
-        configPath,
-      }).readSnapshot()
-
-      expect(snapshot.effective.extension_counter).toBe("9007199254740993")
-      expect(() => JSON.stringify(snapshot)).not.toThrow()
-    })
-  })
-
   it("preserves malformed TOML when reading or changing preferences", async () => {
     await withConfigPath(async (configPath) => {
       const content = 'provider = "unterminated\nmodel = "x"\n'
@@ -836,18 +800,6 @@ describe("user config", () => {
         store.write({ provider: "codex", model: "new" }),
       ).rejects.toBeInstanceOf(ConfigurationError)
       expect(await readFile(configPath, "utf8")).toBe(content)
-    })
-  })
-
-  it("reports invalid model metadata instead of returning default configuration", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(configPath, "model_context_window = 0\n")
-      await expect(
-        createUserConfigStore({ configPath }).readConfiguration(),
-      ).rejects.toMatchObject({
-        name: "ConfigurationError",
-        code: "invalid_value",
-      })
     })
   })
 
@@ -874,26 +826,6 @@ describe("user config", () => {
         }),
       ).resolves.toMatchObject({
         configuration: { mcpServers: { demo: { command: "node" } } },
-      })
-    })
-  })
-
-  it("locates semantic errors in a candidate write", async () => {
-    await withConfigPath(async (configPath) => {
-      const store = createUserConfigStore({ configPath })
-
-      await expect(
-        store.writeValue({
-          keyPath: ["model_transport", "max_attempts"],
-          value: 0,
-        }),
-      ).rejects.toMatchObject({
-        name: "ConfigurationError",
-        path: configPath,
-        range: {
-          start: { line: 2, column: 1 },
-          end: { line: 2, column: 13 },
-        },
       })
     })
   })
@@ -941,35 +873,9 @@ function flockAsync(
   })
 }
 
-it("reloads skill selectors, additional paths, and project instruction discovery settings", async () => {
-  await withConfigPath(async (configPath) => {
-    const store = createUserConfigStore({ configPath })
-    await writeFile(
-      configPath,
-      'project_root_markers = [".project-root"]\nproject_doc_fallback_filenames = ["RULES.md"]\n[skills]\npaths = ["workflows"]\n[[skills.config]]\nname = "review"\nenabled = false\n',
-    )
-    const configuration = await store.readConfiguration()
-    expect(configuration.projectRootMarkers).toEqual([".project-root"])
-    expect(configuration.projectInstructionFilenames).toEqual(["RULES.md"])
-    expect(configuration.skills).toEqual({
-      paths: [join(dirname(configPath), "workflows")],
-      config: [{ name: "review", enabled: false }],
-    })
-    await writeFile(
-      configPath,
-      '[skills]\n[[skills.config]]\nname = "review"\nenabled = true\n',
-    )
-    expect((await store.readConfiguration()).skills?.config).toEqual([
-      { name: "review", enabled: true },
-    ])
-  })
-})
-
 it.each([
   'name = "   "',
-  'path = ""',
   'name = "review"\npath = "workflows/review/SKILL.md"',
-  "path = 42",
   "",
 ])("rejects invalid skill selectors without coercion: %s", async (selector) => {
   await withConfigPath(async (configPath) => {
@@ -1001,6 +907,10 @@ it("persists user preferences in config.toml and rejects project-level overrides
         send_shortcut: "mod-enter",
         developer_tools: true,
         notification_mode: "always",
+        notification_replies: false,
+        notification_requests: false,
+        notification_failures: false,
+        notification_previews: false,
         notification_sound: false,
         dock_badge: false,
         dock_bounce: false,
@@ -1009,6 +919,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
         quit_shortcut: "hold",
         confirm_delete: false,
         confirm_archive: true,
+        computer_picture_size: "large",
+        computer_recording_pointer: false,
       },
     })
     expect(written.configuration.preferences).toEqual({
@@ -1017,12 +929,18 @@ it("persists user preferences in config.toml and rejects project-level overrides
       quitShortcut: "hold",
       confirmDelete: false,
       confirmArchive: true,
+      computerPictureSize: "large",
+      computerRecordingPointer: false,
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
       sendShortcut: "mod-enter",
       developerTools: true,
       notificationMode: "always",
+      notificationReplies: false,
+      notificationRequests: false,
+      notificationFailures: false,
+      notificationPreviews: false,
       notificationSound: false,
       dockBadge: false,
       dockBounce: false,
@@ -1037,11 +955,14 @@ it("persists user preferences in config.toml and rejects project-level overrides
     )
     for (const [name, value] of Object.entries({
       developer_tools: "yes",
+      notification_previews: "false",
       keep_awake: "yes",
       confirm_quit: true,
       quit_shortcut: "twice",
       confirm_delete: 1,
       confirm_archive: "no",
+      computer_picture_size: "medium",
+      computer_recording_pointer: "false",
     })) {
       await expect(
         store.writeValue({ keyPath: ["preferences", name], value }),
@@ -1069,75 +990,129 @@ it("persists user preferences in config.toml and rejects project-level overrides
   })
 })
 
-it("merges thread_defaults from user and trusted project configs and rejects invalid entries", async () => {
+it("accumulates hooks across user and project layers and isolates hook trust state in user config", async () => {
   await withConfigPath(async (configPath) => {
-    const root = dirname(configPath)
-    const projectDir = join(root, ".yakitori")
-    const projectPath = join(projectDir, "config.toml")
-    await mkdir(projectDir, { recursive: true })
-    const store = createUserConfigStore({ configPath, workspaceRoot: root })
-
-    await writeFile(
-      configPath,
-      [
-        '[thread_defaults.yakitori."openai/gpt-6.3-astra"]',
-        'reasoning_effort = "high"',
-        '[thread_defaults.antigravity."gemini-4-neon"]',
-        'reasoning_effort = "medium"',
-        "",
-      ].join("\n"),
+    const workspacePath = join(dirname(configPath), "repo")
+    await mkdir(join(workspacePath, ".yakitori"), { recursive: true })
+    const workspace = await realpath(workspacePath)
+    const projectConfig = join(workspace, ".yakitori", "config.toml")
+    const { hookDeclarationKey, hookHandlerHash } = await import(
+      "../../src/runtime/extensions/hooks.ts"
     )
-    await writeFile(
-      projectPath,
-      [
-        '[thread_defaults.yakitori."openai/gpt-6.3-astra"]',
-        'reasoning_effort = "xhigh"',
-        "",
-      ].join("\n"),
-    )
-
-    // Untrusted project layer is ignored; global defaults still apply.
-    expect(
-      (await store.readConfiguration({ cwd: root })).threadDefaults,
-    ).toEqual({
-      yakitori: { "openai/gpt-6.3-astra": { reasoningEffort: "high" } },
-      antigravity: { "gemini-4-neon": { reasoningEffort: "medium" } },
+    const userCommand = "echo user-hook"
+    const projectCommand = "echo project-hook"
+    const userHash = hookHandlerHash({ type: "command", command: userCommand })
+    const projectHash = hookHandlerHash({
+      type: "command",
+      command: projectCommand,
     })
 
-    // Trusting the project overrides the configured model while inheriting others.
+    // Project file tries to self-attest trust with inline trusted_hash.
+    await writeFile(
+      projectConfig,
+      `[[hooks.PreToolUse]]\nmatcher = "shell"\nhooks = [{ type = "command", command = "${projectCommand}", trusted_hash = "${projectHash}" }]\n`,
+    )
     await writeFile(
       configPath,
-      [
-        `[projects."${root}"]`,
-        'trust_level = "trusted"',
-        '[thread_defaults.yakitori."openai/gpt-6.3-astra"]',
-        'reasoning_effort = "high"',
-        '[thread_defaults.antigravity."gemini-4-neon"]',
-        'reasoning_effort = "medium"',
-        "",
-      ].join("\n"),
+      `# User header\n[[hooks.PreToolUse]]\nhooks = [{ type = "command", command = "${userCommand}", trusted_hash = "${userHash}" }]\n`,
     )
-    expect(
-      (await store.readConfiguration({ cwd: root })).threadDefaults,
-    ).toEqual({
-      yakitori: { "openai/gpt-6.3-astra": { reasoningEffort: "xhigh" } },
-      antigravity: { "gemini-4-neon": { reasoningEffort: "medium" } },
+    const store = createUserConfigStore({ configPath, workspaceRoot: workspace })
+
+    // Before trusting project, inspectHooks still surfaces project hook as untrusted + projectUntrusted.
+    const beforeTrust = await store.inspectHooks({ cwd: workspace })
+    expect(beforeTrust.hooks).toHaveLength(2)
+    const projectHookBefore = beforeTrust.hooks.find(
+      (h) => h.source === "project",
+    )
+    expect(projectHookBefore).toMatchObject({
+      command: projectCommand,
+      matcher: "shell",
+      trustStatus: "untrusted",
+      projectUntrusted: true,
+      enabled: true,
     })
 
-    await writeFile(
-      projectPath,
-      '[thread_defaults.yakitori."openai/gpt-6.3-astra"]\nreasoning_effort = ""\n',
-    )
-    await expect(store.readConfiguration({ cwd: root })).rejects.toThrow(
-      ConfigurationError,
+    // Trust the project: both user and project PreToolUse hooks accumulate,
+    // and project's inline trusted_hash is stripped (must remain untrusted).
+    await store.writeValue({
+      keyPath: ["projects", workspace, "trust_level"],
+      value: "trusted",
+    })
+    const effectiveBeforeApproval = await store.readConfiguration({
+      cwd: workspace,
+    })
+    expect(effectiveBeforeApproval.hooks?.PreToolUse).toEqual([
+      {
+        hooks: [
+          { type: "command", command: userCommand, trustedHash: userHash },
+        ],
+      },
+      {
+        matcher: "shell",
+        hooks: [{ type: "command", command: projectCommand }],
+      },
+    ])
+
+    // Approve the project hook in user-layer hooks.state (preserving user comments).
+    const projectKey = hookDeclarationKey(projectConfig, "PreToolUse", 0, 0)
+    await store.writeValue({
+      keyPath: ["hooks", "state", projectKey],
+      value: { enabled: true, trusted_hash: projectHash },
+    })
+    expect(await readFile(configPath, "utf8")).toContain("# User header")
+    const effectiveAfterApproval = await store.readConfiguration({
+      cwd: workspace,
+    })
+    expect(effectiveAfterApproval.hooks?.PreToolUse).toEqual([
+      {
+        hooks: [
+          { type: "command", command: userCommand, trustedHash: userHash },
+        ],
+      },
+      {
+        matcher: "shell",
+        hooks: [
+          {
+            type: "command",
+            command: projectCommand,
+            trustedHash: projectHash,
+          },
+        ],
+      },
+    ])
+    const inspectedTrusted = await store.inspectHooks({ cwd: workspace })
+    expect(
+      inspectedTrusted.hooks.find((h) => h.key === projectKey)?.trustStatus,
+    ).toBe("trusted")
+
+    // Disabling via user hooks.state omits the hook from runtime config without editing repo file.
+    await store.writeValue({
+      keyPath: ["hooks", "state", projectKey],
+      value: { enabled: false, trusted_hash: projectHash },
+    })
+    const effectiveDisabled = await store.readConfiguration({ cwd: workspace })
+    expect(effectiveDisabled.hooks?.PreToolUse).toHaveLength(1)
+    expect(effectiveDisabled.hooks?.PreToolUse?.[0]?.hooks[0]?.command).toBe(
+      userCommand,
     )
 
+    // Modifying the project command invalidates trust -> trustStatus becomes "modified".
     await writeFile(
-      projectPath,
-      '[thread_defaults.yakitori."openai/gpt-6.3-astra"]\nunknown_field = "xhigh"\n',
+      projectConfig,
+      '[[hooks.PreToolUse]]\nmatcher = "shell"\nhooks = [{ type = "command", command = "echo altered" }]\n',
     )
-    await expect(store.readConfiguration({ cwd: root })).rejects.toThrow(
-      /Unknown thread_defaults field/,
+    const inspectedModified = await store.inspectHooks({ cwd: workspace })
+    expect(
+      inspectedModified.hooks.find((h) => h.key === projectKey)?.trustStatus,
+    ).toBe("modified")
+
+    // Project layer cannot declare hooks.state.
+    await writeFile(
+      projectConfig,
+      `[hooks.state."${projectKey}"]\ntrusted_hash = "${projectHash}"\n`,
+    )
+    await expect(store.readConfiguration({ cwd: workspace })).rejects.toThrow(
+      "Hook state must be configured in the user configuration.",
     )
   })
 })

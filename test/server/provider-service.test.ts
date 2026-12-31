@@ -1,4 +1,12 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -580,12 +588,15 @@ describe("provider configuration", () => {
       apiKey: "replacement",
     })
     await service.delete("personal")
+    const orphan = join(credentialDirectory, `key_${randomUUID()}`)
+    await writeFile(orphan, "abandoned")
     const restarted = createProviderService({
       userConfig: createUserConfigStore({ configPath }),
       credentialDirectory,
       apply() {},
     })
     await restarted.reload()
+    await expect(stat(orphan)).rejects.toMatchObject({ code: "ENOENT" })
     expect((await restarted.read()).providers).toMatchObject([
       {
         id: "work",
@@ -598,6 +609,36 @@ describe("provider configuration", () => {
     if (!deleted.undoId) throw new Error("Missing undo token")
     await restarted.restore(deleted.undoId)
     expect((await restarted.read()).providers[0]?.credential).toBe("stored")
+  })
+
+  it("protects a staged credential when another provider service starts before config publication", async () => {
+    const { service, userConfig, configPath, credentialDirectory } =
+      await fixture()
+    const publish = userConfig.writeValue.bind(userConfig)
+    const other = createProviderService({
+      userConfig: createUserConfigStore({ configPath }),
+      credentialDirectory,
+      apply() {},
+    })
+    vi.spyOn(userConfig, "writeValue").mockImplementationOnce(async (input) => {
+      await other.reload()
+      return publish(input)
+    })
+    await service.write({ id: "personal", configuration, apiKey: "staged" })
+    expect(await service.resolveCredential("personal")).toBe("staged")
+  })
+
+  it("keeps a published key if the config write loses its acknowledgement", async () => {
+    const { service, userConfig } = await fixture()
+    const publish = userConfig.writeValue.bind(userConfig)
+    vi.spyOn(userConfig, "writeValue").mockImplementationOnce(async (input) => {
+      await publish(input)
+      throw new Error("Lost acknowledgement")
+    })
+    await expect(
+      service.write({ id: "personal", configuration, apiKey: "published" }),
+    ).rejects.toThrow("Lost acknowledgement")
+    expect(await service.resolveCredential("personal")).toBe("published")
   })
 
   it("persists connections with separately protected credentials and restores them after restart", async () => {

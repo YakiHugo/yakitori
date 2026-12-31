@@ -22,6 +22,7 @@ import type { ApiSkillSummary } from "../../protocol/application.ts"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
 import { assetSourceKey } from "../../protocol/asset-types.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
+import type { ModelRoutePreview } from "../../protocol/model-routing.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
 import {
   inputContentAttachments,
@@ -50,6 +51,7 @@ import { textInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
+  composerScopeKey,
   registerThreadScopeDisposer,
   useThreadScopeState,
 } from "../store/thread-scope-store.ts"
@@ -65,6 +67,7 @@ import { DictationBar, DictationButton } from "./dictation-bar.tsx"
 import type { ExcerptTone } from "./excerpt-source.tsx"
 import { ComposerNoticeTray, type NoticeItem } from "./notice-primitives.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
+import { VideoAttachmentCard } from "./video-attachment.tsx"
 import { openPdfAttachment, PdfAttachmentCard } from "./pdf-attachment.tsx"
 import {
   browserTabMentionText,
@@ -141,6 +144,7 @@ export function ComposerSurface({
   excerptOwnerId,
   excerptTone,
   excerpts,
+  selectionSummary,
   sessionSkills,
   sessionSkillsError,
   commandPanel,
@@ -154,6 +158,7 @@ export function ComposerSurface({
   stopping = false,
   activeTurnId,
   supportsImages = true,
+  videoRoute,
   historyParts,
   isCurrentDraft,
   setPromptDraft,
@@ -191,6 +196,7 @@ export function ComposerSurface({
   excerptOwnerId?: string
   excerptTone?: ExcerptTone | undefined
   excerpts: readonly ContextExcerpt[]
+  selectionSummary?: ReactNode
   sessionSkills: readonly ApiSkillSummary[]
   sessionSkillsError?: string | undefined
   commandPanel?: ReactNode
@@ -204,6 +210,7 @@ export function ComposerSurface({
   stopping?: boolean
   activeTurnId?: string | undefined
   supportsImages?: boolean
+  videoRoute?: ModelRoutePreview | undefined
   historyParts: readonly InputDraft[]
   isCurrentDraft(expected: InputDraft): boolean
   setPromptDraft(parts: InputDraft): void
@@ -251,7 +258,7 @@ export function ComposerSurface({
           : t("Ask anything")
   const draft = promptPartsText(parts)
   const attachments = inputContentAttachments(parts)
-  const composerScopeId = `${apiBase}:${editorKey ?? sessionId}`
+  const composerScopeId = composerScopeKey(apiBase, editorKey ?? sessionId)
   const editorRef = useRef<PromptEditorHandle | null>(null)
   const importTail = useRef(Promise.resolve())
   const importCount = useRef(0)
@@ -486,8 +493,9 @@ export function ComposerSurface({
       allowAttachments &&
       matchesActionQuery(
         contextQuery,
-        t("Images or PDFs"),
+        t("Images, videos or PDFs"),
         "images",
+        "video",
         "pdf",
         "attachment",
         t("Attach from your computer"),
@@ -496,8 +504,8 @@ export function ComposerSurface({
       items.push({
         kind: "action",
         id: "attachments",
-        name: t("Images or PDFs"),
-        ariaLabel: t("Add images or PDFs"),
+        name: t("Images, videos or PDFs"),
+        ariaLabel: t("Add images, videos or PDFs"),
         description: t("Attach from your computer"),
         shortcut: "⌘U",
         icon: ImagePlus,
@@ -682,8 +690,23 @@ export function ComposerSurface({
     attachments.length > 0 || excerpts.length > 0
       ? commands.find(({ name }) => name === text)?.blocksAttachments
       : undefined
+  const videoBytes = attachments.reduce(
+    (bytes, attachment) =>
+      "storyboard" in attachment
+        ? bytes + 4 * Math.ceil(attachment.sizeBytes / 3)
+        : bytes,
+    0,
+  )
+  const hasVideo = videoBytes > 0
+  const videoInput = videoRoute?.nativeVideo
+  const originalFor =
+    videoInput &&
+    (videoInput.mode === "hosted" || videoBytes < videoInput.maxRequestBytes)
+      ? videoRoute?.target?.provider
+      : undefined
   const canSend =
     containsInput &&
+    (!hasVideo || supportsImages) &&
     !dictating &&
     !busy &&
     !sending &&
@@ -757,7 +780,12 @@ export function ComposerSurface({
       if (selection === undefined) return
       return {
         collect: (importSessionId) =>
-          appendPickedAttachments([], importSessionId, selection.selectionId),
+          appendPickedAttachments(
+            [],
+            importSessionId,
+            selection.selectionId,
+            apiBase,
+          ),
         cleanup: () => discardPickedAttachments(selection.selectionId),
       }
     })
@@ -827,7 +855,20 @@ export function ComposerSurface({
     onAttachmentError(undefined)
     // Preserve source metadata in durable history and admission identity.
     // Runtime projects it to the selected model before preparing image bytes.
-    onSubmit(trimInputDraft(parts), mode)
+    const draft = trimInputDraft(parts)
+    if (!hasVideo) return onSubmit(draft, mode)
+    // A recalled draft may have been submitted to a different connection.
+    onSubmit(
+      {
+        ...draft,
+        attachments: draft.attachments.map((attachment) => {
+          if (!("storyboard" in attachment)) return attachment
+          const { originalFor: _, ...video } = attachment
+          return originalFor ? { ...video, originalFor } : video
+        }),
+      },
+      mode,
+    )
   }
 
   const pickCommand = (command: ComposerCommand): void => {
@@ -1188,6 +1229,7 @@ export function ComposerSurface({
             aria-hidden={dictating || undefined}
           >
             <div className="composer-draft-content">
+              {selectionSummary}
               <ContextExcerpts
                 key={excerptOwnerId}
                 ownerId={excerptOwnerId}
@@ -1203,12 +1245,19 @@ export function ComposerSurface({
                       // biome-ignore lint/suspicious/noArrayIndexKey: Part slots distinguish repeated references to the same asset.
                       key={`${index}:${assetSourceKey(attachment.file)}`}
                       className={
-                        attachment.mediaType === "application/pdf"
+                        attachment.mediaType === "application/pdf" ||
+                        "storyboard" in attachment
                           ? "relative shrink-0 max-w-60"
                           : "group/image relative size-14 shrink-0 rounded-xl border bg-muted shadow-sm"
                       }
                     >
-                      {attachment.mediaType === "application/pdf" ? (
+                      {"storyboard" in attachment ? (
+                        <VideoAttachmentCard
+                          attachment={attachment}
+                          apiBase={apiBase}
+                          compact
+                        />
+                      ) : attachment.mediaType === "application/pdf" ? (
                         <PdfAttachmentCard
                           attachment={attachment}
                           apiBase={apiBase}
@@ -1244,9 +1293,24 @@ export function ComposerSurface({
                   ))}
                 </div>
               ) : null}
-              {attachments.some(
-                (attachment) => attachment.mediaType !== "application/pdf",
-              ) && !supportsImages ? (
+              {hasVideo && !supportsImages ? (
+                <p className="px-3 pt-2 text-xs text-amber-700 dark:text-amber-300">
+                  {t(
+                    "Choose a model that accepts videos or images to send this attachment.",
+                  )}
+                </p>
+              ) : hasVideo &&
+                (!originalFor || videoInput?.mode === "hosted") ? (
+                <p className="px-3 pt-2 text-xs text-muted-foreground">
+                  {originalFor
+                    ? t(
+                        "Steps with local tools will use timestamped images instead of the video.",
+                      )
+                    : t("Video will be sent as timestamped images.")}
+                </p>
+              ) : attachments.some(
+                  (attachment) => attachment.mediaType !== "application/pdf",
+                ) && !supportsImages ? (
                 <p className="px-3 pt-2 text-xs text-amber-700 dark:text-amber-300">
                   {submissionBlocked
                     ? t(
@@ -1489,7 +1553,8 @@ export function ComposerSurface({
         </div>
       </form>
       {previewAttachment === undefined ||
-      previewAttachment.mediaType === "application/pdf" ? null : (
+      previewAttachment.mediaType === "application/pdf" ||
+      "storyboard" in previewAttachment ? null : (
         <ImageLightbox
           src={attachmentUrl(previewAttachment, apiBase)}
           name={previewAttachment.name}

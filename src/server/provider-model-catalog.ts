@@ -11,6 +11,8 @@ import {
 
 type Snapshot = NonNullable<ApiConfiguredProvider["catalog"]>
 
+const CATALOG_TTL_MS = 5 * 60_000
+
 // Magpie keeps discovery separate from exposed model choices. Like the primary
 // references' ModelsManager, a stale catalog serves while its single refresh
 // runs; endpoint/credential identities never share a persisted result.
@@ -19,11 +21,7 @@ export function createProviderModelCatalog(input: {
   identity: string
   discover(signal?: AbortSignal): Promise<readonly ConfiguredModel[]>
   changed(): void
-  now?: () => number
-  ttlMs?: number
 }) {
-  const now = input.now ?? Date.now
-  const ttlMs = input.ttlMs ?? 5 * 60_000
   const path = join(
     input.directory,
     `${createHash("sha256").update(input.identity).digest("hex")}.json`,
@@ -73,7 +71,7 @@ export function createProviderModelCatalog(input: {
       }
     })())
   const seed = async (models: readonly ConfiguredModel[]) => {
-    const next = { models, fetchedAt: now() }
+    const next = { models, fetchedAt: Date.now() }
     await mkdir(input.directory, { recursive: true, mode: 0o700 })
     const temporary = `${path}.${randomUUID()}.tmp`
     try {
@@ -133,7 +131,7 @@ export function createProviderModelCatalog(input: {
     seed,
     async revalidate() {
       await load()
-      if (now() - (snapshot.fetchedAt ?? 0) < ttlMs) return
+      if (Date.now() - (snapshot.fetchedAt ?? 0) < CATALOG_TTL_MS) return
       await refresh().catch((error: unknown) => {
         if (!(error instanceof ConfigurationError) || !snapshot.models.length)
           throw error

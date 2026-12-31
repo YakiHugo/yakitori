@@ -15,6 +15,7 @@ export type AnthropicMessagesProfile = Readonly<{
   id: string
   explicitPromptCaching: boolean
   bindThinkingHistory?: boolean
+  replayUnsignedThinking?: boolean
   selectMedia(baseURL: string): "anthropic" | "kimi-code" | undefined
   validateRequest?(request: ModelRequest, model: string): void
   thinking?(
@@ -33,6 +34,34 @@ export const genericMessagesProfile: AnthropicMessagesProfile = {
   id: "generic",
   explicitPromptCaching: false,
   selectMedia: anthropicMedia,
+}
+
+// https://api-docs.deepseek.com/guides/anthropic_api/
+export const deepseekMessagesProfile: AnthropicMessagesProfile = {
+  id: "deepseek",
+  explicitPromptCaching: false,
+  // DeepSeek requires the complete assistant array on tool continuation,
+  // including thinking blocks for which it issued no signature.
+  replayUnsignedThinking: true,
+  selectMedia: () => undefined,
+  thinking(request) {
+    const effort = request.target.effort ?? "high"
+    if (effort === "none" || effort === "off")
+      return { fields: { thinking: { type: "disabled" } } }
+    if (!["low", "high", "max"].includes(effort))
+      throw new ModelRequestControlsError(
+        "Unsupported DeepSeek Messages effort.",
+      )
+    return {
+      fields: {
+        // DeepSeek enables thinking without Anthropic's budget_tokens.
+        thinking: { type: "enabled" } as NonNullable<
+          ThinkingFields["thinking"]
+        >,
+        ...effortFields(effort),
+      },
+    }
+  },
 }
 
 export const anthropicMessagesProfile: AnthropicMessagesProfile = {

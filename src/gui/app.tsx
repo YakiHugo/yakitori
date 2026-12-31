@@ -37,6 +37,10 @@ import {
   useSidebarStore,
   useUiOverlayStore,
 } from "./store/renderer-stores.ts"
+import {
+  selectWorkspacePresentation,
+  useWorkspaceStore,
+} from "./store/workspace-store.ts"
 
 export function App() {
   const { t } = useTranslation()
@@ -93,6 +97,11 @@ export function App() {
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
+  const workspaceExpanded = useWorkspaceStore((state) => {
+    const pane = selectWorkspacePresentation(state)
+    return pane.open && pane.expanded
+  })
+  const mainActive = !settingsOpen && !workspaceExpanded
   const showSessionHeader =
     !settingsOpen &&
     externalSession === undefined &&
@@ -111,7 +120,7 @@ export function App() {
   const interrupt = useChatInterrupt({
     sessionId: interruptSessionId,
     turnId:
-      settingsOpen || hydrating || externalSession !== undefined
+      !mainActive || hydrating || externalSession !== undefined
         ? undefined
         : interruptTurnId,
     stopping,
@@ -229,9 +238,10 @@ export function App() {
           {settingsOpen ? (
             <SettingsPage />
           ) : externalSession !== undefined ? (
-            <EngineConversation key={externalThreadId} />
+            <EngineConversation key={externalThreadId} active={mainActive} />
           ) : (
             <Transcript
+              active={mainActive}
               loading={hydrating}
               emptyState={emptySession ? <NewSessionWelcome /> : undefined}
             >
@@ -286,15 +296,16 @@ function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
 function SessionHeader() {
   const { t } = useTranslation()
   const session = useSessionStore((state) => state.selectedSession)
-  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const parentTitle = useSidebarStore((state) =>
+    session?.parentSessionId
+      ? state.sessionsById.get(session.parentSessionId)?.title
+      : undefined,
+  )
   const selectSession = useSessionStore((state) => state.selectSession)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const engines = useEngineStore((state) => state.engines)
   if (!session) return null
   const engine = resolveEngineIdentity(undefined, engines)
-  const parent = Object.values(sessionsByProject)
-    .flatMap((list) => list.sessions)
-    .find((candidate) => candidate.id === session.parentSessionId)
   return (
     <div className="window-session-heading">
       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -322,8 +333,8 @@ function SessionHeader() {
           >
             <GitFork className="size-3" />
             <span className="truncate">
-              {parent?.title
-                ? t("Forked from {0}", parent.title)
+              {parentTitle
+                ? t("Forked from {0}", parentTitle)
                 : t("Open parent session")}
             </span>
           </button>

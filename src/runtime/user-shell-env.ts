@@ -97,7 +97,7 @@ export function createUserShellEnv(
     options.runCapture ??
     ((shell, command, login, cwd) =>
       runShellProbe(shell, command, captureEnv, login, cwd))
-  const log = options.log ?? ((message: string) => console.log(message))
+  const log = options.log ?? ((message: string) => console.error(message))
   const shellPromise = resolveShell()
   const fallback = Object.freeze(captureEnv)
   let probed: Readonly<NodeJS.ProcessEnv> | undefined
