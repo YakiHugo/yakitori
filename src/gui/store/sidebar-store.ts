@@ -156,7 +156,6 @@ export type SidebarStore = SidebarData & {
   applySessionActivity(active: ReadonlySet<string>): void
   resetSessionRow(id: string): void
   revealSession(session: WorkbenchSession, created?: boolean): void
-  removeSessionFromLists(sessionId: string): void
   runSessionDelete(
     sessionId: string,
     perform: () => Promise<void>,
@@ -795,24 +794,6 @@ export function createSidebarStore(
         get().setActivityView(!get().activityView)
       },
       invalidateSessionListReads,
-      removeSessionFromLists(sessionId) {
-        goalSnapshots.delete(sessionId)
-        summaryReadRevisions.delete(sessionId)
-        invalidateSessionListReads()
-        const sessionsById = new Map(get().sessionsById)
-        sessionsById.delete(sessionId)
-        const sessionPages = { ...get().sessionPages }
-        for (const [key, page] of Object.entries(sessionPages)) {
-          if (!page.ids.includes(sessionId)) continue
-          const { revealedId, ...rest } = page
-          sessionPages[key] = {
-            ...rest,
-            ids: page.ids.filter((id) => id !== sessionId),
-            ...(revealedId && revealedId !== sessionId ? { revealedId } : {}),
-          }
-        }
-        set({ sessionsById, sessionPages })
-      },
       async runSessionDelete(sessionId, perform) {
         if (get().deletingSessionIds.has(sessionId)) return false
         set((state) => ({
@@ -821,7 +802,22 @@ export function createSidebarStore(
         let removed = false
         try {
           await perform()
-          get().removeSessionFromLists(sessionId)
+          goalSnapshots.delete(sessionId)
+          summaryReadRevisions.delete(sessionId)
+          invalidateSessionListReads()
+          const sessionsById = new Map(get().sessionsById)
+          sessionsById.delete(sessionId)
+          const sessionPages = { ...get().sessionPages }
+          for (const [key, page] of Object.entries(sessionPages)) {
+            if (!page.ids.includes(sessionId)) continue
+            const { revealedId, ...rest } = page
+            sessionPages[key] = {
+              ...rest,
+              ids: page.ids.filter((id) => id !== sessionId),
+              ...(revealedId && revealedId !== sessionId ? { revealedId } : {}),
+            }
+          }
+          set({ sessionsById, sessionPages })
           removed = true
         } catch (cause) {
           useNoticeStore.getState().push({
