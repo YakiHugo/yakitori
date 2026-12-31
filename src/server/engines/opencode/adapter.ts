@@ -43,6 +43,13 @@ export function createOpenCodeEngine(
   let server: OpenCodeServer | undefined
   let starting: Promise<OpenCodeServer> | undefined
   let closed = false
+  // A private process can outlive shutdown if its binding is still opening.
+  const privateServers = new Set<OpenCodeServer>()
+  async function closeServer(instance: OpenCodeServer) {
+    await instance.close()
+    privateServers.delete(instance)
+  }
+
   async function open(computer?: DirectComputer) {
     const command = await launch()
     if (closed) throw new Error("OpenCode is closed.")
@@ -75,12 +82,13 @@ export function createOpenCodeEngine(
       }
     }
     const instance = new OpenCodeServer({ ...command, ...(env && { env }) })
-    if (!computer) server = instance
+    if (computer) privateServers.add(instance)
+    else server = instance
     try {
       await instance.ready
       return instance
     } catch (error) {
-      await instance.close()
+      await closeServer(instance)
       throw error
     }
   }
@@ -181,18 +189,21 @@ export function createOpenCodeEngine(
                 await active?.close()
                 await completion
               } finally {
-                if (computer) await instance.close()
+                if (computer) await closeServer(instance)
               }
             },
           }
         } catch (error) {
-          if (computer) await instance.close()
+          if (computer) await closeServer(instance)
           throw error
         }
       },
       async close() {
         closed = true
-        await server?.close()
+        await Promise.all([
+          server?.close(),
+          ...Array.from(privateServers, closeServer),
+        ])
       },
     },
     openComputer,
