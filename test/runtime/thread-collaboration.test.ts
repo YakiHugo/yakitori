@@ -350,6 +350,13 @@ describe("independent session collaboration", () => {
           message: "Do work",
         }),
       ).rejects.toMatchObject({ code: "target_is_subagent" })
+      await expect(
+        f.service.bind(child.id).send({
+          threadId: f.target.id,
+          requestId: "wake-parent",
+          message: "Start another turn",
+        }),
+      ).rejects.toMatchObject({ code: "invalid_source" })
       expect(f.manager.getThread(child.id)).toBeUndefined()
       expect(f.provider.callCount).toBe(0)
     } finally {

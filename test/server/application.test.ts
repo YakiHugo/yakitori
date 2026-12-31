@@ -1558,6 +1558,7 @@ describe("application composition", () => {
           "request_user_input_async",
           "configure_model_sources",
           "create_thread",
+          "send_message_to_thread",
         ]) {
           expect(childTools).not.toContain(tool)
         }
