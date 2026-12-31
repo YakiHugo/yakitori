@@ -1,4 +1,5 @@
 import { GitFork } from "lucide-react"
+import { lazy, Suspense, useDeferredValue } from "react"
 import type { UsageTarget } from "./lib/subscription-usage.ts"
 import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
@@ -15,7 +16,6 @@ import {
 } from "./components/notice-primitives.tsx"
 import { PreferencesEffects } from "./components/preferences-effects.tsx"
 import { GoalBar } from "./components/session-goal.tsx"
-import { SettingsPage } from "./components/settings-page.tsx"
 import { EditableSessionHeadingTitle } from "./components/inline-title-input.tsx"
 import { Transcript } from "./components/transcript.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
@@ -41,6 +41,10 @@ import {
   selectWorkspacePresentation,
   useWorkspaceStore,
 } from "./store/workspace-store.ts"
+
+const SettingsPage = lazy(async () => ({
+  default: (await import("./components/settings-page.tsx")).SettingsPage,
+}))
 
 export function App() {
   const { t } = useTranslation()
@@ -97,6 +101,8 @@ export function App() {
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
+  // Keep the current conversation visible while the settings chunk loads.
+  const showSettings = useDeferredValue(settingsOpen) && settingsOpen
   const workspaceExpanded = useWorkspaceStore((state) => {
     const pane = selectWorkspacePresentation(state)
     return pane.open && pane.expanded
@@ -235,20 +241,24 @@ export function App() {
           className="relative flex min-w-0 flex-1 flex-col bg-background"
         >
           <CornerNoticeStack items={cornerNotices} />
-          {settingsOpen ? (
-            <SettingsPage />
-          ) : externalSession !== undefined ? (
-            <EngineConversation key={externalThreadId} active={mainActive} />
-          ) : (
-            <Transcript
-              active={mainActive}
-              loading={hydrating}
-              emptyState={emptySession ? <NewSessionWelcome /> : undefined}
-            >
-              {hydrating ? null : <GoalBar />}
-              <SessionComposer route={route} />
-            </Transcript>
-          )}
+          <Suspense
+            fallback={<span role="status">{t("Loading settings…")}</span>}
+          >
+            {showSettings ? (
+              <SettingsPage />
+            ) : externalSession !== undefined ? (
+              <EngineConversation key={externalThreadId} active={mainActive} />
+            ) : (
+              <Transcript
+                active={mainActive}
+                loading={hydrating}
+                emptyState={emptySession ? <NewSessionWelcome /> : undefined}
+              >
+                {hydrating ? null : <GoalBar />}
+                <SessionComposer route={route} />
+              </Transcript>
+            )}
+          </Suspense>
         </main>
       </WorkspaceFrame>
     </TooltipProvider>
