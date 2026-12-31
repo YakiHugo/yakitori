@@ -343,8 +343,7 @@ export class AcpEngine implements EngineAdapter {
         if (connection) {
           try {
             if (sessionId)
-              await this.disposeRemoteSession(
-                connection,
+              await connection.disposeRemoteSession(
                 sessionId,
                 initialization?.supportsSessionClose,
                 initialization?.supportsSessionDelete,
@@ -355,25 +354,6 @@ export class AcpEngine implements EngineAdapter {
         }
       } finally {
         if (temporary) await rm(cwd, { recursive: true, force: true })
-      }
-    }
-  }
-
-  private async disposeRemoteSession(
-    connection: AcpStdioConnection,
-    sessionId: string,
-    close: boolean | undefined,
-    remove: boolean | undefined,
-  ) {
-    for (const method of [
-      ...(close ? ["session/close"] : []),
-      ...(remove ? ["session/delete"] : []),
-    ]) {
-      try {
-        await connection.request(method, { sessionId }, 3_000)
-      } catch (error) {
-        // A remote close failure should still allow delete and process cleanup.
-        if (!(error instanceof Error)) throw error
       }
     }
   }
@@ -763,8 +743,7 @@ export class AcpEngine implements EngineAdapter {
         !advertisedControls(update).some(isAcpModelControl)
       ) {
         if (!engineSessionId)
-          await this.disposeRemoteSession(
-            connection,
+          await connection.disposeRemoteSession(
             session.binding.engineSessionId,
             supportsSessionClose,
             supportsSessionDelete,
@@ -1357,8 +1336,7 @@ export class AcpEngine implements EngineAdapter {
     if (!connection) return
     try {
       if (destroy)
-        await this.disposeRemoteSession(
-          connection,
+        await connection.disposeRemoteSession(
           binding.engineSessionId,
           session.supportsClose,
           session.supportsDelete,

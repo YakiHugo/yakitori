@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest"
 import type { TokenUsage } from "../../src/kernel/index.ts"
 import { EngineRegistry } from "../../src/server/engine-registry.ts"
+import { EngineConfigUnavailableError } from "../../src/server/engines/engine.ts"
 import { createAcpGoalReviewer } from "../../src/server/engines/goal-review.ts"
 import { initializeExternalSessionTables } from "../../src/server/external-session-schema.ts"
 import { initializeSidebarTables } from "../../src/server/session-directory.ts"
@@ -162,6 +163,21 @@ it("uses a private ACP session with the selected model and dependent effort, wit
     await registry.close()
     db.close()
   }
+})
+
+it("retains the verdict or configuration error when remote cleanup fails", async () => {
+  const { run, input } = setup("cleanup-error")
+  await expect(run(input)).resolves.toBe("flagship high")
+  expect((await records()).slice(-2).map(({ method }) => method)).toEqual([
+    "session/close",
+    "session/delete",
+  ])
+  await expect(
+    run({
+      ...input,
+      reviewer: { ...reviewer, model: { configId: "brain", value: "removed" } },
+    }),
+  ).rejects.toBeInstanceOf(EngineConfigUnavailableError)
 })
 
 it("applies an advertised legacy ACP model without inventing an effort", async () => {

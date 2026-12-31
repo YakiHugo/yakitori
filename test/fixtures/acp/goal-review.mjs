@@ -193,6 +193,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       break
     case "session/close":
     case "session/delete":
+      if (stage === "cleanup-error") {
+        send({ id, error: { code: -32603, message: "Session already gone" } })
+        break
+      }
       reply({})
       break
     default:
