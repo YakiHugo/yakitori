@@ -16,11 +16,55 @@
   line-height: 1.5;
 }
 
-.data-preview-table-scroll {
-  max-width: 100%;
-  overflow-x: auto;
+.data-preview-grid {
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 6px;
+}
+
+.data-preview-navigation:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.data-preview-pages {
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-preview-pages span {
+  margin-inline: 6px;
+}
+
+.data-preview-pages button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+
+.data-preview-pages button:disabled {
+  opacity: 0.35;
+}
+
+.data-preview-pages button:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--accent);
+}
+
+.data-preview-table-scroll {
+  max-height: 65vh;
+  overflow: auto;
 }
 
 .data-preview-table {
@@ -28,6 +72,7 @@
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
 
@@ -35,7 +80,7 @@
 .data-preview-table td {
   min-width: 120px;
   max-width: 360px;
-  padding: 7px 12px;
+  padding: 6px 10px;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   text-align: left;
@@ -53,12 +98,17 @@
 }
 
 .data-preview-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   font-weight: 600;
   background: color-mix(in srgb, var(--muted) 65%, var(--background));
 }
 
-.data-preview-table tbody tr:hover > * {
-  background: color-mix(in srgb, var(--muted) 45%, var(--background));
+.data-preview-table thead th span {
+  display: block;
+  max-height: 4.5em;
+  overflow: auto;
 }
 
 .data-preview-table .data-preview-index {
@@ -68,12 +118,28 @@
   min-width: 44px;
   width: 44px;
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.data-preview-table thead .data-preview-index {
+  z-index: 3;
 }
 
 .data-preview-table tbody .data-preview-index {
   background: var(--background);
+  font-weight: 400;
+}
+
+.data-preview-table tbody tr:hover > * {
+  background: color-mix(in srgb, var(--muted) 45%, var(--background));
+}
+
+.data-preview-issue {
+  margin-right: 8px;
+  color: var(--destructive);
+  font-weight: 500;
 }
 
 .data-preview-missing {
