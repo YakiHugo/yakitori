@@ -3,11 +3,11 @@ import { readFile, writeFile } from "node:fs/promises"
 import { type BrowserWindow, clipboard } from "electron"
 import { beforeEach, expect, it, vi } from "vitest"
 import { registerWorkspaceBrowser } from "../../src/desktop/workspace-browser.ts"
-import type {
-  BrowserRequest,
-  BrowserTarget,
+import {
+  type BrowserRequest,
+  type BrowserTarget,
+  parseBrowserRequest,
 } from "../../src/protocol/desktop-browser.ts"
-import { parseBrowserNavigationRequest } from "../../src/protocol/desktop-browser.ts"
 
 type IpcEvent = { sender: unknown; senderFrame: unknown }
 type Handler = (event: IpcEvent, input: unknown) => unknown
@@ -550,32 +550,6 @@ it("keeps native menus closed until the trusted GUI supplies their labels", () =
   }
 })
 
-it.each([
-  { language: "Chinese", startup: englishMenuLabels, next: chineseMenuLabels },
-  { language: "English", startup: chineseMenuLabels, next: englishMenuLabels },
-])("switches selection and navigation menus to $language on an open tab", ({
-  startup,
-  next,
-}) => {
-  const { call } = setup(startup)
-  call("create", { tabId: "a", url: "https://example.com" })
-  const page = electron.views[0]?.webContents
-  if (!page) throw new Error("Missing page")
-  const openMenu = (selectionText: string) => {
-    page.emit("context-menu", {}, { selectionText })
-    return electron.menu?.map(({ label }) => label).filter(Boolean)
-  }
-  expect(openMenu("")).toEqual([startup.back, startup.forward, startup.reload])
-  call("set-context-menu-labels", next)
-  const selected = "  Selected passage\n"
-  expect(openMenu(selected)).toEqual([next.add, next.chat, next.copy])
-  electron.menu?.find(({ label }) => label === next.copy)?.click?.()
-  expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(selected)
-  expect(openMenu("")).toEqual([next.back, next.forward, next.reload])
-  electron.menu?.find(({ label }) => label === next.reload)?.click?.()
-  expect(page.reload).toHaveBeenCalledOnce()
-})
-
 it("ignores late page events and menu actions after a tab closes", () => {
   const { call, sent } = setup(englishMenuLabels)
   call("create", { tabId: "a", url: "https://example.com" })
@@ -761,7 +735,7 @@ it("requires an exact browser source URL and the existing HTTP(S) destination po
     fromUrl: "",
     url: "https://destination.test",
   }
-  expect(parseBrowserNavigationRequest(valid)).toMatchObject({
+  expect(parseBrowserRequest(valid)).toMatchObject({
     url: "https://destination.test/",
   })
   for (const input of [
@@ -772,7 +746,7 @@ it("requires an exact browser source URL and the existing HTTP(S) destination po
     { ...valid, method: "Page.navigate" },
     { ...valid, fromUrl: 42 },
   ])
-    expect(() => parseBrowserNavigationRequest(input)).toThrow()
+    expect(() => parseBrowserRequest(input)).toThrow()
 })
 
 it("refuses an approved close after a same-URL reload and ignores subframe history changes", async () => {

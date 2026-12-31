@@ -72,7 +72,7 @@ export type BrowserDragRequest = Readonly<
   )
 >
 
-export function parseBrowserDragRequest(value: unknown): BrowserDragRequest {
+function parseBrowserDragRequest(value: unknown): BrowserDragRequest {
   if (
     !isJsonObject(value) ||
     typeof value.action !== "string" ||
@@ -614,7 +614,7 @@ function parseWorkspaceRequest(value: JsonObject): BrowserWorkspaceRequest {
   )
 }
 
-export function parseBrowserNavigationRequest(
+function parseBrowserNavigationRequest(
   value: unknown,
 ): BrowserNavigationRequest {
   if (
@@ -1047,7 +1047,7 @@ export type BrowserDialogRequest =
       target: BrowserTarget
     }>
 
-export function parseBrowserDialogRequest(
+function parseBrowserDialogRequest(
   value: unknown,
 ): BrowserDialogRequest {
   if (
@@ -1144,7 +1144,7 @@ export type BrowserChooserRequest =
       target: BrowserTarget
     }>
 
-export function parseBrowserChooserRequest(
+function parseBrowserChooserRequest(
   value: unknown,
 ): BrowserChooserRequest {
   if (
@@ -1199,13 +1199,13 @@ export function parseBrowserChooserRequest(
   }
 }
 
-export type BrowserViewRequest = Readonly<{
+type BrowserViewRequest = Readonly<{
   action: "show" | "close"
   target: BrowserTarget
   fromUrl: string
 }>
 
-export function parseBrowserViewRequest(value: unknown): BrowserViewRequest {
+function parseBrowserViewRequest(value: unknown): BrowserViewRequest {
   if (
     !isJsonObject(value) ||
     (value.action !== "show" && value.action !== "close") ||
