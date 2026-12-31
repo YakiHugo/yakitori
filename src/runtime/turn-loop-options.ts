@@ -1,6 +1,7 @@
 import type { ResponseItemEnvelope } from "../core/rollout.ts"
 import type { TurnInput } from "../core/session-io.ts"
 import type {
+  JsonObject,
   ModelMessage,
   ModelSelection,
   ModelTransportPolicy,
@@ -10,6 +11,11 @@ import type { AgentConfiguration } from "../protocol/configuration.ts"
 import type { AgentControl } from "./agent-control.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
 import type { HookRunner } from "./extensions/hooks.ts"
+import type {
+  MemoryAccessFilter,
+  MemoryCapabilities,
+  MemoryRuntimePort,
+} from "./extensions/memory.ts"
 import type {
   RunnerTimingPolicy,
   SessionExecutionPolicy,
@@ -25,6 +31,8 @@ export type PreparedStepContext = Readonly<{
   skillTool?: import("./tools/types.ts").RuntimeTool
   agents?: AgentConfiguration
   sections?: readonly import("./world-state.ts").WorldStateSection[]
+  memoryCapabilities?: MemoryCapabilities
+  memoryAccess?: MemoryAccessFilter
   // Only context that affects a prepared compaction belongs in this key.
   compactionKey?: import("../kernel/index.ts").JsonValue
   diagnostics?: readonly Readonly<{ path: string; message: string }>[]
@@ -72,8 +80,13 @@ export type TurnLoopOptions = Readonly<{
   readAgentConfiguration?: () => Promise<AgentConfiguration | undefined>
   readModelTransport?: () => ModelTransportPolicy | undefined
   prepareStepContext?: (
-    input: Readonly<{ workingDirectory: string; signal: AbortSignal }>,
+    input: Readonly<{
+      workingDirectory: string
+      signal: AbortSignal
+      previousWorldState?: JsonObject
+    }>,
   ) => Promise<PreparedStepContext>
+  memoryPort?: MemoryRuntimePort
   resolveShellName?: () => Promise<string>
   now?: () => Date
   assetUrl?: (

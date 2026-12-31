@@ -58,6 +58,7 @@ import {
   bindComputerTool,
   isNativeComputerUseConfig,
 } from "./computer-use.ts"
+import type { MemoryService } from "./memory-service.ts"
 import { type createModelRouter, ModelRouteError } from "./model-router.ts"
 import { createModelSourceTool } from "./model-source-tools.ts"
 import {
@@ -105,6 +106,7 @@ export function createSessionTurnFactory({
   mcpCatalog,
   sessionConfigurationPublishers,
   sessionTitle,
+  memoryService,
   resolveSessionCapabilityPolicy,
   automationManager,
 }: {
@@ -138,6 +140,7 @@ export function createSessionTurnFactory({
   mcpCatalog: McpCatalog
   sessionConfigurationPublishers: Map<string, () => Promise<void>>
   sessionTitle: ReturnType<typeof createSessionTitleGenerator> | undefined
+  memoryService?: MemoryService
   automationManager?: (
     id: string,
   ) =>
@@ -220,7 +223,15 @@ export function createSessionTurnFactory({
   })
   return async (stored: StoredThread): Promise<SessionTaskRunner> => {
     const sideConversation = stored.metadata.placement === "side"
+    const isSubagent = isSubagentThread(stored)
     const agent = stored.metadata.metadata?.agent
+    const parentThreadId =
+      stored.metadata.parentThreadId ??
+      (isRecord(agent) &&
+      agent.kind === "subagent" &&
+      typeof agent.rootThreadId === "string"
+        ? agent.rootThreadId
+        : undefined)
     const capabilityPolicy = resolveSessionCapabilityPolicy?.(
       isRecord(agent) &&
         agent.kind === "subagent" &&
@@ -231,6 +242,21 @@ export function createSessionTurnFactory({
     const restrictedChannel =
       capabilityPolicy !== undefined && capabilityPolicy !== "super_agent"
     const workingDirectory = stored.metadata.workingDirectory ?? workspace
+    const memoryPort =
+      memoryService === undefined
+        ? undefined
+        : await memoryService.createRuntimePort({
+            threadId: stored.metadata.id,
+            ...(parentThreadId === undefined ? {} : { parentThreadId }),
+            mateId: stored.metadata.mateId ?? memoryService.activeMateId,
+            workingDirectory,
+            ...(stored.metadata.projectId === undefined
+              ? {}
+              : { projectId: stored.metadata.projectId }),
+            isSideChat: sideConversation,
+            isSubagent,
+            isRestrictedChannel: restrictedChannel,
+          })
     const configRoot = await resolveProjectConfigRoot(
       projectStore,
       workingDirectory,
@@ -546,6 +572,7 @@ export function createSessionTurnFactory({
         resolveShellName: () => sessionShellEnv.shellName(),
         // Each Session owns both its external catalog and process manager.
         toolRegistry,
+        ...(memoryPort === undefined ? {} : { memoryPort }),
         waitForConnection: !sideConversation && !isSubagentThread(stored),
         ...(hookRunner === undefined ? {} : { hookRunner }),
         ...(hookRunner === undefined ||

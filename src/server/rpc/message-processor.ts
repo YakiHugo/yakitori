@@ -18,6 +18,7 @@ import { ConfigurationError } from "../config-errors.ts"
 import type { EngineRegistry } from "../engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "../event-hub.ts"
 import type { McpService } from "../mcp-service.ts"
+import type { MemoryService } from "../memory-service.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
@@ -89,6 +90,7 @@ export type MessageProcessorOptions = Readonly<{
   weixin?: WeixinService
   providerConfiguration?: ProviderService
   mcp?: McpService
+  memory?: MemoryService
   interactions?: SessionInteractions
   engines?: EngineRegistry
   goals?: SessionGoalService
@@ -149,6 +151,7 @@ export class MessageProcessor {
   private readonly weixin: WeixinService | undefined
   private readonly providerConfiguration: ProviderService | undefined
   private readonly mcp: McpService | undefined
+  private readonly memory: MemoryService | undefined
   private readonly projectStore: ProjectStore | undefined
   private readonly previewModel: ModelRoutePreviewer | undefined
   private readonly providers:
@@ -194,6 +197,7 @@ export class MessageProcessor {
     this.chatgpt = options.chatgpt
     this.weixin = options.weixin
     this.mcp = options.mcp
+    this.memory = options.memory
     this.projectStore = options.projectStore
     this.previewModel = options.previewModel
     this.providers = options.providers
@@ -411,6 +415,7 @@ export class MessageProcessor {
         ? {}
         : { interactions: this.interactions }),
       ...(this.mcp === undefined ? {} : { mcp: this.mcp }),
+      ...(this.memory === undefined ? {} : { memory: this.memory }),
       ...(this.chatgpt === undefined ? {} : { chatgpt: this.chatgpt }),
       ...(this.weixin === undefined ? {} : { weixin: this.weixin }),
       ...(this.providerConfiguration === undefined

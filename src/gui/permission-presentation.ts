@@ -67,6 +67,13 @@ const actions = new Map<string, { title: Message; reason: Message }>([
       reason: "Calls an MCP tool that may change external state.",
     },
   ],
+  [
+    "memory_change",
+    {
+      title: "Memory change",
+      reason: "Creates or forgets persistent Mate memory entries.",
+    },
+  ],
 ])
 
 export function permissionPresentation(

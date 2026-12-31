@@ -1,6 +1,10 @@
 import { anthropicModel } from "../providers/anthropic-models.ts"
 import { resolveImagePreparation } from "../models/image-preparation-profiles.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
+import type {
+  MemoryCapabilities,
+  MemoryRuntimePort,
+} from "../extensions/memory.ts"
 import type { ModelTarget, ModelWireApi, ToolWireProtocol } from "../models/model.ts"
 import { catalogModelCapacity, type ResolvedModel } from "../models/model-catalog.ts"
 import type { ProviderToolCapabilities } from "../models/model-provider.ts"
@@ -42,6 +46,8 @@ export function captureStepContext(
   input: Readonly<{
     skillTool?: import("./types.ts").RuntimeTool
     agentModelOverrides?: AgentModelOverrides
+    memoryCapabilities?: MemoryCapabilities
+    memoryPort?: MemoryRuntimePort
     registry: ToolRegistry
     configuration: ResolvedStepConfiguration
     serviceId?: string
@@ -197,6 +203,12 @@ export function captureStepContext(
       ...(input.agentModelOverrides === undefined
         ? {}
         : { agentModelOverrides: input.agentModelOverrides }),
+      ...(input.memoryCapabilities === undefined
+        ? {}
+        : { memoryCapabilities: input.memoryCapabilities }),
+      ...(input.memoryPort === undefined
+        ? {}
+        : { memoryPort: input.memoryPort }),
       customToolMode:
         model.supportsCustomTools && provider.supportsCustomTools
           ? "native"

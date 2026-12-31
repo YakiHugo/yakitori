@@ -20,6 +20,7 @@ import { validateLocalRequest } from "./cors.ts"
 import type { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "./event-hub.ts"
 import type { McpService } from "./mcp-service.ts"
+import type { MemoryService } from "./memory-service.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
@@ -51,6 +52,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly chatgpt?: ChatGPTConnections
   readonly weixin?: WeixinService
   readonly mcp?: McpService
+  readonly memory?: MemoryService
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
   readonly goals?: SessionGoalService
@@ -173,6 +175,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { providerConfiguration: options.providerConfiguration }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
       ...(options.interactions === undefined
         ? {}
         : { interactions: options.interactions }),

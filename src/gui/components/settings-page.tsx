@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bell,
   Blocks,
+  Brain,
   ChartColumn,
   CircleUserRound,
   Cpu,
@@ -21,6 +22,7 @@ import { ConfigFileButton } from "./config-file-button.tsx"
 import { ComputerSettings } from "./computer-settings.tsx"
 import { EngineSettings } from "./engine-settings.tsx"
 import { ExtensionsSettings } from "./extensions-settings.tsx"
+import { MemorySettings } from "./memory-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
 import { RpcTrafficSection } from "./rpc-traffic-section.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
@@ -55,6 +57,7 @@ const sectionGroups: readonly SectionGroup[] = [
     label: "Execution",
     items: [
       { id: "runtime", label: "Runtime", icon: Cpu },
+      { id: "memory", label: "Memory", icon: Brain },
       { id: "engines", label: "Engines", icon: Layers },
       { id: "computer", label: "Computer Use", icon: MonitorCog },
       { id: "extensions", label: "Extensions", icon: Blocks },
@@ -80,6 +83,7 @@ const sections = sectionGroups.flatMap((group) => group.items)
 const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
   runtime: "Runtime settings",
+  memory: "Memory settings",
   engines: "Engine settings",
   computer: "Computer Use settings",
   notifications: "Notification settings",
@@ -171,6 +175,7 @@ export function SettingsPage() {
               {section !== "usage" &&
                 section !== "traffic" &&
                 section !== "extensions" &&
+                section !== "memory" &&
                 current &&
                 (section === "general" || section === "runtime" ? (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -186,6 +191,8 @@ export function SettingsPage() {
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (
                 <RuntimeSettings key={configRevision} />
+              ) : section === "memory" ? (
+                <MemorySettings />
               ) : section === "engines" ? (
                 <EngineSettings />
               ) : section === "computer" ? (

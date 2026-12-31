@@ -47,7 +47,8 @@ export function evaluateNonInteractiveToolPermission(
   // noninteractive-auto permits local coding actions (file edits, network
   // fetches, shell commands subject to catastrophic guards and hooks), while
   // still hard-denying physical desktop control, browser mutations/uploads,
-  // provider credential changes, and non-read-only external MCP tools.
+  // provider credential changes, Mate memory mutations (memory_change), and
+  // non-read-only external MCP tools.
   if (
     requirement.action === "file_change" ||
     requirement.action === "network_fetch" ||
