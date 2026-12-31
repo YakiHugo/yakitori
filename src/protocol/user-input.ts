@@ -52,12 +52,6 @@ export function inputContentText(content: InputDraft): string {
   return text + content.text.slice(offset)
 }
 
-export function inputContentAttachments(
-  content: InputDraft,
-): readonly UserAttachment[] {
-  return content.attachments
-}
-
 export function replaceInputAttachments(
   content: InputContent,
   attachments: readonly UserAttachment[],

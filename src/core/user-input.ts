@@ -3,8 +3,6 @@ import { createUserInput, isInputContent } from "../protocol/user-input.ts"
 
 export {
   createUserInput,
-  inputContent,
-  inputContentAttachments,
   inputContentText,
   isInputContent,
   replaceInputAttachments,
@@ -12,11 +10,7 @@ export {
 
 import type { InputContent, InputTextElement } from "../protocol/user-input.ts"
 
-export type {
-  InputContent,
-  InputDraft,
-  InputTextElement,
-} from "../protocol/user-input.ts"
+export type { InputContent, InputDraft } from "../protocol/user-input.ts"
 
 import {
   isImageAttachment,

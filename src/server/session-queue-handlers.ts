@@ -1,5 +1,4 @@
 import type { TurnInput } from "../core/session-io.ts"
-import { inputContentAttachments } from "../core/user-input.ts"
 import { InputRole } from "../kernel/index.ts"
 import { fingerprintInputAdmission } from "../kernel/operation.ts"
 import { InputQueueFullError } from "./input-queue.ts"
@@ -193,8 +192,8 @@ export function createQueueHandlers(
           )
           const rolloutId = stored.metadata.rolloutId
           const sameAttachments =
-            JSON.stringify(inputContentAttachments(request.content)) ===
-            JSON.stringify(inputContentAttachments(existing.input.content))
+            JSON.stringify(request.content.attachments) ===
+            JSON.stringify(existing.input.content.attachments)
           if (
             !sameAttachments &&
             request.requestId === existing.input.submissionId

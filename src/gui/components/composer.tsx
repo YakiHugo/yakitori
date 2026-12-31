@@ -9,10 +9,7 @@ import {
 } from "lucide-react"
 import { COMPACT_DIRECTIVE, GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import { canResumeTurn } from "../../protocol/turn-recovery.ts"
-import {
-  inputContentAttachments,
-  inputContentText,
-} from "../../protocol/user-input.ts"
+import { inputContentText } from "../../protocol/user-input.ts"
 import {
   type ComposerRoute,
   useComposerRoute,
@@ -219,7 +216,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         const current = currentComposer()
         if (!current) return
         const text = inputContentText(parts)
-        const images = inputContentAttachments(parts)
+        const images = parts.attachments
         const selected = current.selectedSession
         const projectId =
           selected?.projectId ?? useSidebarStore.getState().currentProject

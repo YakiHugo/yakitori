@@ -1,7 +1,6 @@
 import type { UserAttachment } from "../protocol/asset-types.ts"
 import { assetSourceKey } from "../protocol/asset-types.ts"
 import type { InputContent, InputDraft } from "../protocol/user-input.ts"
-import { inputContentAttachments } from "../protocol/user-input.ts"
 
 // Editor Undo steps can outlive staging files. This renderer-local ownership
 // map resolves those references to the server's promoted assets; it never
@@ -53,8 +52,8 @@ export function createInputAttachmentOwnership() {
         })
       )
         throw new Error("Promoted input does not match submitted content.")
-      const originals = inputContentAttachments(original)
-      const acceptedImages = inputContentAttachments(accepted)
+      const originals = original.attachments
+      const acceptedImages = accepted.attachments
       const updates: [string, UserAttachment][] = []
       for (const [index, image] of originals.entries()) {
         // Durable history references keep their original owner. Only staging
