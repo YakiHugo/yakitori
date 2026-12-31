@@ -47,7 +47,7 @@ export async function readCodexUsage(
   return parseCodexUsage(await response.json())
 }
 
-export function parseCodexUsage(value: unknown): CodexUsageSnapshot {
+function parseCodexUsage(value: unknown): CodexUsageSnapshot {
   if (!isRecord(value)) throw new Error("Codex usage response is malformed.")
 
   const plan = nonEmptyString(value.plan_type)
