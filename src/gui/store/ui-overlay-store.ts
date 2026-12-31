@@ -66,14 +66,11 @@ export function createUiOverlayStore(options: {
     ...createInitialUiOverlayState(),
 
     openSettings: (section = "general", tab) => {
-      set((state) => ({
+      set({
         settingsSection: section,
         ...(tab === undefined ? {} : { extensionsTab: tab }),
         providerSettingsPage: { kind: "accounts" },
-        ...(section === "extensions" && tab === undefined
-          ? { extensionsTab: state.extensionsTab }
-          : {}),
-      }))
+      })
       options.opened(section)
     },
     setExtensionsTab: (tab) => set({ extensionsTab: tab }),
