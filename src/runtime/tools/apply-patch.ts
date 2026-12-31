@@ -275,7 +275,7 @@ type PatchPlan = PatchEntry & {
   caseMoveDiff?: BoundedUnifiedDiff
 }
 
-type FileSnapshot = Readonly<{ content: string; sha256: string }>
+type FileSnapshot = Readonly<{ content: string; sha256: string; mode: number }>
 
 function resolvedPatchPaths(entries: readonly PatchEntry[]): string[] {
   return entries.flatMap(({ source, destination, caseRename }) => [
@@ -533,6 +533,9 @@ async function commitAction(
       caseRename === undefined ? (destinationPath ?? action.path) : action.path,
     content: after,
     maxBytes,
+    ...(destination && !destination.exists && before
+      ? { createMode: before.mode }
+      : {}),
     ...(writeDiff === undefined ? {} : { preflightDiff: writeDiff }),
     expectedSha256:
       (caseRename === undefined && destination !== undefined
