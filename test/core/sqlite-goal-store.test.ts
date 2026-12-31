@@ -183,34 +183,6 @@ describe("SqliteGoalStore", () => {
     ).toBe(Number.MAX_SAFE_INTEGER)
   })
 
-  it("forks an independent snapshot that defers continuation until explicitly released", () => {
-    const store = openStore()
-    const initial = goal({
-      tokensUsed: 10,
-      timeUsedSeconds: 5,
-      tokenBudget: 100,
-      inputId: "input_original",
-    })
-    store.save(initial)
-    const fork = store.fork(initial.threadId, "thread_fork", later)
-    expect(fork).toEqual({
-      ...initial,
-      id: expect.stringMatching(/^goal_/),
-      threadId: "thread_fork",
-      createdAt: later,
-      updatedAt: later,
-    })
-    expect(fork?.id).not.toBe(initial.id)
-    expect(store.isContinuationDeferred("thread_fork")).toBe(true)
-    expect(store.isContinuationDeferred(initial.threadId)).toBe(false)
-    expect(store.read(initial.threadId)).toEqual(initial)
-    if (fork === undefined) throw new Error("Expected a forked goal.")
-    store.account("thread_fork", fork.id, "fork_usage", 4, 2, later)
-    expect(store.read("thread_fork")?.tokensUsed).toBe(14)
-    expect(store.read(initial.threadId)?.tokensUsed).toBe(10)
-    expect(store.fork("missing", "unused", later)).toBeUndefined()
-  })
-
   it("clears receipts and deferrals with the goal, including replacement", () => {
     const store = openStore()
     const initial = goal()

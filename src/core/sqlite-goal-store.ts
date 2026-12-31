@@ -1,12 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { connectStateStore } from "../kernel/sqlite.ts"
 import { isGoalReview, isGoalReviewer } from "../protocol/goal.ts"
-import {
-  createGoalId,
-  GoalStatus,
-  isGoalStatus,
-  type ThreadGoal,
-} from "./goal.ts"
+import { GoalStatus, isGoalStatus, type ThreadGoal } from "./goal.ts"
 
 type GoalRow = Readonly<{
   id: string
@@ -113,42 +108,6 @@ export class SqliteGoalStore {
       this.#database
         .prepare("DELETE FROM goal_continuation_deferrals WHERE thread_id = ?")
         .run(threadId)
-    }
-  }
-
-  fork(
-    sourceThreadId: string,
-    targetThreadId: string,
-    now: string,
-  ): ThreadGoal | undefined {
-    requireText(targetThreadId, "targetThreadId")
-    requireTimestamp(now, "now")
-    if (sourceThreadId === targetThreadId) {
-      throw new Error("A goal cannot be forked onto its own thread.")
-    }
-    this.#database.exec("BEGIN IMMEDIATE")
-    try {
-      const source = this.read(sourceThreadId)
-      if (source === undefined) {
-        this.#database.exec("COMMIT")
-        return undefined
-      }
-      const goal = {
-        ...source,
-        id: createGoalId(),
-        threadId: targetThreadId,
-        createdAt: now,
-        updatedAt: now,
-      }
-      this.delete(targetThreadId)
-      this.#writeGoal(goal)
-      // An inherited active snapshot must wait for deliberate work on the fork.
-      this.setContinuationDeferred(targetThreadId, true)
-      this.#database.exec("COMMIT")
-      return goal
-    } catch (error) {
-      this.#database.exec("ROLLBACK")
-      throw error
     }
   }
 

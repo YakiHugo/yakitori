@@ -212,12 +212,6 @@ export class GoalRuntime {
     return previous
   }
 
-  fork(source: string, target: string): void {
-    this.#flushTime(source)
-    const goal = this.#store.fork(source, target, new Date().toISOString())
-    if (goal !== undefined) this.#notify(target, goal)
-  }
-
   pauseForInterrupt(threadId: string, expectedTurnId: string): void {
     if (
       this.#installed.get(threadId)?.thread.snapshot().activeTurnId !==
