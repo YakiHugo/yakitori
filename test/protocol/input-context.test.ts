@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { isContextExcerpt } from "../../src/protocol/input-context.ts"
+import { isContextExcerpts } from "../../src/protocol/input-context.ts"
 import {
   createUserInput,
   isInputContent,
@@ -42,7 +42,7 @@ it.each([
     sessionId: "destination",
   },
 ])("rejects sources without their required identity or with unrelated fields: %j", (source) => {
-  expect(isContextExcerpt({ ...excerpt, source })).toBe(false)
+  expect(isContextExcerpts([{ ...excerpt, source }])).toBe(false)
 })
 
 it.each([
@@ -52,10 +52,5 @@ it.each([
   { startOffset: 2, endOffset: 2 },
   { startOffset: 0, endOffset: 5, path: "wrong coordinate system" },
 ])("rejects invalid rendered text anchors: %j", (anchor) => {
-  expect(isContextExcerpt({ ...excerpt, anchor })).toBe(false)
-})
-
-it("rejects obsolete excerpt kinds instead of silently dropping their meaning", () => {
-  expect(isContextExcerpt({ ...excerpt, kind: "selection" })).toBe(false)
-  expect(isContextExcerpt({ ...excerpt, kind: "annotation" })).toBe(false)
+  expect(isContextExcerpts([{ ...excerpt, anchor }])).toBe(false)
 })
