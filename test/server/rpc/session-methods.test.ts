@@ -363,16 +363,24 @@ describe("session methods over real handlers", () => {
     }
   })
 
-  it("reports a deleted session as missing", async () => {
-    const { connection } = realSetup()
+  it("reports a deleted session as missing and broadcasts its removal only once", async () => {
+    const { connection, processor } = realSetup()
     await initializeConnection(connection)
     const { session } = await createSession(connection)
+    const observer = openTestConnection(processor)
+    await initializeConnection(observer)
     const params = { sessionId: session.id }
     await rpc(connection, "session/delete", params)
     expect(await rpcError(connection, "session/read", params)).toMatchObject({
       code: INTERNAL_ERROR,
       data: { code: "not_found" },
     })
+    expect(await rpcError(connection, "session/delete", params)).toMatchObject({
+      data: { code: "not_found" },
+    })
+    expect(
+      observer.notifications("sidebar/changed").map((frame) => frame.params),
+    ).toEqual([{ removedSessionId: session.id }])
   })
 })
 

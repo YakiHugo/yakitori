@@ -9,7 +9,7 @@ import {
   Pin,
   Trash2,
 } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { hasInputDraft } from "../input-draft.ts"
@@ -25,6 +25,7 @@ import { usePreferencesStore } from "../store/preferences-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import {
+  type ProjectSessionList,
   sessionListKey,
   type SidebarListFilter,
   sidebarLists,
@@ -33,6 +34,7 @@ import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { InlineTitleInput } from "./inline-title-input.tsx"
+import { trackSessionRemoval } from "./sidebar-motion.ts"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 
@@ -146,6 +148,7 @@ export function SidebarSessionRow({
 
   return (
     <div
+      ref={trackSessionRemoval}
       className="sidebar-session group"
       data-sidebar-layout={`session:${layoutKey}:${session.id}`}
       data-sidebar-drop={draggable && !renaming ? "session" : undefined}
@@ -446,12 +449,45 @@ export function SidebarSessionDialogs({
   )
 }
 
+export function needsSessionSkeleton(list: ProjectSessionList | undefined) {
+  return Boolean(
+    list?.initialPagePending && list.loading && list.sessions.length === 0,
+  )
+}
+
+export function SidebarSessionSkeleton() {
+  const { t } = useTranslation()
+  return (
+    <div role="status" className="sidebar-session-skeleton">
+      <span className="sr-only">{t("Loading sessions…")}</span>
+      <span className="sidebar-session-skeleton-row w-4/5">
+        <span ref={sweepActivityBar} className="activity-bar" />
+      </span>
+      <span className="sidebar-session-skeleton-row w-3/5">
+        <span ref={sweepActivityBar} className="activity-bar" />
+      </span>
+      <span className="sidebar-session-skeleton-row w-11/12">
+        <span ref={sweepActivityBar} className="activity-bar" />
+      </span>
+    </div>
+  )
+}
+
+const projectRowStep = 5
+
 export function SessionItems({
   projectId,
   sectionId,
   archived,
   onSelect,
-}: Readonly<{ projectId?: string | undefined; onSelect?(): void }> &
+  visibleCount = projectRowStep,
+  onReveal,
+}: Readonly<{
+  projectId?: string | undefined
+  onSelect?(): void
+  visibleCount?: number | undefined
+  onReveal?(count: number): void
+}> &
   SidebarListFilter) {
   const { t } = useTranslation()
   const filter = {
@@ -472,18 +508,47 @@ export function SessionItems({
   const sessions = (list?.sessions ?? []).filter(
     (session) => !deletingSessionIds.has(session.id),
   )
-  const [visibleCount, setVisibleCount] = useState(5)
-  // The reference shows five recent rows per project, with an explicit reveal.
-  // This is a display window; the selected conversation stays visible.
+  const selectedCount = projectId
+    ? sessions.findIndex((session) => session.id === selectedId) + 1
+    : 0
+  const range = Math.max(visibleCount, selectedCount)
+  // A single remaining session can occupy the Show more row itself.
   const shownCount =
-    projectId && !archived
-      ? Math.max(
-          visibleCount,
-          sessions.findIndex((session) => session.id === selectedId) + 1,
-        )
-      : sessions.length
+    !projectId || (!list?.nextCursor && sessions.length === range + 1)
+      ? sessions.length
+      : range
+  useEffect(() => {
+    if (shownCount > visibleCount) onReveal?.(shownCount)
+  }, [shownCount, visibleCount, onReveal])
+
   const visibleSessions = sessions.slice(0, shownCount)
   const hasHiddenRows = visibleSessions.length < sessions.length
+  // Keep a spare page for removals. A separately revealed selection can be
+  // many pages away and would keep moving the visible end on every append.
+  const prefetchCursor =
+    projectId &&
+    !archived &&
+    !sectionId &&
+    !hasHiddenRows &&
+    !list?.revealedId &&
+    !list?.initialPagePending &&
+    !list?.loading &&
+    !list?.error
+      ? list?.nextCursor
+      : undefined
+  const prefetched = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (
+      !projectId ||
+      !prefetchCursor ||
+      prefetched.current === prefetchCursor ||
+      useSidebarStore.getState().collapsedProjects[projectId]
+    )
+      return
+    prefetched.current = prefetchCursor
+    void loadSessions(projectId, { append: true })
+  }, [prefetchCursor, projectId, loadSessions])
+
   function moveAction(index: number, direction: -1 | 1) {
     if (!sectionId || !list || list.initialPagePending) return
     // The revealed selection can be many pages away from the loaded rows.
@@ -509,58 +574,54 @@ export function SessionItems({
   }
   return (
     <>
-      {visibleSessions.map((session, index) => (
-        <SidebarSessionRow
-          key={session.id}
-          session={session}
-          layoutKey={layoutKey}
-          sectionId={sectionId}
-          archived={archived}
-          onMoveUp={moveAction(index, -1)}
-          onMoveDown={moveAction(index, 1)}
-          onSelect={onSelect}
-          onDelete={setPendingDelete}
-        />
-      ))}
-      {list?.loading && sessions.length === 0 && (
-        <div role="status" className="sidebar-session-skeleton">
-          <span className="sr-only">{t("Loading sessions…")}</span>
-          <span className="sidebar-session-skeleton-row w-4/5">
-            <span ref={sweepActivityBar} className="activity-bar" />
-          </span>
-          <span className="sidebar-session-skeleton-row w-3/5">
-            <span ref={sweepActivityBar} className="activity-bar" />
-          </span>
-          <span className="sidebar-session-skeleton-row w-11/12">
-            <span ref={sweepActivityBar} className="activity-bar" />
-          </span>
-        </div>
-      )}
-      {list?.error ? (
-        <div className="sidebar-list-note">
-          <p>{list.error}</p>
-          <button
-            type="button"
-            onClick={() => void loadSessions(projectId, filter)}
-          >
-            {t("Retry")}
-          </button>
-        </div>
-      ) : (
-        !list?.loading &&
-        sessions.length === 0 && (
-          <p className="sidebar-list-note">{t("No sessions yet")}</p>
-        )
-      )}
+      <div className="sidebar-session-stack">
+        {visibleSessions.map((session, index) => (
+          <SidebarSessionRow
+            key={session.id}
+            session={session}
+            layoutKey={layoutKey}
+            sectionId={sectionId}
+            archived={archived}
+            onMoveUp={moveAction(index, -1)}
+            onMoveDown={moveAction(index, 1)}
+            onSelect={onSelect}
+            onDelete={setPendingDelete}
+          />
+        ))}
+        {needsSessionSkeleton(list) && <SidebarSessionSkeleton />}
+        {list?.error ? (
+          <div className="sidebar-list-note">
+            <p>{list.error}</p>
+            <button
+              type="button"
+              onClick={() => void loadSessions(projectId, filter)}
+            >
+              {t("Retry")}
+            </button>
+          </div>
+        ) : (
+          list &&
+          !list.initialPagePending &&
+          !list.nextCursor &&
+          sectionId !== "pinned" &&
+          sessions.length === 0 && (
+            <p className="sidebar-list-note sidebar-session-empty">
+              {t("No sessions yet")}
+            </p>
+          )
+        )}
+      </div>
       {(hasHiddenRows || list?.nextCursor) && (
         <button
           type="button"
           disabled={list?.loading}
           className="sidebar-row sidebar-list-more text-muted-foreground"
           onClick={() => {
-            setVisibleCount((count) => Math.max(count, shownCount) + 5)
-            if (!hasHiddenRows)
+            onReveal?.(range + projectRowStep)
+            if (!hasHiddenRows) {
+              prefetched.current = list?.nextCursor
               void loadSessions(projectId, { ...filter, append: true })
+            }
           }}
         >
           {t("Show more")}

@@ -1102,6 +1102,9 @@ describe("delete session", () => {
 
   it("clears the selected session, its draft, stream, and workspace when deleted", async () => {
     fakeRef.current.respond = respondToDelete([])
+    useSidebarStore.setState(
+      sidebarFixture({ "": { sessions: [sessionDetail] } }),
+    )
 
     await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])

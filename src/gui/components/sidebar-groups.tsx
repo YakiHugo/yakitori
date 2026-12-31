@@ -21,15 +21,18 @@ import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
 
 export function SidebarGroups({
+  emptyPinned,
   pinnedProjects,
-}: Readonly<{ pinnedProjects: readonly ReactNode[] }>) {
+}: Readonly<{ emptyPinned: boolean; pinnedProjects: readonly ReactNode[] }>) {
   const { t } = useTranslation()
   const sections = useSidebarStore((state) => state.sidebar.sections)
   return (
     <>
-      <SidebarGroup id="pinned" name={t("Pinned")}>
-        {pinnedProjects}
-      </SidebarGroup>
+      {!emptyPinned && (
+        <SidebarGroup id="pinned" name={t("Pinned")}>
+          {pinnedProjects}
+        </SidebarGroup>
+      )}
       {sections.map((section) => (
         <SidebarGroup key={section.id} {...section} />
       ))}
@@ -119,15 +122,6 @@ function SidebarGroup({
     if ((open || id === "pinned") && needsPage)
       void loadSessions(undefined, { sectionId: id })
   }, [open, needsPage, id, loadSessions])
-  const empty = useSidebarStore((state) => {
-    const list = state.sessionPages[key]
-    return (
-      list !== undefined &&
-      !list.initialPagePending &&
-      !list.error &&
-      list.ids.length === 0
-    )
-  })
   const index = sections.findIndex((section) => section.id === id)
   const toggle = (
     <button
@@ -148,12 +142,6 @@ function SidebarGroup({
       <span className="truncate text-xs font-medium">{name}</span>
     </button>
   )
-  if (
-    id === "pinned" &&
-    empty &&
-    !(Array.isArray(children) && children.length > 0)
-  )
-    return null
   return (
     <Collapsible
       open={open}

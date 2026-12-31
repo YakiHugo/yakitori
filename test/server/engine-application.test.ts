@@ -141,6 +141,7 @@ async function start(
   const ws = socket
   let id = 0
   const notifications: unknown[] = []
+  const sidebarChanges: unknown[] = []
   const completions: unknown[] = []
   const attention: unknown[] = []
   const events: import("../../src/protocol/engine.ts").EngineSessionChange[] =
@@ -154,6 +155,7 @@ async function start(
     if (frame.method === "engineSession/event") events.push(frame.params)
     if (frame.method === "session/completed") completions.push(frame.params)
     if (frame.method === "session/attention") attention.push(frame.params)
+    if (frame.method === "sidebar/changed") sidebarChanges.push(frame.params)
     if (frame.method === "engineSession/changed")
       notifications.push(frame.params)
   })
@@ -185,6 +187,7 @@ async function start(
     configPath: join(root, "config.toml"),
     callRaw,
     notifications,
+    sidebarChanges,
     events,
     summaries,
     completions,
@@ -2741,9 +2744,14 @@ it("forks attached ACP conversations from the selected completed prefix, promote
       scope: { sideChatIds: [other.session.id], runningIds: [] },
     }),
   ).rejects.toThrow(/activity or side chats changed/)
+  expect(rpc.sidebarChanges).toEqual([])
   expect(
     await rpc.call("engineSession/delete", { sessionId: parentSessionId }),
   ).toEqual({ deleted: true })
+  expect(rpc.sidebarChanges).toEqual([
+    { removedSessionId: other.session.id },
+    { removedSessionId: parentSessionId },
+  ])
   expect(reopened.desktopActivity().tasks).toEqual([])
   expect(
     (await rpc.call("engineSession/list", {})).sessions.map((row) => row.id),

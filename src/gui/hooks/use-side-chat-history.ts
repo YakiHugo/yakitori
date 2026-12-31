@@ -62,6 +62,7 @@ export function useSideChatHistory(
           if (!id || (membershipChanged && id === parentId)) void refresh()
         })
       : client.subscribeToSidebarChanges((change) => {
+          if (change.removedSessionId !== undefined) return
           if (!change.sessionId || change.sessionId === parentId) void refresh()
         })
     const offSummary = engineId
@@ -112,9 +113,9 @@ export function useSideChatHistory(
         if (tab) workspace.closeTab(tab.id)
         setChats((current) => current.filter((chat) => chat.id !== id))
         if (promotedExternal) await selectEngineSession(promotedExternal)
-        if (!engineId) {
+        if (!engineId && promoted) {
           await useSidebarStore.getState().refreshSidebar()
-          if (promoted) await useSessionStore.getState().selectSession(id)
+          await useSessionStore.getState().selectSession(id)
         }
       } catch (cause) {
         setError(String(cause))

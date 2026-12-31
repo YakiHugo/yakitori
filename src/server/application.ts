@@ -555,9 +555,11 @@ export async function createYakitoriApplication(
       rolloutAssets: () => rolloutAssets,
       discardAssets: (id) => discardEngineAssets(id),
       activityChanged: () => publishActivity?.(),
-      sessionRemoved: () => {
+      sessionRemoved: (removedSessionId) => {
         publishActivity?.()
-        broadcastNotification(sidebarChangedMethod, {})
+        broadcastNotification(sidebarChangedMethod, {
+          removedSessionId,
+        } satisfies SidebarChangedNotification)
       },
       sessionArchived: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, {

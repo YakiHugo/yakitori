@@ -69,6 +69,87 @@ afterEach(() => {
 })
 
 describe("sidebar", () => {
+  it("keeps a project's revealed range filled until that project collapses", async () => {
+    const sessions = Array.from({ length: 15 }, (_, index) =>
+      session(`s${index + 1}`, `Chat ${index + 1}`),
+    )
+    setTestRendererState({
+      projects: [project("work", "Work")],
+      selection: { sessionId: "s8" },
+      ...sidebarFixture({
+        work: { sessions },
+        "": { sessions },
+        "sidebar:section:pinned": { sessions: [] },
+      }),
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    expect(screen.getByRole("button", { name: "Chat 8" })).toBeDefined()
+
+    act(() => {
+      setTestRendererState({
+        selection: { sessionId: "s1" },
+        deletingSessionIds: new Set(["s3"]),
+      })
+    })
+    expect(screen.getByRole("button", { name: "Chat 9" })).toBeDefined()
+    expect(screen.queryByRole("button", { name: "Chat 10" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Show more" }))
+    act(() => useSidebarStore.setState({ activityView: true }))
+    act(() => useSidebarStore.setState({ activityView: false }))
+    expect(screen.getByRole("button", { name: "Chat 15" })).toBeDefined()
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull()
+
+    const toggle = screen.getByRole("button", { name: "Work" })
+    await user.click(toggle)
+    await user.click(toggle)
+    expect(screen.getAllByRole("button", { name: /^Chat / })).toHaveLength(5)
+    act(() => useSidebarStore.setState({ deletingSessionIds: new Set() }))
+  })
+
+  it("prefetches once at the project page boundary without chasing a distant selection", () => {
+    const sessions = Array.from({ length: 5 }, (_, index) =>
+      session(`s${index}`, `Recent ${index}`),
+    )
+    const { loadSessions } = useSidebarStore.getState()
+    const load = vi.fn(async () => true)
+    const page = { sessions, nextCursor: "older" }
+    setTestRendererState({
+      projects: [project("work", "Work")],
+      selection: { sessionId: "far" },
+      loadSessions: load,
+      ...sidebarFixture({
+        work: {
+          ...page,
+          sessions: [...sessions, session("far", "Search result")],
+          revealedId: "far",
+        },
+        "sidebar:section:pinned": { sessions: [] },
+      }),
+    })
+    try {
+      render(<App />)
+      expect(
+        screen.getByRole("button", { name: "Search result" }),
+      ).toBeDefined()
+      expect(load).not.toHaveBeenCalled()
+      for (const loading of [false, true, false]) {
+        act(() => {
+          setTestRendererState({
+            selection: { sessionId: "s0" },
+            ...sidebarFixture({
+              work: { ...page, loading },
+              "sidebar:section:pinned": { sessions: [] },
+            }),
+          })
+        })
+      }
+      expect(load).toHaveBeenCalledExactlyOnceWith("work", { append: true })
+    } finally {
+      act(() => useSidebarStore.setState({ loadSessions }))
+    }
+  })
+
   it("confirms before deleting a session", async () => {
     const deleteSession = vi.fn().mockResolvedValue(undefined)
     setTestRendererState({
