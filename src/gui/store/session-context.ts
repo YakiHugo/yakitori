@@ -275,10 +275,7 @@ export function createSessionContext(
     get().streamCache.earlierHistoryLoads.delete(sessionId)
     get().streamCache.backgroundStreams.drop(cacheKey)
     get().streamCache.executionViews.delete(cacheKey)
-    summaryReadRevisions.set(
-      sessionId,
-      (summaryReadRevisions.get(sessionId) ?? 0) + 1,
-    )
+    summaryReadRevisions.set(sessionId, Symbol())
     sidebarStore.getState().invalidateSessionListReads()
     providersStore.getState().invalidateUsage()
     authoritativeTurns.delete(sessionId)

@@ -24,7 +24,11 @@ import {
   sessionTaskError,
 } from "./session-state.ts"
 import type { ThreadGoal } from "../../protocol/goal.ts"
-import type { SessionSidebar, SidebarChange } from "../../protocol/sidebar.ts"
+import type {
+  SessionPresentation,
+  SessionSidebar,
+  SidebarChange,
+} from "../../protocol/sidebar.ts"
 import {
   externalWorkbenchSession,
   type WorkbenchSession,
@@ -268,6 +272,19 @@ function restoreSidebarSection(
   if (Object.keys(entry).length === 0) delete entries[sessionId]
   else entries[sessionId] = entry
   return { ...current, entries }
+}
+
+function withoutRemovedEntries(
+  sidebar: SessionSidebar,
+  removed: Iterable<string>,
+) {
+  let entries: Record<string, SessionPresentation> | undefined
+  for (const id of removed) {
+    if (!sidebar.entries[id]) continue
+    entries ??= { ...sidebar.entries }
+    delete entries[id]
+  }
+  return entries ? { ...sidebar, entries } : sidebar
 }
 
 function projectSidebarSession(
@@ -557,7 +574,8 @@ export function createSidebarRevisions() {
   const sessionListRevisions: Record<string, number> = {}
   // Snapshot identity distinguishes a later clear from an earlier null goal.
   const goalSnapshots = new Map<string, Readonly<{ goal: ThreadGoal | null }>>()
-  const summaryReadRevisions = new Map<string, number>()
+  // A deleted or reset session must never reuse an in-flight read's token.
+  const summaryReadRevisions = new Map<string, symbol>()
 
   const unpublishedSessionIds = new Set<string>()
   return {
@@ -637,6 +655,39 @@ export function createSidebarStore(
     const projectPinRevisions: Record<string, number> = {}
     const confirmedProjectPins: Record<string, boolean> = {}
     const pendingProjectPins: Record<string, number> = {}
+    // A page in flight may contain a deleted row we haven't seen yet. Keep
+    // deletions only for the lifetime of the reads they can race with.
+    const pendingReads = new Set<Set<string>>()
+    function trackRemovals() {
+      const removed = new Set<string>()
+      pendingReads.add(removed)
+      return removed
+    }
+    function removeSession(sessionId: string) {
+      for (const removed of pendingReads) removed.add(sessionId)
+      goalSnapshots.delete(sessionId)
+      summaryReadRevisions.delete(sessionId)
+      unpublishedSessionIds.delete(sessionId)
+      const state = get()
+      const sidebar = withoutRemovedEntries(state.sidebar, [sessionId])
+      if (!state.sessionsById.has(sessionId)) {
+        if (sidebar !== state.sidebar) set({ sidebar })
+        return
+      }
+      const sessionsById = new Map(state.sessionsById)
+      sessionsById.delete(sessionId)
+      const sessionPages = { ...state.sessionPages }
+      for (const [key, page] of Object.entries(sessionPages)) {
+        if (!page.ids.includes(sessionId)) continue
+        const { revealedId, ...rest } = page
+        sessionPages[key] = {
+          ...rest,
+          ids: page.ids.filter((id) => id !== sessionId),
+          ...(revealedId && revealedId !== sessionId ? { revealedId } : {}),
+        }
+      }
+      set({ sidebar, sessionsById, sessionPages })
+    }
     const invalidateSessionListReads = (): void => {
       const sessionPages = { ...get().sessionPages }
       let changed = false
@@ -661,6 +712,7 @@ export function createSidebarStore(
       }
       sidebarQueueDepth += 1
       host.markAction("sidebar-update", true)
+      const removed = trackRemovals()
       const run = sidebarQueue.then(async () => {
         const change = resolveChange()
         if (change === undefined) return false
@@ -668,6 +720,7 @@ export function createSidebarStore(
           change.type === "session" || change.type === "move-session"
             ? change
             : undefined
+        if (sessionChange && removed.has(sessionChange.sessionId)) return false
         const pinChange =
           (change.type === "session" ||
             (change.type === "move-session" &&
@@ -706,10 +759,12 @@ export function createSidebarStore(
         }
         let completed = await runTask(
           async () => {
-            const sidebar = await getAppRpcClient(host.read().apiBase).request(
+            const response = await getAppRpcClient(host.read().apiBase).request(
               "sidebar/update",
               change,
             )
+            if (sessionChange && removed.has(sessionChange.sessionId)) return
+            const sidebar = withoutRemovedEntries(response, removed)
             revisions.sidebarReadRevision += 1
             invalidateSessionListReads()
             set((state) =>
@@ -741,6 +796,7 @@ export function createSidebarStore(
           if (
             previousSidebar !== undefined &&
             pinChange !== undefined &&
+            !removed.has(pinChange.sessionId) &&
             !supersededSidebarPins.has(pinChange.sessionId)
           ) {
             revisions.sidebarReadRevision += 1
@@ -776,6 +832,7 @@ export function createSidebarStore(
       })
       sidebarQueue = run
       void run.then(() => {
+        pendingReads.delete(removed)
         sidebarQueueDepth -= 1
         if (sidebarQueueDepth !== 0) return
         host.markAction("sidebar-update", false)
@@ -799,32 +856,17 @@ export function createSidebarStore(
         set((state) => ({
           deletingSessionIds: new Set(state.deletingSessionIds).add(sessionId),
         }))
-        let removed = false
         try {
           await perform()
-          goalSnapshots.delete(sessionId)
-          summaryReadRevisions.delete(sessionId)
-          invalidateSessionListReads()
-          const sessionsById = new Map(get().sessionsById)
-          sessionsById.delete(sessionId)
-          const sessionPages = { ...get().sessionPages }
-          for (const [key, page] of Object.entries(sessionPages)) {
-            if (!page.ids.includes(sessionId)) continue
-            const { revealedId, ...rest } = page
-            sessionPages[key] = {
-              ...rest,
-              ids: page.ids.filter((id) => id !== sessionId),
-              ...(revealedId && revealedId !== sessionId ? { revealedId } : {}),
-            }
-          }
-          set({ sessionsById, sessionPages })
-          removed = true
+          removeSession(sessionId)
+          return true
         } catch (cause) {
           useNoticeStore.getState().push({
             message: errorMessage(cause, "Request failed."),
             tone: "error",
             key: `delete-session:${sessionId}`,
           })
+          return false
         } finally {
           set((state) => {
             const deletingSessionIds = new Set(state.deletingSessionIds)
@@ -832,8 +874,6 @@ export function createSidebarStore(
             return { deletingSessionIds }
           })
         }
-        if (removed) await get().refreshSidebar()
-        return removed
       },
       applyEngineSummary(summary) {
         if (summary.placement === "side") return
@@ -954,10 +994,14 @@ export function createSidebarStore(
         })
         client.subscribeToSidebarChanges((notification) => {
           if (getAppRpcClient(host.read().apiBase) !== client) return
+          if (notification.removedSessionId !== undefined) {
+            removeSession(notification.removedSessionId)
+            return
+          }
           const sidebar = notification.sidebar
           const sessionId = notification.sessionId
           if (sidebar === undefined && sessionId !== undefined) {
-            const revision = (summaryReadRevisions.get(sessionId) ?? 0) + 1
+            const revision = Symbol()
             summaryReadRevisions.set(sessionId, revision)
             // Discovery must not restore membership captured before a sidebar
             // change or while its optimistic presentation is still pending.
@@ -1057,6 +1101,7 @@ export function createSidebarStore(
             },
           }
         })
+        const removed = trackRemovals()
         let applied = false
         const completed = await runTask(
           async () => {
@@ -1082,19 +1127,21 @@ export function createSidebarStore(
               if (!cursor) break
             }
             const state = get()
-            const sessions = incoming.map((raw) => {
-              const session = reconcilePageRow(
-                raw,
-                state.sessionsById.get(raw.id),
-                rowsAtRequest.get(raw.id),
-              )
-              const latestGoal = goalSnapshots.get(session.id)
-              return !("engineId" in session) &&
-                latestGoal !== undefined &&
-                latestGoal !== goalsAtRequest.get(session.id)
-                ? withGoal(session, latestGoal.goal)
-                : session
-            })
+            const sessions = incoming
+              .filter((row) => !removed.has(row.id))
+              .map((raw) => {
+                const session = reconcilePageRow(
+                  raw,
+                  state.sessionsById.get(raw.id),
+                  rowsAtRequest.get(raw.id),
+                )
+                const latestGoal = goalSnapshots.get(session.id)
+                return !("engineId" in session) &&
+                  latestGoal !== undefined &&
+                  latestGoal !== goalsAtRequest.get(session.id)
+                  ? withGoal(session, latestGoal.goal)
+                  : session
+              })
             for (const session of sessions) {
               if (!("engineId" in session))
                 host.confirmBackgroundRollout(session)
@@ -1165,6 +1212,7 @@ export function createSidebarStore(
           true,
           { preserveInputRecoveryNotice: true },
         )
+        pendingReads.delete(removed)
         if (!completed && isCurrent()) {
           set((state) => ({
             sessionPages: {
@@ -1190,6 +1238,7 @@ export function createSidebarStore(
       },
       loadSidebar: async () => {
         const revision = ++revisions.sidebarReadRevision
+        const removed = trackRemovals()
         await runTask(
           async () => {
             const sidebar = await getAppRpcClient(host.read().apiBase).request(
@@ -1197,7 +1246,7 @@ export function createSidebarStore(
               {},
             )
             if (revision !== revisions.sidebarReadRevision) return
-            set({ sidebar })
+            set({ sidebar: withoutRemovedEntries(sidebar, removed) })
           },
           () => revision === revisions.sidebarReadRevision,
           true,
@@ -1206,6 +1255,7 @@ export function createSidebarStore(
             preserveInputRecoveryNotice: true,
           },
         )
+        pendingReads.delete(removed)
       },
       refreshSidebar: async () => {
         await get().loadSidebar()

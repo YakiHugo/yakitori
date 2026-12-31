@@ -409,6 +409,52 @@ describe("sidebar session discovery", () => {
     )
   })
 
+  it("keeps pagination while removing local and remote deletions from late replies", async () => {
+    const row = sessionSummary({ projectId: "project_1" })
+    const unseen = sessionSummary({ id: "unseen" })
+    const kept = sessionSummary({ id: "kept" })
+    await boot([row])
+    useSidebarStore.setState({
+      ...sidebarFixture({
+        "": { sessions: [row], nextCursor: "page_2" },
+        project_1: { sessions: [row], revealedId: row.id },
+      }),
+      sidebar: { sections: [], entries: { [row.id]: { title: "Old" } } },
+    })
+    const page = deferred<{
+      sessions: ApiSessionSummary[]
+      nextCursor: string
+    }>()
+    const client = fakeRef.current
+    client.requests.length = 0
+    client.respond = (method) => {
+      if (method === "workbench/list") return page.promise
+      throw new ApiRequestError("Unexpected request")
+    }
+    const appending = useSidebarStore
+      .getState()
+      .loadSessions(undefined, { append: true })
+    const deleting = useSidebarStore
+      .getState()
+      .runSessionDelete(row.id, async () => {
+        client.emitSidebarChanged({ removedSessionId: row.id })
+      })
+    client.emitSidebarChanged({ removedSessionId: unseen.id })
+    expect(await deleting).toBe(true)
+    page.resolve({ sessions: [kept, unseen, row], nextCursor: "page_3" })
+    expect(await appending).toBe(true)
+    const { sessionPages, sessionsById, sidebar } = useSidebarStore.getState()
+    expect(sessionPages[""]).toMatchObject({
+      ids: [kept.id],
+      nextCursor: "page_3",
+    })
+    expect(sessionPages.project_1).toEqual({ ids: [] })
+    expect([...sessionsById.keys()]).toEqual([kept.id])
+    expect(sidebar.entries).toEqual({})
+    expect(client.requestsFor("sidebar/read")).toHaveLength(0)
+    expect(client.requestsFor("workbench/list")).toHaveLength(1)
+  })
+
   it("keeps confirmed archive membership when a summary read predates the mutation", async () => {
     const row = sessionSummary({ projectId: "project_1" })
     await boot([row])
