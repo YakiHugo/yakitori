@@ -636,7 +636,8 @@ export class MemoryThreadStore implements ThreadStore {
           records.set(`${record.rolloutId}:${record.seq}`, record)
         }
       }
-      projection.rebuild({ ...stored, rollout: [...records.values()] })
+      projection.delete(stored.metadata.id)
+      projection.append(stored.metadata, [...records.values()])
     }
     return projection.readRawUsageRecords()
   }
