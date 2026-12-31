@@ -95,25 +95,34 @@ const test = base.extend<{ desktop: DesktopSmoke }>({
       }
     }
     try {
+      // Update discovery runs git ls-remote as soon as the GUI loads. Give it
+      // the local build revision, including on detached CI checkouts.
+      const origin = join(fixture.root, "origin.git")
+      const env = {
+        ...fixture.env,
+        GIT_ALLOW_PROTOCOL: "file",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
+        GIT_CONFIG_VALUE_0: "https://github.com/YakiHugo/yakitori.git",
+      }
+      await execFileAsync(
+        "git",
+        ["clone", "--bare", "--shared", "--no-tags", resolve("."), origin],
+        { env },
+      )
+      await execFileAsync(
+        "git",
+        ["-C", origin, "update-ref", "refs/heads/main", "HEAD"],
+        { env },
+      )
       application = await playwright._electron.launch({
         executablePath: resolve(
           "release/mac-arm64/Yakitori.app/Contents/MacOS/Yakitori",
         ),
         args: [`--user-data-dir=${userData}`],
         cwd: fixture.root,
-        env: fixture.env,
+        env,
         timeout: 30_000,
-      })
-      // Product-flow smoke tests keep release discovery deterministic. The
-      // dedicated updater smoke test exercises the real download boundary.
-      await application.evaluate(() => {
-        const request = globalThis.fetch
-        globalThis.fetch = (input, init) =>
-          String(input).startsWith(
-            "https://api.github.com/repos/YakiHugo/yakitori/releases",
-          )
-            ? Promise.resolve(Response.json([]))
-            : request(input, init)
       })
       application.on("console", (message) => logs.push(message.text()))
       application.process().stderr?.on("data", (chunk: Buffer) => {
