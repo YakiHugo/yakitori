@@ -9,10 +9,11 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import {
-  createProjectInstructionsLoader,
-  loadProjectInstructions,
-} from "../../src/runtime/project-instructions.ts"
+import { createProjectInstructionsLoader } from "../../src/runtime/project-instructions.ts"
+
+const loadProjectInstructions = (
+  input: Parameters<ReturnType<typeof createProjectInstructionsLoader>>[0],
+) => createProjectInstructionsLoader()(input)
 
 describe("project instructions", () => {
   it("loads root-to-working-directory instructions and prefers a local override", async () => {

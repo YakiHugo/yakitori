@@ -7,7 +7,7 @@ import {
 } from "./models/native-context-sections.ts"
 import {
   createProjectInstructionsLoader,
-  type loadProjectInstructions,
+  type ProjectInstructionsLoader,
 } from "./project-instructions.ts"
 import { createSkillsExtension } from "./extensions/skills-extension.ts"
 import type {
@@ -37,7 +37,7 @@ export type TurnProcessorOptions = Omit<
         }>
       | undefined
     >
-    loadProjectInstructions?: typeof loadProjectInstructions
+    loadProjectInstructions?: ProjectInstructionsLoader
     prepareStepExtensions?: (signal: AbortSignal) => Promise<
       Readonly<{
         agents?: AgentConfiguration
