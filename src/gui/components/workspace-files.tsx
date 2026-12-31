@@ -236,12 +236,19 @@ function FilePreview({
   const notebook = hasFullDocument && extension === "ipynb"
   const html = hasFullDocument && !notebook
   const data =
-    extension === "csv" || extension === "json" ? extension : undefined
+    extension === "ndjson"
+      ? "jsonl"
+      : extension === "csv" ||
+          extension === "tsv" ||
+          extension === "jsonl" ||
+          extension === "json"
+        ? extension
+        : undefined
   const diff = extension === "diff" || extension === "patch"
   const hasRenderedView =
     markdown || hasFullDocument || data !== undefined || diff || isSvg
   const documentOnly =
-    hasRenderedView && !notebook && !onEdit && !skill && !lineTarget
+    hasRenderedView && !data && !notebook && !onEdit && !skill && !lineTarget
   const rendered = documentOnly || (hasRenderedView && mode === "preview")
   const documentView = hasFullDocument && rendered
   const liveRevision = documentView && active ? documentRevision : undefined
@@ -544,6 +551,8 @@ function FilePreview({
         ...result,
         offset: preview.offset,
         content: `${preview.content}\n${result.content}`,
+        truncated:
+          result.truncated || preview.content.includes("…[line truncated]…"),
       })
     } catch (cause) {
       if (request.current === id)
@@ -582,11 +591,22 @@ function FilePreview({
   const showPreview = async () => {
     setMode("preview")
     if (hasFullDocument) setError(undefined)
-    if (!isSvg || asset || loading) return
+    // A line link may have loaded a window in the middle of a quoted record.
+    // Table headers and record numbers must always start at the start of the file.
+    const fromStart = data && page && page.offset > 1
+    if (loading || (!fromStart && (!isSvg || asset))) return
     const id = ++request.current
     setLoading(true)
     setError(undefined)
     try {
+      if (fromStart) {
+        const firstPage = await getAppRpcClient(apiBase).request(
+          "workspace/read",
+          { cwd, path },
+        )
+        if (request.current === id) setPage(firstPage)
+        return
+      }
       const asset = await resolveAssetAccess(
         apiBase,
         { kind: "workspace-image", cwd, path },
@@ -747,7 +767,7 @@ function FilePreview({
               <FileAudio size={18} />
             ) : isImage ? (
               <Image size={18} />
-            ) : office?.kind === "xlsx" ? (
+            ) : office?.kind === "xlsx" || data ? (
               <FileSpreadsheet size={18} />
             ) : office?.kind === "pptx" ? (
               <Presentation size={18} />
@@ -810,6 +830,7 @@ function FilePreview({
               <button
                 type="button"
                 aria-pressed={rendered}
+                disabled={loading}
                 onClick={() => void showPreview()}
               >
                 {t("Preview")}
@@ -972,11 +993,19 @@ function FilePreview({
                   className="file-preview-markdown"
                   allowRawHtml
                 />
-              ) : rendered && data ? (
+              ) : rendered && data && preview.offset === 1 ? (
                 <DataPreview
                   kind={data}
-                  content={preview.content}
-                  truncated={preview.truncated}
+                  content={
+                    data !== "json" && preview.nextOffset !== undefined
+                      ? `${preview.content}\n`
+                      : preview.content
+                  }
+                  truncated={
+                    data === "json"
+                      ? preview.truncated
+                      : preview.nextOffset !== undefined
+                  }
                 />
               ) : rendered && diff ? (
                 <DiffView
@@ -1034,11 +1063,16 @@ function FilePreview({
       (!documentOnly || preview.truncated || preview.offset > 1) ? (
         <div className="file-preview-status">
           <span>
-            {lines.length.toLocaleString()}{" "}
-            {lines.length === 1 ? "line" : "lines"}
             {preview.truncated || preview.offset > 1
-              ? ` ${t("loaded · Partial file")}`
-              : ""}
+              ? lines.length === 1
+                ? t("1 line loaded · Partial file")
+                : t(
+                    "{0} lines loaded · Partial file",
+                    lines.length.toLocaleString(),
+                  )
+              : lines.length === 1
+                ? t("1 line")
+                : t("{0} lines", lines.length.toLocaleString())}
           </span>
           <span>{t("Read only")}</span>
         </div>
