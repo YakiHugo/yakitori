@@ -14,10 +14,7 @@ import {
 } from "../models/native-pdf-capabilities.ts"
 import type { ImageTokenEstimator } from "../providers/openai-image-budget.ts"
 import type { DocumentReadingCapabilities } from "../models/prepare-model-document.ts"
-import {
-  type ResolvedStepConfiguration,
-  stepExecutionLimits,
-} from "../session-configuration.ts"
+import type { ResolvedStepConfiguration } from "../session-configuration.ts"
 import type { ToolRegistry, ToolRouter } from "./registry.ts"
 
 const FILE_EDITING_TOOLS = new Set(["apply_patch", "edit_file", "write_file"])
@@ -29,7 +26,6 @@ export type StepContext = Readonly<{
   configuration: ResolvedStepConfiguration
   target: ModelTarget
   modelInfo: ResolvedModel
-  executionPolicy: ReturnType<typeof stepExecutionLimits>
   toolRouter: ToolRouter
   toolWireProtocol: ToolWireProtocol
   imageTokenEstimator: ImageTokenEstimator | undefined
@@ -180,7 +176,6 @@ export function captureStepContext(
     }),
     target,
     modelInfo: model,
-    executionPolicy: stepExecutionLimits(input.configuration),
     toolRouter: input.registry.finalize({
       ...(model.toolPolicy === undefined
         ? {}

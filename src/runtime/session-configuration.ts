@@ -5,8 +5,6 @@ import type {
   ModelSelection,
   ModelTransportPolicy,
   SessionConfigurationSnapshot,
-  TurnExecutionContext,
-  TurnExecutionLimits,
 } from "../kernel/index.ts"
 import { isSessionConfigurationSnapshot } from "../kernel/index.ts"
 import {
@@ -37,7 +35,7 @@ type ResolvedSessionConfigurationSnapshot = Omit<
   readonly executionPolicyDefaults: SessionExecutionPolicy
 }
 
-export type ResolvedModelCapacity = Readonly<{
+type ResolvedModelCapacity = Readonly<{
   defaultContextWindowTokens: number
   contextWindowTokens: number
   maxContextWindowTokens: number
@@ -59,16 +57,10 @@ export type ResolvedStepConfiguration = Readonly<{
   approvalPolicy: ApprovalPolicy
   executionPolicy: SessionExecutionPolicy
   modelCapacity?: ResolvedModelCapacity
-  modelRequestPolicy?: ModelRequestPolicy
   autoCompact: Readonly<{
     limitTokens?: number
     scope: AutoCompactTokenLimitScope
   }>
-}>
-
-export type TurnContext = Readonly<{
-  requestSettings: ResolvedStepConfiguration
-  execution: TurnExecutionContext
 }>
 
 export class SessionConfiguration {
@@ -192,10 +184,6 @@ export class SessionConfiguration {
       maxOutputTokens,
       models,
     )
-    const modelRequestPolicy = resolveModelRequestPolicy(
-      this.snapshot.modelTransport,
-      model.provider,
-    )
     return {
       target: {
         provider: model.provider,
@@ -236,7 +224,6 @@ export class SessionConfiguration {
         this.snapshot.modelAutoCompactTokenLimit,
         this.snapshot.modelAutoCompactTokenLimitScope,
       ),
-      ...(modelRequestPolicy === undefined ? {} : { modelRequestPolicy }),
       ...(modelCapacity === undefined ? {} : { modelCapacity }),
     }
   }
@@ -385,45 +372,6 @@ function resolveBaseInstructions(
   }
 }
 
-export function createTurnContext(input: {
-  readonly requestSettings: ResolvedStepConfiguration
-  readonly mateId: string
-  readonly mateRevisionId: string
-}): TurnContext {
-  const executionPolicy = stepExecutionLimits(input.requestSettings)
-  const capacity = input.requestSettings.modelCapacity
-  return {
-    requestSettings: input.requestSettings,
-    execution: {
-      mateId: input.mateId,
-      mateRevisionId: input.mateRevisionId,
-      provider: input.requestSettings.target.provider,
-      model: input.requestSettings.target.model,
-      instructionProfileId: input.requestSettings.target.instructionProfileId,
-      baseInstructionsRevision: input.requestSettings.baseInstructions.revision,
-      modelInstructionsRevision:
-        input.requestSettings.modelInstructions.revision,
-      ...(input.requestSettings.target.effort === undefined
-        ? {}
-        : { effort: input.requestSettings.target.effort }),
-      ...(input.requestSettings.target.speed === undefined
-        ? {}
-        : { speed: input.requestSettings.target.speed }),
-      ...(capacity === undefined
-        ? {}
-        : {
-            modelContextWindowTokens: capacity.contextWindowTokens,
-            effectiveModelContextWindowTokens:
-              capacity.effectiveContextWindowTokens,
-          }),
-      workingDirectory: input.requestSettings.workspaceRoot,
-      enabledTools: [...input.requestSettings.enabledTools],
-      approvalPolicy: input.requestSettings.approvalPolicy,
-      executionPolicy,
-    },
-  }
-}
-
 function resolveModelCapacity(
   model: { readonly provider: string; readonly model: string },
   override: number | undefined,
@@ -506,16 +454,6 @@ function validateSelection(
 ): void {
   if (models === undefined) validateModelSelection(selection)
   else models.validate(selection)
-}
-
-export function stepExecutionLimits(
-  configuration: ResolvedStepConfiguration,
-): TurnExecutionLimits {
-  const executionPolicy = configuration.executionPolicy
-  return {
-    modelVisibleToolResultBytes: executionPolicy.modelVisibleToolResultBytes,
-    modelVisibleToolResultLines: executionPolicy.modelVisibleToolResultLines,
-  }
 }
 
 export function toolHistoryOutputBudget(
