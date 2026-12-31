@@ -77,7 +77,12 @@ export function createXSearchTool(
       required: ["query"],
     },
     effect: "observe",
-    approvalRequirement: noToolApprovalRequired,
+    approvalRequirement(input) {
+      const parsed = parseInput(input)
+      return typeof parsed === "string"
+        ? noToolApprovalRequired
+        : { kind: "approval", action: "network_fetch", subject: parsed.query }
+    },
     supportsParallelToolCalls: true,
     describeExecution: webSearchExecution,
     completeExecution: completeWebSearchExecution,

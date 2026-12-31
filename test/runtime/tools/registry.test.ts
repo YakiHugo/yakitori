@@ -780,7 +780,7 @@ describe("finalized tool router", () => {
       exec_command: "command_execution",
       write_stdin: "none",
       web_fetch: "network_fetch",
-      web_search: "none",
+      web_search: "network_fetch",
       create_visualization: "none",
       request_user_input_async: "none",
       spawn_agent: "none",
@@ -892,6 +892,7 @@ function identifiedTool(
 }
 
 function approvalInput(name: string) {
+  if (name === "web_search") return { query: "release notes" }
   if (name === "web_fetch") return { url: "https://example.com/" }
   if (name === "exec_command") return { cmd: "git status" }
   if (name === "write_file") return { path: "a.txt", content: "value" }

@@ -640,7 +640,14 @@ export function createSessionTurnFactory({
           const reader = createReadFileTool()
           const tools = createToolRegistry(
             access === "web"
-              ? [createWebSearchTool({ provider: webSearch })]
+              ? [
+                  {
+                    ...createWebSearchTool({ provider: webSearch }),
+                    // A saved web grant covers only this turn's search tool.
+                    // Keep deny mode for every other action.
+                    approvalRequirement: { kind: "none" },
+                  },
+                ]
               : access === "read"
                 ? [
                     {

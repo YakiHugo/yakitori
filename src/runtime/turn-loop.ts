@@ -948,9 +948,9 @@ async function executeTurnModelLoop(
       )
       const worldState = buildWorldState({
         configuration,
-        ...(nonInteractiveMode === undefined
+        ...(input.input.executionPolicy === undefined
           ? {}
-          : { nonInteractiveApprovalMode: nonInteractiveMode }),
+          : { executionPolicy: input.input.executionPolicy }),
         enabledToolNames: new Set(
           [...toolPlan.definitions, ...toolPlan.deferredDefinitions].map(
             (definition) => definition.name,

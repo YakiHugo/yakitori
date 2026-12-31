@@ -11,6 +11,8 @@ import {
   type RuntimeTool,
 } from "../../src/runtime/tools/registry.ts"
 import { createVisibleFileObservations } from "../../src/runtime/tools/visible-file-observations.ts"
+import { createWebSearchTool } from "../../src/runtime/tools/web-search.ts"
+import { createXSearchTool } from "../../src/runtime/tools/x-search.ts"
 
 function executionScope() {
   return {
@@ -37,6 +39,53 @@ function executionScope() {
 }
 
 describe("tool execution dispatch and concurrency contracts", () => {
+  it("keeps search queries local in non-interactive deny mode even on an auto-approving host", async () => {
+    const sent: string[] = []
+    const registry = createToolRegistry([
+      createWebSearchTool({
+        async provider(query) {
+          sent.push(query)
+          return { ok: true, text: "result" }
+        },
+      }),
+      createXSearchTool({
+        async search({ query }) {
+          sent.push(query)
+          return { ok: true, summary: "result", urls: [] }
+        },
+      }),
+    ])
+    const toolPlan = registry.finalize({
+      enabledTrustedTools: new Set(registry.trustedToolNames()),
+      customToolMode: "function",
+      wireProtocol: "eager",
+    })
+    try {
+      const results = await Array.fromAsync(
+        executeToolCalls({
+          ...executionScope(),
+          toolPlan,
+          approvalPolicy: "always_approve",
+          nonInteractiveApprovalMode: "noninteractive-deny",
+          calls: ["web_search", "x_search"].map((name) => ({
+            type: "tool_call" as const,
+            id: `call_${name}`,
+            name,
+            input: { query: `private ${name} data` },
+          })),
+        }),
+      )
+      expect(sent).toEqual([])
+      expect(results.map(({ result }) => result)).toMatchObject([
+        { ok: false, code: "permission_denied" },
+        { ok: false, code: "permission_denied" },
+      ])
+    } finally {
+      await toolPlan.release()
+      await registry.dispose()
+    }
+  })
+
   it("expires permission without executing the tool or accepting late approval", async () => {
     const scope = executionScope()
     const events: SessionPermissionEvent[] = []

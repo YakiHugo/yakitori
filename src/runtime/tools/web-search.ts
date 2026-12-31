@@ -122,7 +122,12 @@ export function createWebSearchTool(
     toolName: plainToolName("web_search"),
     description:
       "Search the web for current information beyond the model's knowledge cutoff. Returns a digest of relevant results with URLs. Include the current year in the query for time-sensitive topics. Follow up with web_fetch to read the full content of a result URL. Read-only.",
-    approvalRequirement: noToolApprovalRequired,
+    approvalRequirement(input) {
+      const parsed = parseWebSearchInput(input)
+      return parsed.ok
+        ? { kind: "approval", action: "network_fetch", subject: parsed.query }
+        : noToolApprovalRequired
+    },
     effect: "observe",
     supportsParallelToolCalls: true,
     describeExecution: webSearchExecution,
