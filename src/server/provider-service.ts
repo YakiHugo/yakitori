@@ -90,6 +90,9 @@ export type ProviderService = {
     input: ProviderWriteInput,
     context?: ProviderDraftContext,
   ): Promise<ProviderConfigurationResponse>
+  prepareRemoval(
+    id: string,
+  ): Promise<(signal?: AbortSignal) => Promise<ProviderConfigurationResponse>>
   delete(
     id: string,
     signal?: AbortSignal,
@@ -570,6 +573,41 @@ export function createProviderService(
       ...manager.status?.(),
     }
   }
+  const remove = async (
+    value: string,
+    signal?: AbortSignal,
+    approved?: StoredProviderConfiguration,
+  ) => {
+    signal?.throwIfAborted()
+    const id = requireProviderId(value)
+    const snapshot = await input.userConfig.readSnapshot()
+    const previous = snapshot.configuration.modelProviders ?? {}
+    const removed = previous[id]
+    // Check the same snapshot used for the versioned write, including the
+    // credential reference so rotating a stored key invalidates approval.
+    if (approved && !isDeepStrictEqual(approved, removed))
+      throw new ConfigurationError(
+        "The source changed after this request was prepared. Review it and try again.",
+      )
+    if (removed === undefined)
+      throw new ConfigurationError("Account does not exist.")
+    const next = Object.fromEntries(
+      Object.entries(previous)
+        .filter(([name]) => name !== id)
+        .map(([name, provider]) => [name, providerConfigValue(provider)]),
+    )
+    const undoId = await history.record(id, removed, undefined)
+    signal?.throwIfAborted()
+    await input.userConfig.writeValue({
+      keyPath: ["model_providers"],
+      value: next,
+      expectedVersion:
+        snapshot.layers.find((layer) => layer.source === "user")?.version ?? "",
+    })
+    await reload()
+    connections.delete(id)
+    return { ...(await read()), undoId }
+  }
   return {
     checkCodexVersion,
     close: versions.close,
@@ -878,32 +916,13 @@ export function createProviderService(
       connections.delete(id)
       return { ...(await read()), undoId }
     },
-    async delete(value, signal) {
-      signal?.throwIfAborted()
-      const id = requireProviderId(value)
-      const snapshot = await input.userConfig.readSnapshot()
-      const previous = snapshot.configuration.modelProviders ?? {}
-      const removed = previous[id]
-      if (removed === undefined)
+    async prepareRemoval(id) {
+      const approved = (await readConfigurations())[requireProviderId(id)]
+      if (!approved)
         throw new ConfigurationError("Account does not exist.")
-      const next = Object.fromEntries(
-        Object.entries(previous)
-          .filter(([name]) => name !== id)
-          .map(([name, provider]) => [name, providerConfigValue(provider)]),
-      )
-      const undoId = await history.record(id, removed, undefined)
-      signal?.throwIfAborted()
-      await input.userConfig.writeValue({
-        keyPath: ["model_providers"],
-        value: next,
-        expectedVersion:
-          snapshot.layers.find((layer) => layer.source === "user")?.version ??
-          "",
-      })
-      await reload()
-      connections.delete(id)
-      return { ...(await read()), undoId }
+      return (signal) => remove(id, signal, approved)
     },
+    delete: remove,
     async test(value) {
       const validated = validateInput(value)
       const id = validated.id ?? "preview"

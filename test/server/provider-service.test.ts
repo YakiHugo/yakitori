@@ -182,6 +182,47 @@ describe("provider configuration", () => {
     }
   })
 
+  it("binds each removal approval to the selected connection and credential", async () => {
+    const { service, userConfig } = await fixture()
+    const id = "personal"
+    await service.write({ id, configuration, apiKey: "initial" })
+    const tool = createModelSourceTool(service)
+    const approve = tool.approvalRequirement
+    if (typeof approve !== "function") throw new Error("Missing approval")
+    const input = { action: "remove", id }
+    const prepare = async () => {
+      const context = { workspaceRoot: tmpdir(), invocationKey: {} }
+      expect(await approve(input, context)).toMatchObject({
+        kind: "approval",
+        action: "model_source_change",
+      })
+      return () => tool.execute(input, context)
+    }
+    const original = await prepare()
+    const updated = { ...configuration, baseURL: "http://127.0.0.1:2/v1" }
+    await service.write({ id, configuration: updated })
+    const beforeRotation = await prepare()
+    expect(await original()).toMatchObject({
+      ok: false,
+      code: "model_source_configuration",
+      message: expect.stringContaining("source changed"),
+    })
+    await service.write({ id, configuration: updated, apiKey: "replacement" })
+    const current = await prepare()
+    expect(await beforeRotation()).toMatchObject({
+      ok: false,
+      code: "model_source_configuration",
+    })
+    expect(await service.resolveCredential(id)).toBe("replacement")
+    await service.write({ id: "work", configuration, apiKey: "work-key" })
+    expect(await current()).toMatchObject({
+      ok: true,
+      output: { providers: [{ id: "work" }], undoId: expect.any(String) },
+    })
+    const saved = await userConfig.readConfiguration()
+    expect(Object.keys(saved.modelProviders ?? {})).toEqual(["work"])
+  })
+
   it("shows the destination path and sends no catalog request when a same-host change is denied", async () => {
     const { service } = await fixture()
     const requests: (string | undefined)[] = []
