@@ -688,7 +688,9 @@ async function waitForExitOrYield(
       timer = setTimeout(resolve, DEFAULT_EMPTY_POLL_MS - yieldTimeMs)
     }, yieldTimeMs)
     if (signal !== undefined) {
-      onAbort = () => reject(abortError())
+      // Once input has been dispatched, cancellation only shortens the wait.
+      // Return the terminal observation so callers don't retry a completed write.
+      onAbort = () => (interaction === "write" ? resolve() : reject(abortError()))
       signal.addEventListener("abort", onAbort, { once: true })
     }
   })

@@ -334,6 +334,52 @@ describe("unified exec tools", () => {
     await execCommand.dispose?.()
   })
 
+  it("keeps the terminal receipt when interrupted after dispatching input", async () => {
+    const [exec, write] = createUnifiedExecTools()
+    if (!exec || !write) throw new Error("missing unified exec tools")
+    const controller = new AbortController()
+    try {
+      const { session_id } = requireOutput(
+        await exec.execute(
+          {
+            cmd: `read value; printf 'accepted:%s\\n' "$value"; read next; printf 'next:%s\\n' "$next"`,
+            tty: true,
+            yield_time_ms: 250,
+          },
+          context,
+        ),
+      )
+      let output = ""
+      const result = await write.execute(
+        { session_id, chars: "first\n", yield_time_ms: 5_000 },
+        {
+          ...context,
+          signal: controller.signal,
+          onOutput(delta) {
+            output += delta
+            if (output.includes("accepted:first")) controller.abort()
+          },
+        },
+      )
+      expect(controller.signal.aborted).toBe(true)
+      expect(result).toMatchObject({
+        ok: true,
+        output: { session_id, output: expect.stringContaining("accepted:first") },
+      })
+      const last = requireOutput(
+        await write.execute(
+          { session_id, chars: "second\n", yield_time_ms: 5_000 },
+          context,
+        ),
+      )
+      expect(last.exit_code).toBe(0)
+      expect(last.output).toContain("next:second")
+      expect(last.output).not.toContain("accepted:first")
+    } finally {
+      await exec.dispose?.()
+    }
+  })
+
   it("rejects ordinary plain-pipe stdin but permits Ctrl-C", async () => {
     const [execCommand, writeStdin] = createUnifiedExecTools()
     if (execCommand === undefined || writeStdin === undefined) {
