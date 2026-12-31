@@ -30,6 +30,7 @@ export const MEMORY_TOOL_NAMES = [
   ...MEMORY_WRITE_TOOL_NAMES,
 ] as const
 
+const DEFAULT_SEARCH_LIMIT = 10
 const MAX_SEARCH_LIMIT = 50
 const MAX_TITLE_CHARACTERS = 256
 const MAX_BODY_CHARACTERS = 65_536
@@ -73,7 +74,7 @@ function createMemorySearchTool(): RuntimeTool {
           type: "integer",
           minimum: 1,
           maximum: MAX_SEARCH_LIMIT,
-          default: 10,
+          default: DEFAULT_SEARCH_LIMIT,
           description: "Maximum number of matching memory entries to return.",
         },
       },
@@ -396,7 +397,7 @@ function parseSearchInput(input: unknown):
       value: Readonly<{
         query: string
         scope?: "all" | MemoryScope
-        limit?: number
+        limit: number
       }>
     }>
   | Readonly<{ ok: false; message: string }> {
@@ -431,7 +432,7 @@ function parseSearchInput(input: unknown):
       ...(record.scope === undefined
         ? {}
         : { scope: record.scope as "all" | MemoryScope }),
-      ...(record.limit === undefined ? {} : { limit: record.limit }),
+      limit: record.limit ?? DEFAULT_SEARCH_LIMIT,
     },
   }
 }
