@@ -120,6 +120,21 @@ export type CreateMemoryEntryInput = Readonly<{
   memoryRoot?: string
 }>
 
+export type MemoryImportItem = Readonly<{
+  title: string
+  body: string
+  kind: MemoryKind
+  pinned: boolean
+  externalIdentity: string
+  sourceId?: string
+}>
+
+type ImportTarget = Readonly<{
+  mateId: string
+  scope: MemoryScope
+  projectKey?: string
+}>
+
 export type UpdateMemoryEntryInput = Readonly<{
   mateId: string
   id: string
@@ -392,6 +407,164 @@ export class SqliteMemoryStore {
   }
 
   createEntry(input: CreateMemoryEntryInput): MemoryEntry {
+    const created = this.#inTransaction(() => this.#insertEntry(input))
+    const memoryRoot = input.memoryRoot ?? this.#defaultMemoryRoot
+    if (memoryRoot !== undefined) this.flushOutbox(input.mateId, memoryRoot)
+    return created
+  }
+
+  reviewImports(target: ImportTarget, items: readonly MemoryImportItem[]) {
+    const projectKey = normalizeProjectKeyForScope(
+      target.scope,
+      target.projectKey,
+    )
+    const existing = this.#database.prepare(`
+      SELECT 1 FROM memory_entries WHERE mate_id = ? AND scope = ? AND project_key = ?
+      AND (external_identity = ? OR content_fingerprint = ? OR id = ?) LIMIT 1
+    `)
+    // Tombstones carry no scope. Fail closed for matching content within a Mate.
+    const forgotten = new Set(
+      this.listTombstones(target.mateId).flatMap((row) => [
+        row.contentFingerprint,
+        row.externalIdentity,
+        row.entryId,
+      ]),
+    )
+    const seen = new Set<string>()
+    return items.map((item) => {
+      const fingerprint = computeMemoryFingerprint(
+        `${item.title}\n${item.body}`,
+      )
+      const keys = [item.externalIdentity, fingerprint, item.sourceId ?? ""]
+      if (keys.some((key) => forgotten.has(key))) return "forgotten"
+      if (
+        seen.has(item.externalIdentity) ||
+        seen.has(fingerprint) ||
+        existing.get(target.mateId, target.scope, projectKey, ...keys)
+      )
+        return "duplicate"
+      seen.add(item.externalIdentity)
+      seen.add(fingerprint)
+      return "ready"
+    })
+  }
+
+  importEntries(
+    target: ImportTarget,
+    platform: MemoryImportSource["platform"],
+    items: readonly MemoryImportItem[],
+    memoryRoot: string,
+  ): string {
+    const revisionId = `mrev_${randomUUID()}`
+    const importedAtMs = this.#now()
+    this.#inTransaction(() => {
+      if (
+        !items.length ||
+        this.reviewImports(target, items).some((state) => state !== "ready")
+      ) {
+        throw new MemoryStoreConflictError(
+          "Memory changed. Preview the import again.",
+        )
+      }
+      this.#database
+        .prepare(`
+        INSERT INTO memory_revisions (id, mate_id, source, created_at_ms)
+        VALUES (?, ?, 'import', ?)
+      `)
+        .run(revisionId, target.mateId, importedAtMs)
+      for (const item of items) {
+        this.#insertEntry(
+          {
+            ...target,
+            title: item.title,
+            kind: item.kind,
+            pinned: item.pinned,
+            body: item.body,
+            origin: "imported",
+            externalIdentity: item.externalIdentity,
+            importSource: {
+              platform,
+              importedAtMs,
+              externalIdentity: item.externalIdentity,
+            },
+          },
+          revisionId,
+        )
+      }
+      this.#enqueueScopeIndex(
+        target.mateId,
+        target.scope,
+        target.projectKey ?? "",
+        importedAtMs,
+      )
+    })
+    this.flushOutbox(target.mateId, memoryRoot)
+    return revisionId
+  }
+
+  undoImport(mateId: string, revisionId: string, memoryRoot: string): number {
+    const count = this.#inTransaction(() => {
+      const items = this.#database
+        .prepare(`
+        SELECT i.entry_id, i.expected_after_revision
+        FROM memory_revision_items i JOIN memory_revisions r ON r.id = i.revision_id
+        WHERE r.id = ? AND r.mate_id = ? AND r.source = 'import' AND i.action = 'create'
+      `)
+        .all(revisionId, mateId) as {
+        entry_id: string
+        expected_after_revision: number
+      }[]
+      if (!items.length) throw new MemoryStoreNotFoundError("Import not found.")
+      for (const item of items) {
+        const row = this.#getEntryRowById(mateId, item.entry_id)
+        if (
+          !row ||
+          row.revision !== item.expected_after_revision ||
+          row.origin !== "imported" ||
+          row.user_modified ||
+          sha256Hex(
+            readFileIfExistsSafe(memoryRoot, row.relative_path)?.bytes ?? "",
+          ) !== row.content_sha256
+        ) {
+          throw new MemoryStoreConflictError(
+            "An imported memory changed. Undo cancelled.",
+          )
+        }
+        this.#ftsDelete(row.rowid, row.title, row.summary, row.body)
+        this.#database
+          .prepare("DELETE FROM memory_entries WHERE id = ?")
+          .run(row.id)
+        this.#enqueueOutbox({
+          mateId,
+          operation: "delete_entry",
+          relativePath: row.relative_path,
+          expectedPriorSha256: row.content_sha256,
+          payloadText: null,
+          payloadSha256: null,
+          nowMs: this.#now(),
+        })
+        if (item === items.at(-1))
+          this.#enqueueScopeIndex(
+            mateId,
+            row.scope,
+            row.project_key,
+            this.#now(),
+          )
+      }
+      // Reversing a create must allow a deliberate reimport, unlike Forget.
+      this.#database
+        .prepare("DELETE FROM memory_revisions WHERE id = ?")
+        .run(revisionId)
+      return items.length
+    })
+    this.flushOutbox(mateId, memoryRoot)
+    return count
+  }
+
+  #insertEntry(
+    input: CreateMemoryEntryInput,
+    batchRevision?: string,
+  ): MemoryEntry {
     requireNonEmpty(input.mateId, "mateId")
     assertMemoryScope(input.scope)
     assertMemoryKind(input.kind)
@@ -447,10 +620,8 @@ export class SqliteMemoryStore {
       `${cleanTitle}\n${cleanBody}`,
     )
 
-    let created!: MemoryEntry
-    this.#inTransaction(() => {
-      const insert = this.#database
-        .prepare(`
+    const insert = this.#database
+      .prepare(`
           INSERT INTO memory_entries (
             id, mate_id, scope, project_key, relative_path,
             kind, title, summary, body, origin, user_modified,
@@ -469,47 +640,48 @@ export class SqliteMemoryStore {
             ?, ?
           )
         `)
-        .run(
-          id,
-          input.mateId,
-          input.scope,
-          projectKey,
-          relativePath,
-          input.kind,
-          cleanTitle,
-          cleanSummary,
-          cleanBody,
-          origin,
-          userModified ? 1 : 0,
-          status,
-          pinned ? 1 : 0,
-          revision,
-          input.importSource === undefined
-            ? null
-            : JSON.stringify(input.importSource),
-          input.sourceThreadId ?? null,
-          input.externalIdentity ?? null,
-          contentFingerprint,
-          contentSha256,
-          "",
-          nowMs,
-          nowMs,
-        )
-
-      this.#ftsInsert(
-        Number(insert.lastInsertRowid),
+      .run(
+        id,
+        input.mateId,
+        input.scope,
+        projectKey,
+        relativePath,
+        input.kind,
         cleanTitle,
         cleanSummary,
         cleanBody,
+        origin,
+        userModified ? 1 : 0,
+        status,
+        pinned ? 1 : 0,
+        revision,
+        input.importSource === undefined
+          ? null
+          : JSON.stringify(input.importSource),
+        input.sourceThreadId ?? null,
+        input.externalIdentity ?? null,
+        contentFingerprint,
+        contentSha256,
+        "",
+        nowMs,
+        nowMs,
       )
 
-      const row = this.#getEntryRowById(input.mateId, id)
-      if (row === undefined) {
-        throw new Error(`Failed to reload created memory entry '${id}'.`)
-      }
-      created = rowToMemoryEntry(row)
+    this.#ftsInsert(
+      Number(insert.lastInsertRowid),
+      cleanTitle,
+      cleanSummary,
+      cleanBody,
+    )
 
-      this.#recordRevision({
+    const row = this.#getEntryRowById(input.mateId, id)
+    if (row === undefined) {
+      throw new Error(`Failed to reload created memory entry '${id}'.`)
+    }
+    const created = rowToMemoryEntry(row)
+
+    this.#recordRevision(
+      {
         mateId: input.mateId,
         source: origin,
         summary: `Created memory '${cleanTitle}'`,
@@ -519,26 +691,22 @@ export class SqliteMemoryStore {
         afterState: created,
         expectedAfterRevision: revision,
         nowMs,
-      })
+      },
+      batchRevision,
+    )
 
-      this.#enqueueOutbox({
-        mateId: input.mateId,
-        operation: "write_entry",
-        relativePath,
-        expectedPriorSha256: null,
-        payloadText: markdown,
-        payloadSha256: contentSha256,
-        nowMs,
-      })
-
-      if (status === "active") {
-        this.#enqueueScopeIndex(input.mateId, input.scope, projectKey, nowMs)
-      }
+    this.#enqueueOutbox({
+      mateId: input.mateId,
+      operation: "write_entry",
+      relativePath,
+      expectedPriorSha256: null,
+      payloadText: markdown,
+      payloadSha256: contentSha256,
+      nowMs,
     })
 
-    const memoryRoot = input.memoryRoot ?? this.#defaultMemoryRoot
-    if (memoryRoot !== undefined) {
-      this.flushOutbox(input.mateId, memoryRoot)
+    if (status === "active" && !batchRevision) {
+      this.#enqueueScopeIndex(input.mateId, input.scope, projectKey, nowMs)
     }
     return created
   }
@@ -1852,15 +2020,17 @@ export class SqliteMemoryStore {
       expectedAfterRevision: number | undefined
       nowMs: number
     }>,
+    batchRevision?: string,
   ): void {
-    const revisionId = `mrev_${randomUUID()}`
+    const revisionId = batchRevision ?? `mrev_${randomUUID()}`
     const itemId = `mrit_${randomUUID()}`
-    this.#database
-      .prepare(`
+    if (batchRevision === undefined)
+      this.#database
+        .prepare(`
         INSERT INTO memory_revisions (id, mate_id, source, summary, created_at_ms)
         VALUES (?, ?, ?, ?, ?)
       `)
-      .run(revisionId, input.mateId, input.source, input.summary, input.nowMs)
+        .run(revisionId, input.mateId, input.source, input.summary, input.nowMs)
     this.#database
       .prepare(`
         INSERT INTO memory_revision_items (

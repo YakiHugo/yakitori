@@ -316,6 +316,65 @@ describe("memory-files", () => {
 })
 
 describe("SqliteMemoryStore", () => {
+  it("keeps an invalid batch off disk and refuses to undo over a hand edit", async () => {
+    const root = await makeTempDir()
+    const memoryRoot = join(root, "memory")
+    const target = { mateId: "mate_test", scope: "global" } as const
+    const first = {
+      kind: "preference",
+      title: "Language",
+      body: "Chinese",
+      pinned: false,
+      externalIdentity: "first",
+    } as const
+    const second = {
+      ...first,
+      title: "Editor",
+      body: "Vim",
+      externalIdentity: "second",
+    }
+    const store = new SqliteMemoryStore(openDb(join(root, "journal.db")), {
+      memoryRoot,
+    })
+    expect(() =>
+      store.importEntries(
+        target,
+        "gemini",
+        [first, { ...second, body: "汉".repeat(1500) }],
+        memoryRoot,
+      ),
+    ).toThrow(MemoryStoreValidationError)
+    expect(store.listEntries(target)).toHaveLength(0)
+    expect(existsSync(memoryRoot)).toBe(false)
+
+    const revision = store.importEntries(
+      target,
+      "gemini",
+      [first, second],
+      memoryRoot,
+    )
+    const editor = store
+      .listEntries(target)
+      .find((entry) => entry.title === "Editor")
+    if (!editor) throw new Error("Missing imported memory")
+    const path = join(memoryRoot, editor.relativePath)
+    const text = readFileSync(path, "utf8")
+    writeFileSync(path, `${text}\nMy edit`)
+    expect(() => store.undoImport(target.mateId, revision, memoryRoot)).toThrow(
+      MemoryStoreConflictError,
+    )
+    expect(store.listEntries(target)).toHaveLength(2)
+    expect(readFileSync(path, "utf8")).toContain("My edit")
+    writeFileSync(path, text)
+    expect(store.undoImport(target.mateId, revision, memoryRoot)).toBe(2)
+    expect(existsSync(path)).toBe(false)
+    expect(store.searchEntries({ ...target, query: "Chinese" })).toHaveLength(0)
+    expect(store.reviewImports(target, [first, second])).toEqual([
+      "ready",
+      "ready",
+    ])
+  })
+
   it("persists across real SQLite reopen without touching PRAGMA user_version", async () => {
     const root = await makeTempDir()
     const dbPath = join(root, "memory.sqlite")
