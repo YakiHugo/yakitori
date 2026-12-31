@@ -13,13 +13,17 @@ import {
 } from "../core/sqlite-memory-store.ts"
 import { memoryKinds } from "../protocol/memory.ts"
 import type { MemoryImportParams } from "../protocol/rpc-memory.ts"
+import { readCodexMemoryFile } from "./codex-memory-files.ts"
 import {
   memoryTransferBytes,
   memoryTransferLimit,
   sensitiveMemory,
 } from "../shared/memory-transfer.ts"
 
-function parsePackage({ text, scope }: MemoryImportParams): MemoryImportItem[] {
+function parsePackage({
+  text,
+  scope,
+}: Exclude<MemoryImportParams, { platform: "codex" }>): MemoryImportItem[] {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -75,22 +79,29 @@ function parsePackage({ text, scope }: MemoryImportParams): MemoryImportItem[] {
   })
 }
 
-export function parseMemoryImport(
+export async function parseMemoryImport(
   params: MemoryImportParams,
-): MemoryImportItem[] {
-  if (Buffer.byteLength(params.text) > memoryTransferBytes)
+): Promise<MemoryImportItem[]> {
+  const text =
+    params.platform === "codex"
+      ? await readCodexMemoryFile(params.layout, params.file)
+      : params.text
+  if (Buffer.byteLength(text) > memoryTransferBytes)
     throw new MemoryStoreValidationError(
       "Memory import is too large. Split it into smaller batches.",
     )
   if (params.platform === "yakitori") return parsePackage(params)
-  if (/^\s*[{[]/.test(params.text) || /-----BEGIN .*PRIVATE KEY/.test(params.text))
-    throw new MemoryStoreValidationError("Paste only a list of memories without credentials.")
-  const lines = sanitizeMemoryText(params.text)
+  if (/^\s*[{[]/.test(text) || /-----BEGIN .*PRIVATE KEY/.test(text))
+    throw new MemoryStoreValidationError(
+      "Paste only a list of memories without credentials.",
+    )
+  const lines = sanitizeMemoryText(text)
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
   const bullet = /^(?:[-*+•]|\d+[.)])\s+/
-  const list = lines.some((line) => bullet.test(line))
+  const list =
+    params.platform !== "codex" && lines.some((line) => bullet.test(line))
   const notes = lines.filter((line) =>
     list ? bullet.test(line) : !/^(?:#|```)/.test(line),
   )
@@ -109,9 +120,9 @@ export function parseMemoryImport(
       title,
       body,
       pinned: false,
-      kind: "preference",
+      kind: params.platform === "codex" ? "reference" : "preference",
       externalIdentity: sha256Hex(
-        `${params.platform}\0${computeMemoryFingerprint(note)}`,
+        `${params.platform === "codex" ? `codex:${params.layout}/${params.file}` : params.platform}\0${computeMemoryFingerprint(note)}`,
       ),
     }
   })

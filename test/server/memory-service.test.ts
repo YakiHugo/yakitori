@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseMemoryEntryFile } from "../../src/core/memory-files.ts"
 import type {
   MemoryEntryMutationResponse,
@@ -161,6 +161,82 @@ describe("user-only [memory] configuration", () => {
 })
 
 describe("MemoryService RPC & runtime port", () => {
+  it("rechecks the selected Codex source and local revision before crossing the file boundary", async () => {
+    const rootDir = await makeTempDir()
+    const home = join(rootDir, "codex")
+    const root = join(home, "memories_v2")
+    await mkdir(join(root, "extensions", "ad_hoc"), { recursive: true })
+    vi.stubEnv("CODEX_HOME", home)
+    closeables.push(() => {
+      vi.unstubAllEnvs()
+    })
+    const app = await createYakitoriApplication({
+      rootDir,
+      workspace: rootDir,
+      provider: "faux",
+      mcp: false,
+      skills: false,
+    })
+    closeables.push(() => app.close())
+    const { processor, dispose } = app.createMessageProcessor()
+    closeables.push(dispose)
+    const rpc = createRpcClient(processor)
+    closeables.push(() => rpc.close())
+    await rpc.initialize()
+    const params = {
+      platform: "codex",
+      scope: "global",
+      layout: "memories_v2",
+      file: "memory_summary.md",
+    }
+    const summary = join(root, params.file)
+    await writeFile(summary, "- Use pnpm")
+    const preview = () =>
+      rpc.call<MemoryRpcResponses["memory/import/preview"]>(
+        "memory/import/preview",
+        params,
+      )
+    const stale = await preview()
+    await writeFile(summary, "- Prefer npm")
+    await expect(
+      rpc.call("memory/import/commit", {
+        ...params,
+        selected: [stale.items[0]?.key],
+      }),
+    ).rejects.toMatchObject({ code: -32009 })
+    await rpc.call("memory/import/commit", {
+      ...params,
+      selected: [(await preview()).items[0]?.key],
+    })
+    const { entries } = await rpc.call<MemoryListResponse>("memory/list")
+    const entry = entries[0]
+    if (!entry) throw new Error("No imported entry")
+    expect(entry.importSource?.platform).toBe("codex")
+    const { directories } =
+      await rpc.call<MemoryRpcResponses["memory/codex/list"]>(
+        "memory/codex/list",
+      )
+    const request = {
+      layout: params.layout,
+      root: directories[0]?.root,
+      scope: params.scope,
+      selected: [{ id: entry.id, revision: entry.revision }],
+    }
+    await expect(
+      rpc.call("memory/codex/export", { ...request, root: home }),
+    ).rejects.toMatchObject({ code: -32009 })
+    const { path } = await rpc.call<{ path: string }>(
+      "memory/codex/export",
+      request,
+    )
+    expect(await readFile(path, "utf8")).toContain("Prefer npm")
+    await rpc.call("memory/update", { id: entry.id, body: "Changed" })
+    await expect(
+      rpc.call("memory/codex/export", request),
+    ).rejects.toMatchObject({ code: -32009 })
+    expect(await readFile(summary, "utf8")).toBe("- Prefer npm")
+  })
+
   it("binds imports to reviewed content and scope and preserves edits and forget decisions", async () => {
     const rootDir = await makeTempDir()
     const workspace = join(rootDir, "workspace")
