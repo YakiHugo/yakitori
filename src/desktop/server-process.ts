@@ -20,7 +20,7 @@ export type ServerProcess = {
   forceStop(): Promise<void>
 }
 
-export type SpawnServerProcessInput = {
+type SpawnServerProcessInput = {
   readonly onActivity?: (activity: DesktopActivity) => void
   readonly desktopBrowser?: DesktopBrowser
   readonly command: string

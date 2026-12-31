@@ -135,7 +135,7 @@ function contentProjection(
 
 // Fixed code runs only in the target's isolated world, never from model input.
 // Both leaf controls and each iframe owner need the same shadow/occlusion test.
-export const browserPointerGeometry = `function(scroll, point) {
+const browserPointerGeometry = `function(scroll, point) {
   if (!(this instanceof Element) || !this.isConnected || this.ownerDocument !== document || Element.prototype.matches.call(this, ':disabled')) return {ok:false};
   if (scroll) Element.prototype.scrollIntoView.call(this, {block:'center',inline:'center',behavior:'instant'});
   const doc=this.ownerDocument, root=this.getRootNode();

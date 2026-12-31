@@ -134,7 +134,7 @@ async function validateApp(
     await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath])
 }
 
-export async function runDesktopUpdateInstaller(
+async function runDesktopUpdateInstaller(
   configPath: string,
 ): Promise<void> {
   if (!isAbsolute(configPath))
