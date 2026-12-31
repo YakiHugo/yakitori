@@ -13,7 +13,7 @@ import {
   uploadIdFromAttachment,
 } from "../protocol/attachment-upload.ts"
 import { inputRecoveryMemory } from "./input-recovery-memory.ts"
-import { rolloutAssetUrl } from "./rollout-asset-url.ts"
+import { rolloutAssetUrl } from "../protocol/asset-url.ts"
 import { translate } from "./i18n/use-translation.ts"
 import { sampleVideo } from "./video-frames.ts"
 
