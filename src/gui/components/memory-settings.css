@@ -15,9 +15,132 @@
 
 .memory-header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex: none;
+}
+
+.memory-transfer {
+  margin: auto;
+  width: min(570px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 20px 80px #0003;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 20px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.memory-transfer::backdrop {
+  background: #1518204a;
+}
+.memory-transfer[open] {
+  display: grid;
+  gap: 14px;
+}
+.memory-transfer h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.memory-transfer :is(header, footer),
+.memory-transfer-options,
+.memory-transfer-prompt,
+.memory-transfer-count,
+.memory-transfer-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.memory-transfer-options {
+  flex-wrap: wrap;
+}
+.memory-transfer-options select {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 6px 8px;
+}
+.memory-transfer-mode {
+  background: var(--muted);
+  padding: 3px;
+  border-radius: 10px;
+}
+.memory-transfer-mode button {
+  padding: 5px 14px;
+  border-radius: 7px;
+}
+.memory-transfer-mode [aria-pressed="true"] {
+  background: var(--background);
+  box-shadow: 0 1px 3px #0002;
+  font-weight: 550;
+}
+.memory-transfer-prompt {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--muted);
+}
+.memory-transfer p,
+.memory-transfer-count button,
+.memory-transfer :where(footer) span {
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.memory-transfer-list {
+  max-height: min(36vh, 340px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.memory-transfer-list label,
+.memory-transfer-list p {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 12px;
+}
+.memory-transfer-list label + label {
+  border-top: 1px solid var(--border);
+}
+.memory-transfer-list label:has(:enabled):hover {
+  background: var(--muted);
+}
+.memory-transfer-list label > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.memory-transfer-list :is(small, span span) {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.memory-transfer-list label:has(:disabled) {
+  color: var(--muted-foreground);
+}
+.memory-transfer-list input {
+  accent-color: light-dark(#106945, #78dbb3);
+}
+.memory-transfer-list span span,
+.memory-transfer pre {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.memory-transfer pre {
+  overflow-wrap: anywhere;
+  padding: 10px;
+  max-height: 200px;
+  overflow: auto;
+}
+.memory-transfer footer {
+  justify-content: flex-end;
+}
+.memory-transfer :where(footer) span {
+  margin-right: auto;
 }
 
 .memory-spin {
