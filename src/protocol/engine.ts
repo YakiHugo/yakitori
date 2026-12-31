@@ -222,7 +222,8 @@ export type EngineEvent =
       type: "permission.resolved"
       requestId: string
       turnId?: string
-      optionId: string
+      // A withdrawn request has no selection. ACP option IDs are opaque.
+      optionId?: string
     }>
 
 export type EngineSendResult =

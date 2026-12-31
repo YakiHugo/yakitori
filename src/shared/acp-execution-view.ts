@@ -643,24 +643,35 @@ function createObservedProjection(replay = false) {
       dirty.add(location.turn)
     }
   }
-  const resolvePermission = (id: string, behavior?: string) => {
+  const resolvePermission = (
+    id: string,
+    resolution?: Extract<EngineEvent, { type: "permission.resolved" }>,
+  ) => {
     permissions.delete(id)
     const location = permissionEntries.get(id)
     if (location === undefined) return
     // A turn may finish before the chosen option is observed.
-    if (behavior !== undefined) permissionEntries.delete(id)
+    if (resolution) permissionEntries.delete(id)
+    const withdrawn = resolution && resolution.optionId === undefined
     const behaviorLabel = location.options.find(
-      (option) => option.id === behavior,
+      (option) => option.id === resolution?.optionId,
     )?.label
     dirty.add(location.turn)
     const entry = location.turn.entries[location.index]
-    if (entry?.kind === "permission")
-      location.turn.entries[location.index] = {
-        ...entry,
-        state: "resolved",
-        ...(behavior === undefined ? {} : { behavior }),
-        ...(behaviorLabel === undefined ? {} : { behaviorLabel }),
+    if (entry?.kind !== "permission") return
+    location.turn.entries[location.index] = {
+      ...entry,
+      state: "resolved",
+      ...(resolution && { behavior: resolution.optionId ?? "aborted" }),
+      ...(behaviorLabel === undefined ? {} : { behaviorLabel }),
+    }
+    if (withdrawn) {
+      const tool = tools.get(entry.toolCallId.slice("acp:".length))
+      if (tool?.turn === location.turn && tool.entry.state === "requested") {
+        tool.entry = settleTool(tool.entry, "interrupted")
+        tool.turn.entries[tool.index] = tool.entry
       }
+    }
   }
   const settleTurnTools = (turn: Turn, state: "failed" | "interrupted") => {
     for (const [index, entry] of turn.entries.entries()) {
@@ -681,7 +692,7 @@ function createObservedProjection(replay = false) {
       const formerText = previousRawText
       previousRawText = undefined
       if (event.type === "permission.resolved") {
-        resolvePermission(event.requestId, event.optionId)
+        resolvePermission(event.requestId, event)
         continue
       }
       if (event.type === "observation.ended") {

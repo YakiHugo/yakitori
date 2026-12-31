@@ -9,7 +9,7 @@ import { initializeAppStateDatabase } from "../../src/server/session-state-impor
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { formatInputContext } from "../../src/shared/input-context.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -1064,6 +1064,62 @@ describe("external app session persistence", () => {
     await expect(service.close()).rejects.toThrow("Shutdown failed")
     expect(() => service.list()).toThrow("closed")
     await service.close()
+  })
+
+  it("withdraws an ACP approval while the engine is still finishing cancellation", async () => {
+    const database = await databasePath()
+    const cwd = dirname(database)
+    const gate = join(cwd, "finish-cancel")
+    const service = createExternalSessionService({
+      database,
+      engine: createAcpEngine({
+        id: "fixture",
+        command: process.execPath,
+        args: [
+          fileURLToPath(new URL("../fixtures/acp/agent.mjs", import.meta.url)),
+        ],
+        env: { ACP_CANCEL_GATE: gate },
+      }),
+    })
+    try {
+      const { id } = await service.create({ cwd })
+      const turn = await service.send(id, {
+        requestId: "request",
+        text: "cancel-permission",
+      })
+      if (turn.status !== "accepted") throw new Error("Turn not accepted")
+      await expect
+        .poll(() => service.summary(id).activity?.status)
+        .toBe("waiting_approval")
+      await service.cancel(id, turn.turnId)
+      expect(service.summary(id).activity).toEqual({
+        status: "running",
+        activeTurnId: turn.turnId,
+        pendingApprovalCount: 0,
+      })
+      const snapshot = service.read(id)
+      if (!snapshot) throw new Error("Missing session")
+      const view = projectEngineSession({
+        ...snapshot,
+        session: { ...snapshot.session, cwd, engineId: "fixture" },
+      })
+      expect(view.permissions).toEqual([])
+      expect(view.executionView.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "tool", state: "interrupted" }),
+          expect.objectContaining({
+            kind: "permission",
+            state: "resolved",
+            behavior: "aborted",
+          }),
+        ]),
+      )
+      await writeFile(gate, "")
+      await expect.poll(() => service.summary(id).activity?.status).toBe("idle")
+    } finally {
+      await writeFile(gate, "")
+      await service.close()
+    }
   })
 
   it("does not reconnect or admit a pending send once service shutdown starts", async () => {
