@@ -1104,6 +1104,16 @@ describe("external app session persistence", () => {
         session: { ...snapshot.session, cwd, engineId: "fixture" },
       })
       expect(view.permissions).toEqual([])
+      expect(view.executionView.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "tool", state: "interrupted" }),
+          expect.objectContaining({
+            kind: "permission",
+            state: "resolved",
+            behavior: "aborted",
+          }),
+        ]),
+      )
       await writeFile(gate, "")
       await expect.poll(() => service.summary(id).activity?.status).toBe("idle")
     } finally {
