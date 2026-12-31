@@ -14,6 +14,7 @@ import {
   readWorkspaceGitDiff,
   readWorkspaceGitStatus,
   readWorkspaceHtmlFile,
+  readWorkspaceNotebook,
   readWorkspaceOfficeFile,
   WorkspaceError,
   writeWorkspaceFile,
@@ -100,6 +101,9 @@ export const workspaceRpcMethods: readonly RpcMethodDefinition[] = [
       ...(params.limit === undefined ? {} : { limit: params.limit }),
     })
   }),
+  method("workspace/readNotebook", (params) =>
+    readWorkspaceNotebook({ cwd: params.cwd, path: path(params) }),
+  ),
   method("workspace/readHtml", (params) =>
     readWorkspaceHtmlFile({ cwd: params.cwd, path: path(params) }),
   ),

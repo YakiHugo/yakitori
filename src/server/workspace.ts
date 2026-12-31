@@ -52,7 +52,7 @@ const MAX_FILE_LINES = 1_000
 const MAX_FILE_BYTES = 256 * 1024
 // A 16 MiB file expands to ~21 MiB in base64, with further copies during JSON
 // serialization. Bound each preview to keep a single RPC from exhausting memory.
-// HTML and compressed Office input share this bound. Office also limits expanded XML.
+// HTML, notebook and compressed Office input share this bound. Office also limits expanded XML.
 const MAX_PREVIEW_INPUT_BYTES = 16 * 1024 * 1024
 const MAX_GIT_BYTES = 1024 * 1024
 // Complete editor documents share the tool writer's memory safety boundary.
@@ -184,6 +184,23 @@ export async function readWorkspaceFile(input: {
     truncated: hasMore || shortened,
     binary: false,
   }
+}
+
+export async function readWorkspaceNotebook(input: {
+  cwd: string
+  path: string
+}): Promise<Readonly<{ content: string }>> {
+  const cwd = await workspaceRoot(input.cwd)
+  const target = await workspacePath(cwd, input.path)
+  if (!/\.ipynb$/i.test(input.path) || !/\.ipynb$/i.test(target))
+    throw new WorkspaceError(
+      "Only Jupyter notebooks can be previewed as notebooks.",
+    )
+  return withWorkspaceFileSnapshot(input, cwd, target, "notebook", (bytes) => {
+    if (bytes.includes(0) || !isUtf8(bytes))
+      throw new WorkspaceError("Notebook preview requires a UTF-8 text file.")
+    return { content: bytes.toString("utf8") }
+  })
 }
 
 export async function readWorkspaceHtmlFile(input: {
@@ -362,7 +379,7 @@ async function withWorkspaceFileSnapshot<T>(
   input: { cwd: string; path: string },
   cwd: string,
   target: string,
-  kind: "html" | "office" | "edit",
+  kind: "notebook" | "html" | "office" | "edit",
   read: (bytes: Buffer) => T | Promise<T>,
   maxBytes = kind === "edit" ? MAX_EDIT_FILE_BYTES : MAX_PREVIEW_INPUT_BYTES,
 ): Promise<T> {
@@ -388,7 +405,7 @@ async function withWorkspaceFileSnapshot<T>(
       throw new WorkspaceError(
         kind === "edit"
           ? `File exceeds the ${maxBytes}-byte editor safety limit.`
-          : `${kind === "html" ? "HTML" : "Office"} file exceeds the 16 MiB input safety limit.`,
+          : `${kind === "html" ? "HTML" : kind === "office" ? "Office" : "Notebook"} file exceeds the 16 MiB input safety limit.`,
       )
     // The extra byte detects growth without allocating an unbounded document.
     const buffer = Buffer.alloc(before.size + 1)
