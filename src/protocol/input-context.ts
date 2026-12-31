@@ -57,7 +57,7 @@ export function isContextSource(value: unknown): value is ContextSource {
   )
 }
 
-export function isContextExcerpt(value: unknown): value is ContextExcerpt {
+function isContextExcerpt(value: unknown): value is ContextExcerpt {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return false
   const entry = value as Record<string, unknown>
