@@ -1,8 +1,5 @@
 import { listSessions, searchSessions } from "./session-workbench.ts"
-import {
-  inputContentAttachments,
-  replaceInputAttachments,
-} from "../core/user-input.ts"
+import { replaceInputAttachments } from "../core/user-input.ts"
 import {
   createRequestId,
   type InputContent,
@@ -449,7 +446,7 @@ export function createThreadServerHandlers(
             )
               throw invalidInput("Edited input must be a user message.")
             const sourceContent = modelUserInputContent(sourceInput.item.item)
-            const sourceAttachments = inputContentAttachments(sourceContent)
+            const sourceAttachments = sourceContent.attachments
             editedContent = {
               ...request.content,
               ...(request.content.references === undefined &&
@@ -457,7 +454,7 @@ export function createThreadServerHandlers(
                 ? { references: sourceContent.references }
                 : {}),
             }
-            for (const attachment of inputContentAttachments(editedContent)) {
+            for (const attachment of editedContent.attachments) {
               if (
                 !sourceAttachments.some(
                   (original) =>
@@ -495,7 +492,7 @@ export function createThreadServerHandlers(
             await ensureEventPump(reverted.thread)
             if (editedContent !== undefined) {
               const submissionId = createRequestId()
-              const attachments = inputContentAttachments(editedContent)
+              const attachments = editedContent.attachments
               const copied =
                 attachments.length === 0
                   ? undefined

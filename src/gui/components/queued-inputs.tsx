@@ -1,10 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, Pencil, Play, X } from "lucide-react"
 import { useId, useRef, useState } from "react"
 import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
-import {
-  inputContentAttachments,
-  inputContentText,
-} from "../../protocol/user-input.ts"
+import { inputContentText } from "../../protocol/user-input.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { textInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
@@ -105,7 +102,7 @@ export function QueuedInputsView({
 
   const preview = (content: InputContent) => {
     const text = inputContentText(content)
-    const count = inputContentAttachments(content).length
+    const count = content.attachments.length
     if (!count) return text || t("Attachment")
     const attachments =
       count === 1 ? t("1 attachment") : t("{0} attachments", count)

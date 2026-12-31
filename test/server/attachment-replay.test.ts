@@ -2,7 +2,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { inputContentAttachments } from "../../src/core/user-input.ts"
 import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import {
   createYakitoriApplication,
@@ -131,7 +130,7 @@ describe("attachment admission reconciliation", () => {
         ok: false,
         error: { code: "conflict" },
       })
-      const [accepted] = inputContentAttachments(submitted.value.content)
+      const [accepted] = submitted.value.content.attachments
       if (accepted === undefined) throw new Error("Missing accepted media")
       expect(await app.rolloutAssets.read(accepted.file)).toEqual(png)
       expect(await app.rolloutAssets.read(replacement.file)).toEqual(changed)

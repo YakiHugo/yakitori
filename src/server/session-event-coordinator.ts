@@ -13,10 +13,7 @@ import type {
   TurnInput,
   TurnInputSubmission,
 } from "../core/session-io.ts"
-import {
-  inputContentAttachments,
-  replaceInputAttachments,
-} from "../core/user-input.ts"
+import { replaceInputAttachments } from "../core/user-input.ts"
 import { AttachmentConflictError } from "../core/rollout-assets.ts"
 import { attachmentFiles } from "../protocol/asset-types.ts"
 import type { InputContent } from "../kernel/index.ts"
@@ -611,7 +608,7 @@ export function createSessionEventCoordinator(
     requestId: string,
     content: InputContent,
   ): Promise<PromotedContent> => {
-    const attachments = inputContentAttachments(content)
+    const attachments = content.attachments
     if (
       attachments.length === 0 ||
       attachments.every((attachment) => "url" in attachment.file)
@@ -743,7 +740,7 @@ export function createSessionEventCoordinator(
     requestId: string,
     content: InputContent,
   ): Promise<void> {
-    if (inputContentAttachments(content).length === 0) return
+    if (content.attachments.length === 0) return
     const key = `${sessionId}\0${requestId}`
     pendingSteerDrafts.set(key, [
       ...(pendingSteerDrafts.get(key) ?? []),
@@ -817,8 +814,7 @@ export function createSessionEventCoordinator(
             content,
           })
         }
-        const hasAttachments =
-          inputContentAttachments(request.content).length !== 0
+        const hasAttachments = request.content.attachments.length !== 0
         if (hasAttachments)
           pendingInitialDrafts.set(draftKey, [
             ...(pendingInitialDrafts.get(draftKey) ?? []),

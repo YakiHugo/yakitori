@@ -2,11 +2,7 @@ import { BookOpen, Server } from "lucide-react"
 import { useMemo } from "react"
 import { resolveDraftControls } from "../../protocol/acp-config.ts"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
-import {
-  inputContent,
-  inputContentAttachments,
-  inputContentText,
-} from "../../protocol/user-input.ts"
+import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
@@ -326,7 +322,7 @@ export function EngineConversation({
         )
           return
         const submittedText = inputContentText(submittedParts)
-        const submittedImages = inputContentAttachments(submittedParts)
+        const submittedImages = submittedParts.attachments
         if (submittedImages.length === 0 && excerpts.length === 0) {
           if (submittedText === "/mcp") {
             useUiOverlayStore.getState().openCommandPanel("mcp", sessionId)

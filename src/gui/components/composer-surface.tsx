@@ -24,10 +24,7 @@ import { assetSourceKey } from "../../protocol/asset-types.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { ModelRoutePreview } from "../../protocol/model-routing.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
-import {
-  inputContentAttachments,
-  inputContentText,
-} from "../../protocol/user-input.ts"
+import { inputContentText } from "../../protocol/user-input.ts"
 import {
   appendAttachmentFiles,
   appendPickedAttachments,
@@ -257,7 +254,7 @@ export function ComposerSurface({
           ? t("Describe what you want to work on")
           : t("Ask anything")
   const draft = promptPartsText(parts)
-  const attachments = inputContentAttachments(parts)
+  const attachments = parts.attachments
   const composerScopeId = composerScopeKey(apiBase, editorKey ?? sessionId)
   const editorRef = useRef<PromptEditorHandle | null>(null)
   const importTail = useRef(Promise.resolve())
@@ -313,12 +310,9 @@ export function ComposerSurface({
           assetSourceKey(attachment.file),
         ),
       ])
-      const unused = inputContentAttachments(
-        inputAttachmentOwnership.resolveDraft(
-          currentOwner.current.apiBase,
-          previous,
-        ),
-      ).filter(
+      const unused = inputAttachmentOwnership
+        .resolveDraft(currentOwner.current.apiBase, previous)
+        .attachments.filter(
         (image) =>
           !("url" in image.file) &&
           image.file.path.startsWith("attachments/staging/") &&

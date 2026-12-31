@@ -9,10 +9,7 @@ import type { RolloutAssets } from "../core/rollout-assets.ts"
 import { sessionCacheExpiry } from "../core/session-cache-expiry.ts"
 import { advanceThreadStatus } from "../core/thread-status.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
-import {
-  inputContentAttachments,
-  inputContentText,
-} from "../core/user-input.ts"
+import { inputContentText } from "../core/user-input.ts"
 import type { InputContent, TokenUsage } from "../kernel/index.ts"
 import type { SessionPresentation } from "../protocol/sidebar.ts"
 import type { ApiSessionDetail, ApiSessionSummary } from "./protocol.ts"
@@ -251,7 +248,7 @@ export function requestAttachmentOwners(
 ): readonly string[] {
   return [
     ...new Set(
-      inputContentAttachments(content).flatMap((attachment) => {
+      content.attachments.flatMap((attachment) => {
         if ("url" in attachment.file) return []
         const match = /^attachments\/requests\/([^/]+)\//.exec(
           attachment.file.path,
