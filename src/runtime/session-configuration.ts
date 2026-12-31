@@ -160,7 +160,7 @@ export class SessionConfiguration {
         ...snapshot.baseInstructions,
         provenance: { ...snapshot.baseInstructions.provenance },
       },
-      enabledTools: restoreCollaborationTools(snapshot),
+      enabledTools: restoreDefaultTools(snapshot),
       executionPolicyDefaults,
     })
   }
@@ -240,6 +240,95 @@ export class SessionConfiguration {
       ...(modelCapacity === undefined ? {} : { modelCapacity }),
     }
   }
+}
+
+const MEMORY_TOOL_NAMES = [
+  "memory_search",
+  "memory_read",
+  "memory_remember",
+  "memory_forget",
+] as const
+
+function restoreDefaultTools(
+  snapshot: SessionConfigurationSnapshot,
+): string[] {
+  const upgradedMemory = restoreMemoryTools(snapshot)
+  if (upgradedMemory !== undefined) return upgradedMemory
+  return restoreCollaborationTools(snapshot)
+}
+
+function restoreMemoryTools(
+  snapshot: SessionConfigurationSnapshot,
+): string[] | undefined {
+  const enabledTools = [...snapshot.enabledTools]
+  if (MEMORY_TOOL_NAMES.some((name) => enabledTools.includes(name))) {
+    return undefined
+  }
+  const baseTools = [
+    "read_file",
+    "view_image",
+    "read_document",
+    "grep",
+    "glob",
+    "edit_file",
+    "write_file",
+    "apply_patch",
+    "exec_command",
+    "write_stdin",
+    "web_fetch",
+    "web_search",
+    "request_user_input_async",
+  ]
+  const multiAgentTools = [
+    "spawn_agent",
+    "send_message",
+    "followup_task",
+    "wait_agent",
+    "interrupt_agent",
+    "list_agents",
+  ]
+  const threadCollaborationTools = [
+    "list_models",
+    "create_thread",
+    "list_threads",
+    "read_thread",
+    "send_message_to_thread",
+    "wait_threads",
+  ]
+  const browserTools = ["browser_inspect", "browser_act", "browser_wait"]
+  const sideRuntime = [
+    ...baseTools,
+    "skill",
+    "run_script",
+    "create_visualization",
+  ]
+  const sideApplication = [...sideRuntime, "configure_model_sources"]
+  const mainRuntime = [
+    ...sideRuntime,
+    ...multiAgentTools,
+    ...threadCollaborationTools,
+  ]
+  const mainApplication = [...mainRuntime, "configure_model_sources"]
+  const superAgentApplication = mainApplication.filter(
+    (name) =>
+      name !== "request_user_input_async" && name !== "create_visualization",
+  )
+  const preMemoryDefaults = [
+    sideRuntime,
+    sideApplication,
+    [...sideApplication, ...browserTools],
+    mainRuntime,
+    mainApplication,
+    [...mainApplication, ...browserTools],
+    superAgentApplication,
+    [...superAgentApplication, ...browserTools],
+  ]
+  const matches = (defaults: string[]) =>
+    enabledTools.length === defaults.length &&
+    defaults.every((name) => enabledTools.includes(name))
+  return preMemoryDefaults.some(matches)
+    ? [...enabledTools, ...MEMORY_TOOL_NAMES]
+    : undefined
 }
 
 function restoreCollaborationTools(

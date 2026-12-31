@@ -6,6 +6,7 @@ export type SettingsSection =
   | "general"
   | "voice"
   | "runtime"
+  | "memory"
   | "computer"
   | "engines"
   | "notifications"

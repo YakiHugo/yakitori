@@ -74,6 +74,7 @@ import { Automations } from "./automations.ts"
 import { createYakitoriHttpServer } from "./http.ts"
 import { InputQueue } from "./input-queue.ts"
 import { createMcpService, McpServiceError } from "./mcp-service.ts"
+import { MemoryService } from "./memory-service.ts"
 import {
   consoleOperationalFailureReporter,
   reportOperationalFailure,
@@ -145,6 +146,7 @@ export type YakitoriApplication = {
   readonly instanceId: string
   setRuntimeLockMode(mode: RuntimeLockMode): Promise<void>
   readonly goals: SessionGoalService
+  readonly memory: MemoryService
   readonly handlers: ServerHandlers
   readonly weixin: WeixinService
   readonly mateKernel: MateKernel
@@ -592,6 +594,18 @@ export async function createYakitoriApplication(
     )
       computerControl.disconnect()
     const activeMate = await resolveMate(mateKernel, activeMateId)
+    const memoryService = new MemoryService({
+      database,
+      rootDir,
+      projectStore,
+      userConfig,
+      getActiveMateId: () => activeMate.id,
+      broadcastNotification,
+      ...(options.memory?.isEphemeralPath === undefined
+        ? {}
+        : { isEphemeralPath: options.memory.isEphemeralPath }),
+    })
+    memoryService.recoverPendingOutbox()
     const sessionDefaults: SessionCreateDefaults = {
       workingDirectory: workspace,
       mateId: activeMate.id,
@@ -773,6 +787,7 @@ export async function createYakitoriApplication(
       mcpCatalog,
       sessionConfigurationPublishers,
       sessionTitle,
+      memoryService,
       resolveSessionCapabilityPolicy: (sessionId) =>
         resolveWeixinCapabilityPolicy?.(sessionId),
     })
@@ -849,7 +864,11 @@ export async function createYakitoriApplication(
         const descendants =
           await agentGraphStore.listThreadSpawnDescendants(threadId)
         await agentRuntime.discardThread(threadId)
-        for (const id of descendants) goalRuntime.clear(id)
+        for (const id of descendants) {
+          goalRuntime.clear(id)
+          memoryService.onThreadDiscarded(id)
+        }
+        memoryService.onThreadDiscarded(threadId)
       },
       store: threadStore,
       inputQueue: new InputQueue(database),
@@ -1118,6 +1137,7 @@ export async function createYakitoriApplication(
           : Promise.resolve()
       },
       goals: sessionGoals,
+      memory: memoryService,
       handlers,
       weixin,
       mateKernel,
@@ -1141,6 +1161,7 @@ export async function createYakitoriApplication(
         const processor = new MessageProcessor({
           engines: engineRegistry,
           mcp,
+          memory: memoryService,
           interactions,
           eventHub,
           goals: sessionGoals,
@@ -1182,6 +1203,7 @@ export async function createYakitoriApplication(
         return createYakitoriHttpServer({
           engines: engineRegistry,
           mcp,
+          memory: memoryService,
           interactions,
           eventHub,
           goals: sessionGoals,

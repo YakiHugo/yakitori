@@ -148,6 +148,9 @@ export const zhCNTranscript = {
     "该 MCP 服务已将此工具标记为可能具有破坏性。",
   "Calls an MCP tool that may change external state.":
     "调用可能更改外部状态的 MCP 工具。",
+  "Memory change": "记忆变更",
+  "Creates or forgets persistent Mate memory entries.":
+    "创建或遗忘持久化的 Mate 记忆条目。",
   "Permission · {0}": "权限请求 · {0}",
   "Preview unavailable": "预览不可用",
   "Provider refusal": "服务商拒绝",

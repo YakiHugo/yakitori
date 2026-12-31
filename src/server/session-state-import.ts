@@ -22,6 +22,7 @@ import {
 } from "../kernel/sqlite.ts"
 import { initializeAgentGraphTables } from "../core/sqlite-agent-graph-store.ts"
 import { initializeGoalTables } from "../core/sqlite-goal-store.ts"
+import { initializeMemoryTables } from "../core/sqlite-memory-store.ts"
 import { initializeMateTables } from "../mates/sqlite-mate-store.ts"
 import { initializeExternalSessionTables } from "./external-session-schema.ts"
 import {
@@ -50,6 +51,7 @@ export function initializeAppStateDatabase(
     initializeProjectTables(database)
     initializeAgentGraphTables(database)
     initializeGoalTables(database)
+    initializeMemoryTables(database)
     initializeInputQueueTables(database)
 
     importLegacyAppStateOnce(database, paths)

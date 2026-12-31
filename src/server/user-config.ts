@@ -17,6 +17,7 @@ import {
   webSearchProviders,
   xSearchModels,
 } from "../protocol/configuration.ts"
+import type { MemoryConfiguration } from "../protocol/memory.ts"
 import { isUsageSourceId } from "../protocol/usage.ts"
 import {
   defaultPreferences,
@@ -148,6 +149,7 @@ export type ThreadDefaultsConfiguration = Readonly<
 
 export type UserConfiguration = Readonly<{
   preferences?: Preferences
+  memory?: MemoryConfiguration
   agents?: AgentConfiguration
   plugins?: NonNullable<ApplicationConfiguration["plugins"]>
   usage?: NonNullable<ApplicationConfiguration["usage"]>
@@ -881,6 +883,11 @@ async function readProjectLayer(
       "Preferences must be configured in the user configuration.",
       { path, keyPath: "preferences" },
     )
+  if (value.memory !== undefined)
+    throw new ConfigurationError(
+      "Memory must be configured in the user configuration.",
+      { path, keyPath: "memory" },
+    )
   if (isTomlTable(value.hooks) && value.hooks.state !== undefined)
     throw new ConfigurationError(
       "Hook state must be configured in the user configuration.",
@@ -1021,6 +1028,7 @@ async function configurationFromConfig(
   layeredHooks?: HookConfiguration,
 ): Promise<UserConfiguration> {
   const agents = agentsFromConfig(value.agents)
+  const memory = memoryFromConfig(value.memory)
   const plugins = pluginsFromConfig(value.plugins)
   const preferences = preferencesFromConfig(value.preferences)
   const engines = enginesFromConfig(value.engines)
@@ -1077,6 +1085,7 @@ async function configurationFromConfig(
   return {
     ...instructionConfiguration,
     ...(preferences === undefined ? {} : { preferences }),
+    ...(memory === undefined ? {} : { memory }),
     ...(usage === undefined ? {} : { usage }),
     ...(engines === undefined ? {} : { engines }),
     ...(threadDefaults === undefined ? {} : { threadDefaults }),
@@ -1435,6 +1444,32 @@ function agentsFromConfig(
     )
   }
   return exposeModelOverrides === undefined ? {} : { exposeModelOverrides }
+}
+
+function memoryFromConfig(
+  value: TomlValue | undefined,
+): MemoryConfiguration | undefined {
+  if (value === undefined) return undefined
+  if (!isTomlTable(value)) {
+    throw new ConfigurationError("memory must be a table.", {
+      keyPath: "memory",
+    })
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== "enabled") {
+      throw new ConfigurationError(`Unknown memory field: ${key}.`, {
+        code: "unknown_field",
+        keyPath: `memory.${key}`,
+      })
+    }
+  }
+  const enabled = value.enabled
+  if (enabled !== undefined && typeof enabled !== "boolean") {
+    throw new ConfigurationError("memory.enabled must be a boolean.", {
+      keyPath: "memory.enabled",
+    })
+  }
+  return enabled === undefined ? {} : { enabled }
 }
 
 function modelTransportFromConfig(

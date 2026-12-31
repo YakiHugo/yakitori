@@ -8,6 +8,7 @@ import type { ComputerControl } from "../computer-control.ts"
 import type { ComputerPreviewService } from "../computer-preview.ts"
 import type { EngineRegistry } from "../engine-registry.ts"
 import type { McpService } from "../mcp-service.ts"
+import type { MemoryService } from "../memory-service.ts"
 import {
   ApiErrorCode,
   type ApiListProvidersResponse,
@@ -44,6 +45,7 @@ export type RpcMethodContext = Readonly<{
   computerPreview?: ComputerPreviewService
   speech?: SpeechService
   mcp?: McpService
+  memory?: MemoryService
   providerConfiguration?: ProviderService
   chatgpt?: ChatGPTConnections
   weixin?: WeixinService
