@@ -185,6 +185,9 @@ importers:
       tar:
         specifier: 7.5.22
         version: 7.5.22
+      transcribe-cpp:
+        specifier: 0.6.0
+        version: 0.6.0
       turndown:
         specifier: ^7.2.4
         version: 7.2.4
@@ -736,6 +739,106 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@koromix/koffi-android-arm64@3.6.0':
+    resolution: {integrity: sha512-sxg/IWZ9G51NRRxeuB7qt5uJyYqvYPpHvVI/z5kyqSvCXsS8oSzCQFaFt3GnyQYhooUO4x18oz+WGbHE8wO7pw==}
+    cpu: [arm64]
+    os: [android]
+
+  '@koromix/koffi-android-x64@3.6.0':
+    resolution: {integrity: sha512-pUrrqPb+6xH4EA32N0/ik5IcbynmcprOlbz2VmKIspx+/zk7ESDr1C5IVJZsi6BE8aLtD9HPPJf2UEDGMYLL8A==}
+    cpu: [x64]
+    os: [android]
+
+  '@koromix/koffi-darwin-arm64@3.6.0':
+    resolution: {integrity: sha512-rQoYjlAOAV+NlYF1iHQBu6ePoln07AFvRfANCAtpEhmRJ5lw5CMmS6+a/ppjBftxa2ABV++C54gY8z+ixwi59A==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@koromix/koffi-darwin-x64@3.6.0':
+    resolution: {integrity: sha512-jWWSkxaYMSy7oDq+G1WP3PTyOEIG04g8op/fYZ4kSd6Wvr/SwJtqGYbaOzXRMDOjYsGOMvbddh2DZ62TBQKiOA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@koromix/koffi-freebsd-arm64@3.6.0':
+    resolution: {integrity: sha512-tj/Pu8gypQeYsqFaf/E/J4NzmOvfis4O4ac3dmlQkiONpUjzddfLXS6RCm+aehNn0fZrfqhjzbha/WJTxQaoNg==}
+    cpu: [arm64]
+    os: [freebsd]
+
+  '@koromix/koffi-freebsd-ia32@3.6.0':
+    resolution: {integrity: sha512-k18sgo/9X8JsHV5SXmtDXOwc/l6S5miXg3aO0KwwO5f49or/8rqTmC6Rc6BIPqs1gIgzB1koHIQdQNqFvLbjPQ==}
+    cpu: [ia32]
+    os: [freebsd]
+
+  '@koromix/koffi-freebsd-x64@3.6.0':
+    resolution: {integrity: sha512-kld6AblPok5c5M9izzCBlFmTpNL6MaYTSGzhp9RwwdJp/Sl6V2rETL+lKuKVzoL3T1GwIuWrEoklD6VskpB3YA==}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@koromix/koffi-linux-arm64@3.6.0':
+    resolution: {integrity: sha512-WTYdQ8IGIdNMzzdgkMUr7nfoAq2ZQvW54VxdvWECkqwzZZEja4bTRxNLg364nHuI8GnC8bCWo4ncPB5Qh7Oxpg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@koromix/koffi-linux-arm@3.6.0':
+    resolution: {integrity: sha512-BV/vAPCfbAb2sDbv1YVhYT4s8HAaOV4bTRb59VatG/11m+MEgdtbnlAWvYbHzugp3NedGNOISeFvff4ScRYQ1Q==}
+    cpu: [arm]
+    os: [linux]
+
+  '@koromix/koffi-linux-ia32@3.6.0':
+    resolution: {integrity: sha512-Wvr3SEhMW6xlZ0cols75y0CU1q2fVq9OYuVQBZG2KNAbp2dIMRCAkx1KkwkvUwF5T2XUOEBRR1zfcCGtwLEe4A==}
+    cpu: [ia32]
+    os: [linux]
+
+  '@koromix/koffi-linux-loong64@3.6.0':
+    resolution: {integrity: sha512-YXY4I1c2zpvtEe5CPnzTG9aomcb89DB1GQyY2eg023CWt/R7l9oovd9ftaUeuHuyNvr5qUgOiCRb1H72K74kaA==}
+    cpu: [loong64]
+    os: [linux]
+
+  '@koromix/koffi-linux-ppc64@3.6.0':
+    resolution: {integrity: sha512-RshElh7l3cVrFDNwDWM70Qb69Ny9HO/TNirgXTSQGWMReLMUIdwB3mYQNeWOyAiGnj26/qofIdBIkKutPiWvcA==}
+    cpu: [ppc64]
+    os: [linux]
+
+  '@koromix/koffi-linux-riscv64@3.6.0':
+    resolution: {integrity: sha512-DGUyGQil0v53eUc5OsNNimlLAzqci74G57eapibRDr/ULMMNO2Chw4fnNpY5SrTqbpM5ln6llCSuYAm6Ku6pzA==}
+    cpu: [riscv64]
+    os: [linux]
+
+  '@koromix/koffi-linux-x64@3.6.0':
+    resolution: {integrity: sha512-7hgSpueYQkHnVwgYMZ7MfeO5V3L5XBOxDPPSuKzNd/aRs8I7swy+JIENwUl6Oy3XLDvgNvI86Y2I6A0NAKGQow==}
+    cpu: [x64]
+    os: [linux]
+
+  '@koromix/koffi-openbsd-arm64@3.6.0':
+    resolution: {integrity: sha512-Su8IzrHK1nS94eNhRbUfd1t8cCNIHc1uLKvOjEa32XnLD0VVMsebE6MqPxFmaQWBVVCy24HojUwjNac814tJPg==}
+    cpu: [arm64]
+    os: [openbsd]
+
+  '@koromix/koffi-openbsd-ia32@3.6.0':
+    resolution: {integrity: sha512-ShRI54X+HLt66gTDyAY+RJsMfSBoncnr4qh16xqrLRvzm2ROH+S1k8Tgn/8ywyO5IYsZ/PmMHthjIiWxv1NvDA==}
+    cpu: [ia32]
+    os: [openbsd]
+
+  '@koromix/koffi-openbsd-x64@3.6.0':
+    resolution: {integrity: sha512-sa9W40JJIdfNIhqm4EdEmlwflmnpriQGR3opoJWAepWnSX9LJlYplK3TF8lxLSm0EaFl/gkV80HA/QbarQkWMg==}
+    cpu: [x64]
+    os: [openbsd]
+
+  '@koromix/koffi-win32-arm64@3.6.0':
+    resolution: {integrity: sha512-qxvFnWrbC7Tg0LYwTWFEhUHZo/E+4zY6KksEqZInveByLymr9hl/05FAKYdMrGD2p345dLDJ0F/401oevJovcQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@koromix/koffi-win32-ia32@3.6.0':
+    resolution: {integrity: sha512-vJvv+Y+wo4OUv+8JPVCKpJ5IFbsyS4SYta1vV0fYPGmMIsWe26na3aznPUJQQ5TpUhJHyJnaUvrKwEw7RrZkfQ==}
+    cpu: [ia32]
+    os: [win32]
+
+  '@koromix/koffi-win32-x64@3.6.0':
+    resolution: {integrity: sha512-7LKIaW2BZ28Iy/0WbN0jCZrrAfmJgZ60JNVYcmCPx/bChnZ7Md1ZDCgamhP0GvW70tVlU2yBw9LF3AT9Y7kDUw==}
+    cpu: [x64]
+    os: [win32]
 
   '@kurkle/color@0.3.4':
     resolution: {integrity: sha512-M5UknZPHRu3DEDWoipU6sE8PdkZ6Z/S+v4dD+Ke8IaNlpdSQah50lz1KtcFBa2vsdOnwbbnxJwVM4wty6udA5w==}
@@ -1643,6 +1746,33 @@ packages:
     engines: {node: '>=12', npm: '>=6'}
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
+
+  '@transcribe-cpp/darwin-arm64-metal@0.6.0':
+    resolution: {integrity: sha512-T0hXEe/osxe6WVkWGEwyQbCvWy78rJrvEa+iKuvPldSvuWocBFb97kfs7BB+h888kSLovL+ElW/lKuC5UIm6Uw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@transcribe-cpp/darwin-x64-cpu@0.6.0':
+    resolution: {integrity: sha512-iv/oGJZbllafV7P9FI6q06WHlABl9Ut3B1q1+qGOLytaD6bQSdBqQTzxv0gDhsFxDh7PMh5+JL5pKPRH0tPM5w==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-e5enhwuzJ9EdO9U/JrLCYunZ8cQm1065GCpI2g4LJ6zz7mSdTfSUegDpLlUX+ScKYUOtjNVT22boWkR8XOITdw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-e263U+LEvahKQS907B+/gKymIQf0Znl8VzkD2VpJlkzYCj1W6dIkzr7qZcoy/EmKgmEg2g0xqapTZ0OrudIbUA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-G9em/adZI7z/vvYcU1253b3qe2QaXvbKC9qqJCrAtXMFAEtAY/PFRdA64jIkiMETWamQ69FDDjhf9bfb9fQ51g==}
+    cpu: [x64]
+    os: [win32]
 
   '@tybys/wasm-util@0.10.3':
     resolution: {integrity: sha512-F3fo1MYrRJYL3zER0OUOmkutjr1Vp23m7OsSgp7nq4SP6OqX6C/56XFIPAl5bt3zaBRjmW7SGz3u/6LwFpYcOg==}
@@ -2741,6 +2871,9 @@ packages:
   keyv@4.5.4:
     resolution: {integrity: sha512-oxVHkHR/EJf2CNXnWxRLW6mg7JyCCUcG0DtEGmL2ctUo1PNTin1PUil+r/+4r5MpVgC/fn1kjsx7mjSujKqIpw==}
 
+  koffi@3.6.0:
+    resolution: {integrity: sha512-/XMdQTtOu0mpgdad0eqonOwQu5kQQHWvI3xJVdZWdFyMyMnW/GbkFNwJvnG+ClIOBeUUTv6kclONv5HmiJbEwg==}
+
   lazy-val@1.0.5:
     resolution: {integrity: sha512-0/BnGCCfyUMkBpeDgWihanIAF9JmZhHBgUhEqzvf+adhNGLoP6TaiI5oF8oyb3I45P+PcnrqihSf01M0l0G5+Q==}
 
@@ -3757,6 +3890,10 @@ packages:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
 
+  transcribe-cpp@0.6.0:
+    resolution: {integrity: sha512-tWm0W3i+Z6momq8xEV303TdD2tUCfg7OCeZBZ/C3X/8YmQVE7ncjYkwFtYNAuigrT7/uOQQp7NP5A76VKZn0HQ==}
+    engines: {node: '>=22'}
+
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
 
@@ -4689,6 +4826,66 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
+  '@koromix/koffi-android-arm64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-android-x64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-darwin-arm64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-darwin-x64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-freebsd-arm64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-freebsd-ia32@3.6.0':
+    optional: true
+
+  '@koromix/koffi-freebsd-x64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-arm64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-arm@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-ia32@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-loong64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-ppc64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-riscv64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-linux-x64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-openbsd-arm64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-openbsd-ia32@3.6.0':
+    optional: true
+
+  '@koromix/koffi-openbsd-x64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-win32-arm64@3.6.0':
+    optional: true
+
+  '@koromix/koffi-win32-ia32@3.6.0':
+    optional: true
+
+  '@koromix/koffi-win32-x64@3.6.0':
+    optional: true
+
   '@kurkle/color@0.3.4': {}
 
   '@lezer/common@1.5.2': {}
@@ -5522,6 +5719,21 @@ snapshots:
   '@testing-library/user-event@14.6.1(@testing-library/dom@10.4.1)':
     dependencies:
       '@testing-library/dom': 10.4.1
+
+  '@transcribe-cpp/darwin-arm64-metal@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/darwin-x64-cpu@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0':
+    optional: true
 
   '@tybys/wasm-util@0.10.3':
     dependencies:
@@ -6814,6 +7026,29 @@ snapshots:
   keyv@4.5.4:
     dependencies:
       json-buffer: 3.0.1
+
+  koffi@3.6.0:
+    optionalDependencies:
+      '@koromix/koffi-android-arm64': 3.6.0
+      '@koromix/koffi-android-x64': 3.6.0
+      '@koromix/koffi-darwin-arm64': 3.6.0
+      '@koromix/koffi-darwin-x64': 3.6.0
+      '@koromix/koffi-freebsd-arm64': 3.6.0
+      '@koromix/koffi-freebsd-ia32': 3.6.0
+      '@koromix/koffi-freebsd-x64': 3.6.0
+      '@koromix/koffi-linux-arm': 3.6.0
+      '@koromix/koffi-linux-arm64': 3.6.0
+      '@koromix/koffi-linux-ia32': 3.6.0
+      '@koromix/koffi-linux-loong64': 3.6.0
+      '@koromix/koffi-linux-ppc64': 3.6.0
+      '@koromix/koffi-linux-riscv64': 3.6.0
+      '@koromix/koffi-linux-x64': 3.6.0
+      '@koromix/koffi-openbsd-arm64': 3.6.0
+      '@koromix/koffi-openbsd-ia32': 3.6.0
+      '@koromix/koffi-openbsd-x64': 3.6.0
+      '@koromix/koffi-win32-arm64': 3.6.0
+      '@koromix/koffi-win32-ia32': 3.6.0
+      '@koromix/koffi-win32-x64': 3.6.0
 
   lazy-val@1.0.5: {}
 
@@ -8144,6 +8379,16 @@ snapshots:
   tmp@0.2.7: {}
 
   toidentifier@1.0.1: {}
+
+  transcribe-cpp@0.6.0:
+    dependencies:
+      koffi: 3.6.0
+    optionalDependencies:
+      '@transcribe-cpp/darwin-arm64-metal': 0.6.0
+      '@transcribe-cpp/darwin-x64-cpu': 0.6.0
+      '@transcribe-cpp/linux-arm64-cpu-vulkan': 0.6.0
+      '@transcribe-cpp/linux-x64-cpu-vulkan': 0.6.0
+      '@transcribe-cpp/win32-x64-cpu-vulkan': 0.6.0
 
   trim-lines@3.0.1: {}
 

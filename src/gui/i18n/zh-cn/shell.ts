@@ -135,6 +135,8 @@ export const zhCNShell = {
     "请在系统设置中允许 Yakitori Speech 使用麦克风。",
   "Allow speech recognition for Yakitori Speech in System Settings.":
     "请在系统设置中允许 Yakitori Speech 使用语音识别。",
+  "Allow microphone access in your browser to use dictation.":
+    "请在浏览器中允许使用麦克风以启用听写。",
   "On-device dictation is unavailable for this language.":
     "此语言的本机听写不可用。",
   "Open System Settings": "打开系统设置",

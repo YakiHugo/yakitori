@@ -11,6 +11,7 @@ import { interactionMethods } from "./interaction-methods.ts"
 import { mcpMethods } from "./mcp-methods.ts"
 import { memoryMethods } from "./memory-methods.ts"
 import { providerMethods } from "./provider-methods.ts"
+import { speechRpcMethods } from "./speech-methods.ts"
 import { weixinMethods } from "./weixin-methods.ts"
 import { workspaceRpcMethods } from "./workspace-methods.ts"
 
@@ -39,6 +40,7 @@ export const rpcMethods: readonly RpcMethodDefinition[] = [
   ...memoryMethods,
   ...extensionsMethods,
   ...providerMethods,
+  ...speechRpcMethods,
   ...chatGPTMethods,
   ...weixinMethods,
   ...assetRpcMethods,

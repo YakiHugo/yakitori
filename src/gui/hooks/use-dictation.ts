@@ -6,8 +6,19 @@ import {
   useRef,
   useState,
 } from "react"
-import type { VoiceDictationEvent } from "../../protocol/voice-dictation.ts"
+import type { SpeechTranscribeParams } from "../../protocol/rpc-speech.ts"
+import type {
+  VoiceDictationBackend,
+  VoiceDictationEvent,
+  VoiceDictationLocale,
+} from "../../protocol/voice-dictation.ts"
 import { translate } from "../i18n/use-translation.ts"
+import {
+  type BrowserAudioCapture,
+  isBrowserAudioCaptureSupported,
+  startBrowserAudioCapture,
+} from "../lib/browser-audio-capture.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
 
 export type DictationFinish = "confirm" | "discard" | "detach"
@@ -17,26 +28,113 @@ export type DictationInsertion = Readonly<{
   finish(outcome: DictationFinish): void
 }>
 
+export type UseDictationOptions = Readonly<{
+  apiBase?: string | undefined
+  cwd?: string | undefined
+}>
+
 type DictationTarget = Readonly<{
   focus(): void
   beginDictation(onInvalidated: () => void): DictationInsertion | undefined
 }>
 
 type PrivacyPane = "microphone" | "speech"
+
 type Recording = {
   id: string
+  transport: "native" | "browser"
+  backend: VoiceDictationBackend
+  locale: VoiceDictationLocale
+  localModel: string
+  providerTarget: string
+  customEndpoint: string
+  customModel: string
+  cleanup: boolean
+  cleanupModel: string
+  dictionary: string
+  apiBase: string
+  cwd: string | undefined
+  contextualStrings: readonly string[]
+  finalText: string
   insertion: DictationInsertion
   unsubscribe(): void
+  browserCapture?: BrowserAudioCapture | undefined
   finishing: boolean
+  pendingRpc: boolean
+}
+
+function mergeContextualStrings(
+  base: readonly string[],
+  extra: readonly string[],
+): readonly string[] {
+  if (extra.length === 0) return base
+  const merged: string[] = []
+  const seen = new Set<string>()
+  for (const term of [...base, ...extra]) {
+    const trimmed = term.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    merged.push(trimmed)
+  }
+  return merged
+}
+
+function resolveApiBase(explicit?: string): string {
+  if (explicit) return explicit
+  const location = globalThis.location
+  if (!location) return "http://127.0.0.1"
+  const queryApi = new URLSearchParams(location.search).get("api")
+  return queryApi || location.origin
+}
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
 }
 
 export function useDictation(
   editor: RefObject<DictationTarget | null>,
   surface: RefObject<HTMLElement | null>,
   disabled: boolean,
+  options?: UseDictationOptions,
 ) {
   const voice = window.yakitoriDesktop?.voice
+  const dictationBackend = usePreferencesStore(
+    (state) => state.dictationBackend,
+  )
+  const dictationDictionary = usePreferencesStore(
+    (state) => state.dictationDictionary,
+  )
+  const browserCaptureSupported = isBrowserAudioCaptureSupported()
+  const available =
+    !!voice || (dictationBackend !== "apple" && browserCaptureSupported)
+  const resolvedApiBase = resolveApiBase(options?.apiBase)
+  const cwd = options?.cwd
+
   const current = useRef<Recording | undefined>(undefined)
+  const cachedKeyterms = useRef<readonly string[]>([])
+  useEffect(() => {
+    if (!voice || dictationBackend !== "apple") {
+      cachedKeyterms.current = []
+      return
+    }
+    let activeRequest = true
+    void getAppRpcClient(resolvedApiBase)
+      .request("speech/keyterms", {
+        ...(cwd ? { cwd } : {}),
+        ...(dictationDictionary ? { dictionary: dictationDictionary } : {}),
+      })
+      .then(
+        (response) => {
+          if (activeRequest) cachedKeyterms.current = response.terms
+        },
+        () => {
+          if (activeRequest) cachedKeyterms.current = []
+        },
+      )
+    return () => {
+      activeRequest = false
+    }
+  }, [cwd, dictationBackend, dictationDictionary, resolvedApiBase, voice])
   const meter = useRef<((level: number) => void) | undefined>(undefined)
   const [phase, setPhase] = useState<"starting" | "recording" | "stopping">()
   const active = phase !== undefined
@@ -50,6 +148,7 @@ export function useDictation(
   }, [error])
   const restoreFocus = useRef(false)
   const heldDictationEnter = useRef(false)
+
   const close = useCallback(
     (session: Recording, outcome: DictationFinish) => {
       restoreFocus.current =
@@ -63,14 +162,100 @@ export function useDictation(
     },
     [surface],
   )
+
+  const transcribeAudio = useCallback(
+    (session: Recording, wavBase64: string, mimeType: string) => {
+      if (session.backend === "apple") return
+      const params: SpeechTranscribeParams = {
+        audioBase64: wavBase64,
+        mimeType,
+        backend: session.backend,
+        locale: session.locale,
+        ...(session.cwd ? { cwd: session.cwd } : {}),
+        ...(session.contextualStrings.length > 0
+          ? { contextualStrings: session.contextualStrings }
+          : {}),
+        ...(session.dictionary ? { dictionary: session.dictionary } : {}),
+        cleanup: session.cleanup,
+        ...(session.cleanupModel ? { cleanupModel: session.cleanupModel } : {}),
+        ...(session.backend === "local" && session.localModel
+          ? { modelId: session.localModel }
+          : {}),
+        ...(session.backend === "provider" && session.providerTarget
+          ? { providerTarget: session.providerTarget }
+          : {}),
+        ...(session.backend === "custom" && session.customEndpoint
+          ? { customEndpoint: session.customEndpoint }
+          : {}),
+        ...(session.backend === "custom" && session.customModel
+          ? { customModel: session.customModel }
+          : {}),
+      }
+      void getAppRpcClient(session.apiBase)
+        .request("speech/transcribe", params)
+        .then(
+          (result) => {
+            if (current.current !== session) return
+            session.insertion.update(result.text, "")
+            close(session, "confirm")
+          },
+          (cause: unknown) => {
+            if (current.current !== session) return
+            close(session, "discard")
+            setError({ message: errorMessage(cause) })
+          },
+        )
+    },
+    [close],
+  )
+
+  const cleanupAppleTranscript = useCallback(
+    (session: Recording) => {
+      session.finishing = true
+      session.pendingRpc = true
+      setPhase("stopping")
+      void getAppRpcClient(session.apiBase)
+        .request("speech/cleanup", {
+          text: session.finalText,
+          ...(session.cwd ? { cwd: session.cwd } : {}),
+          ...(session.contextualStrings.length > 0
+            ? { contextualStrings: session.contextualStrings }
+            : {}),
+          ...(session.dictionary ? { dictionary: session.dictionary } : {}),
+          cleanup: session.cleanup,
+          ...(session.cleanupModel
+            ? { cleanupModel: session.cleanupModel }
+            : {}),
+        })
+        .then(
+          (result) => {
+            if (current.current !== session) return
+            session.insertion.update(result.text, "")
+            close(session, "confirm")
+          },
+          () => {
+            // Fail open to the already-recognized transcript if cleanup fails.
+            if (current.current !== session) return
+            close(session, "confirm")
+          },
+        )
+    },
+    [close],
+  )
+
   const cancel = useCallback(
     (outcome: "discard" | "detach" = "discard") => {
       const session = current.current
-      if (!session || !voice) return
+      if (!session) return
       close(session, outcome)
+      if (session.transport === "browser") {
+        session.browserCapture?.cancel()
+        return
+      }
+      if (!voice) return
       void voice.cancel(session.id).catch((cause: unknown) => {
         if (outcome === "discard" && !current.current)
-          setError({ message: String(cause) })
+          setError({ message: errorMessage(cause) })
       })
     },
     [close, voice],
@@ -96,32 +281,77 @@ export function useDictation(
 
   const start = useCallback(() => {
     if (
-      !voice ||
+      !available ||
       disabled ||
       current.current ||
       document.querySelector("[data-dictating]")
     )
       return
+    const prefs = usePreferencesStore.getState()
+    const backend = prefs.dictationBackend
+    if (backend === "apple" && !voice) return
+    if (!voice && !isBrowserAudioCaptureSupported()) return
+
     const insertion = editor.current?.beginDictation(() => cancel("detach"))
     if (!insertion) return
     editor.current?.focus()
     const id = crypto.randomUUID()
+    const transport: "native" | "browser" = voice ? "native" : "browser"
+
     const session: Recording = {
       id,
+      transport,
+      backend,
+      locale: prefs.dictationLanguage,
+      localModel: prefs.dictationLocalModel,
+      providerTarget: prefs.dictationProviderTarget,
+      customEndpoint: prefs.dictationCustomEndpoint,
+      customModel: prefs.dictationCustomModel,
+      cleanup: prefs.dictationCleanup,
+      cleanupModel: prefs.dictationCleanupModel,
+      dictionary: prefs.dictationDictionary,
+      apiBase: resolvedApiBase,
+      cwd,
+      contextualStrings: insertion.contextualStrings,
+      finalText: "",
       insertion,
       finishing: false,
-      unsubscribe: voice.onEvent((event: VoiceDictationEvent) => {
+      pendingRpc: false,
+      unsubscribe: () => {},
+    }
+
+    if (voice) {
+      session.unsubscribe = voice.onEvent((event: VoiceDictationEvent) => {
         if (current.current !== session || event.sessionId !== id) return
         switch (event.type) {
           case "state":
-            if (event.state === "idle") close(session, "confirm")
-            else if (!session.finishing) setPhase(event.state)
+            if (event.state === "idle") {
+              if (session.pendingRpc) return
+              if (
+                session.backend === "apple" &&
+                (session.cleanup || session.dictionary.trim() !== "") &&
+                session.finalText.trim() !== ""
+              ) {
+                cleanupAppleTranscript(session)
+                return
+              }
+              close(session, "confirm")
+            } else if (!session.finishing) {
+              setPhase(event.state)
+            }
             break
           case "level":
             meter.current?.(event.level)
             break
           case "transcript":
+            session.finalText = event.finalText
             insertion.update(event.finalText, event.volatileText)
+            break
+          case "audio":
+            session.finishing = true
+            session.pendingRpc = true
+            setPhase("stopping")
+            transcribeAudio(session, event.wavBase64, "audio/wav")
             break
           case "error":
             close(session, "confirm")
@@ -148,41 +378,127 @@ export function useDictation(
             else setError({ message: event.message })
             break
         }
-      }),
+      })
     }
+
     current.current = session
     setError(undefined)
     setPhase("starting")
+
+    if (!voice) {
+      void startBrowserAudioCapture((level) => {
+        if (current.current === session) meter.current?.(level)
+      }).then(
+        (capture) => {
+          if (current.current !== session) {
+            capture.cancel()
+            return
+          }
+          session.browserCapture = capture
+          if (!session.finishing) setPhase("recording")
+        },
+        (cause: unknown) => {
+          if (current.current !== session) return
+          close(session, "discard")
+          const denied =
+            cause instanceof DOMException && cause.name === "NotAllowedError"
+          setError({
+            message: denied
+              ? translate(
+                  "Allow microphone access in your browser to use dictation.",
+                )
+              : errorMessage(cause),
+          })
+        },
+      )
+      return
+    }
+
+    if (backend === "apple") {
+      // Merge prefetched project/dictionary keyterms synchronously so voice.start
+      // fires immediately with zero RPC startup latency.
+      const contextualStrings = mergeContextualStrings(
+        insertion.contextualStrings,
+        cachedKeyterms.current,
+      )
+      session.contextualStrings = contextualStrings
+      void voice
+        .start({
+          sessionId: id,
+          locale: session.locale,
+          mode: "apple",
+          contextualStrings,
+        })
+        .catch((cause: unknown) => {
+          if (current.current !== session) return
+          close(session, "discard")
+          setError({ message: errorMessage(cause) })
+        })
+      return
+    }
+
     void voice
       .start({
         sessionId: id,
-        locale: usePreferencesStore.getState().dictationLanguage,
-        contextualStrings: insertion.contextualStrings,
+        locale: session.locale,
+        mode: "capture",
       })
       .catch((cause: unknown) => {
         if (current.current !== session) return
         close(session, "discard")
-        setError({ message: String(cause) })
+        setError({ message: errorMessage(cause) })
       })
-  }, [cancel, close, disabled, editor, voice])
+  }, [
+    available,
+    cancel,
+    cleanupAppleTranscript,
+    close,
+    cwd,
+    disabled,
+    editor,
+    resolvedApiBase,
+    transcribeAudio,
+    voice,
+  ])
 
   const finish = useCallback(() => {
     const session = current.current
-    if (!voice || !session || session.finishing || phase !== "recording") return
+    if (!session || session.finishing || phase !== "recording") return
     session.finishing = true
     setPhase("stopping")
+    if (session.transport === "browser") {
+      const capture = session.browserCapture
+      if (!capture) {
+        close(session, "discard")
+        return
+      }
+      session.pendingRpc = true
+      void capture.stop().then(
+        ({ wavBase64 }) => {
+          if (current.current !== session) return
+          transcribeAudio(session, wavBase64, "audio/wav")
+        },
+        (cause: unknown) => {
+          if (current.current !== session) return
+          close(session, "discard")
+          setError({ message: errorMessage(cause) })
+        },
+      )
+      return
+    }
+    if (!voice) return
     void voice.stop(session.id).catch((cause: unknown) => {
       if (current.current !== session) return
       close(session, "confirm")
-      setError({ message: String(cause) })
+      setError({ message: errorMessage(cause) })
       void voice
         .cancel(session.id)
-        .catch((error: unknown) => setError({ message: String(error) }))
+        .catch((error: unknown) => setError({ message: errorMessage(error) }))
     })
-  }, [close, phase, voice])
+  }, [close, phase, transcribeAudio, voice])
 
   useEffect(() => {
-    if (!voice) return
+    if (!available) return
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
         return
@@ -258,10 +574,10 @@ export function useDictation(
       window.removeEventListener("keydown", keydown, true)
       window.removeEventListener("keyup", keyup, true)
     }
-  }, [cancel, finish, start, surface, voice])
+  }, [available, cancel, finish, start, surface])
 
   return {
-    available: !!voice,
+    available,
     phase,
     error,
     clearError,
@@ -275,7 +591,7 @@ export function useDictation(
         setError(undefined)
         void voice
           ?.openPrivacySettings(pane)
-          .catch((cause: unknown) => setError({ message: String(cause) }))
+          .catch((cause: unknown) => setError({ message: errorMessage(cause) }))
       }
     },
   }

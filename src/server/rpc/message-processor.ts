@@ -33,6 +33,7 @@ import {
 import type { ProviderService } from "../provider-service.ts"
 import { createRequestGate, type RequestGate } from "../request-gate.ts"
 import type { SessionGoalService } from "../session-goal-handlers.ts"
+import type { SpeechService } from "../speech/service.ts"
 import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
 import {
@@ -86,6 +87,7 @@ export type MessageProcessorOptions = Readonly<{
   computerControl?: ComputerControl
   browserControl?: BrowserControl
   computerPreview?: ComputerPreviewService
+  speech?: SpeechService
   chatgpt?: ChatGPTConnections
   weixin?: WeixinService
   providerConfiguration?: ProviderService
@@ -168,6 +170,7 @@ export class MessageProcessor {
   private readonly computerControl: ComputerControl | undefined
   private readonly browserControl: BrowserControl | undefined
   private readonly computerPreview: ComputerPreviewService | undefined
+  private readonly speech: SpeechService | undefined
   private readonly availableProviders: readonly string[] | undefined
   private readonly assetAccess: AssetAccessService | undefined
   private readonly reporter: OperationalFailureReporter
@@ -207,6 +210,7 @@ export class MessageProcessor {
     this.computerControl = options.computerControl
     this.browserControl = options.browserControl
     this.computerPreview = options.computerPreview
+    this.speech = options.speech
     this.assetAccess = options.assetAccess
     this.availableProviders = options.availableProviders
     this.reporter =
@@ -442,6 +446,7 @@ export class MessageProcessor {
       ...(this.computerPreview === undefined
         ? {}
         : { computerPreview: this.computerPreview }),
+      ...(this.speech === undefined ? {} : { speech: this.speech }),
       ...(this.assetAccess === undefined
         ? {}
         : { assetAccess: this.assetAccess }),

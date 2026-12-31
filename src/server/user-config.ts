@@ -23,6 +23,7 @@ import {
   defaultPreferences,
   isAppearance,
   isComputerPictureSize,
+  isDictationBackend,
   isDictationLocale,
   isNotificationMode,
   isPreferenceLanguage,
@@ -1151,6 +1152,29 @@ function preferencesFromConfig(
       'preferences.dictation_language must be "system", "zh-CN", or "en-US".',
       { keyPath: "preferences.dictation_language" },
     )
+  }
+  if (
+    value.dictation_backend !== undefined &&
+    !isDictationBackend(value.dictation_backend)
+  ) {
+    throw new ConfigurationError(
+      'preferences.dictation_backend must be "apple", "local", "provider", or "custom".',
+      { keyPath: "preferences.dictation_backend" },
+    )
+  }
+  for (const field of [
+    "dictation_local_model",
+    "dictation_provider_target",
+    "dictation_custom_endpoint",
+    "dictation_custom_model",
+    "dictation_cleanup_model",
+    "dictation_dictionary",
+  ] as const) {
+    if (value[field] !== undefined && typeof value[field] !== "string") {
+      throw new ConfigurationError(`preferences.${field} must be a string.`, {
+        keyPath: `preferences.${field}`,
+      })
+    }
   }
   if (value.appearance !== undefined && !isAppearance(value.appearance)) {
     throw new ConfigurationError(

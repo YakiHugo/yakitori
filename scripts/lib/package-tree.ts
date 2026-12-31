@@ -15,6 +15,7 @@ export const runtimePackages = [
   "node-pty",
   "sharp",
   "@vscode/ripgrep",
+  "transcribe-cpp",
   "pdfjs-dist",
   "@napi-rs/canvas",
 ]
