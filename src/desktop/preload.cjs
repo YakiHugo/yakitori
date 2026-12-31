@@ -85,8 +85,8 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
       ipcRenderer.invoke("yakitori:visualization-mount", id, html),
     restore: (id, state) =>
       ipcRenderer.send("yakitori:visualization-restore", id, state),
-    layout: (id, box) =>
-      ipcRenderer.send("yakitori:visualization-layout", id, box),
+    update: (id, visible, dark) =>
+      ipcRenderer.send("yakitori:visualization-update", id, visible, dark),
     close: (id) => ipcRenderer.send("yakitori:visualization-close", id),
     subscribe(listener) {
       const handler = (_event, data) => listener(data)

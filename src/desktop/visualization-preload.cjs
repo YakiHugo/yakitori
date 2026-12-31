@@ -9,12 +9,12 @@ function bootstrap() {
   const send = port1.postMessage.bind(port1)
   const body = document.body
   const bounds = body.getBoundingClientRect.bind(body)
-  let placed = false
+  let themed = false
   let lastHeight
   const measure = (observed = false) => {
-    if (!placed || document.readyState === "loading") return
+    if (!themed || document.readyState === "loading") return
     const height = Math.ceil(bounds().height)
-    // An inactive native view can still report a zero box before Chromium
+    // An inactive frame can still report a zero box before Chromium
     // lays it out. Only the observer can confirm an initially empty document.
     if (height === 0 && lastHeight === undefined && !observed) return
     if (height === lastHeight) return
@@ -172,10 +172,9 @@ function bootstrap() {
       return
     }
     if (typeof data !== "boolean") return
-    placed = true
+    themed = true
     document.documentElement.classList.toggle("dark", data)
-    // The first native layout can arrive before the first paint, especially
-    // in an inactive window. Measure on both sides of DOM readiness.
+    // The theme can arrive on either side of DOM readiness.
     measure()
   }
   const prevent = Function.prototype.call.bind(Event.prototype.preventDefault)
@@ -263,31 +262,18 @@ function chartTheme() {
   })
 }
 
-let frame, port, dark, lastWidth
-let state
-ipcRenderer.on("restore", (_, next) => {
-  state = next
-  port?.postMessage(state)
-})
-ipcRenderer.on("layout", (_, { x, y, width, height, dark: next }) => {
-  if (!frame) return
-  Object.assign(frame.style, {
-    left: `${x}px`,
-    top: `${y}px`,
-    width: `${width}px`,
-    height: `${height}px`,
-  })
-  if (next !== dark || width !== lastWidth) {
-    lastWidth = width
-    dark = next
-    port?.postMessage(dark)
-  }
+let port
+ipcRenderer.on("restore", (_, state) => port?.postMessage(state))
+ipcRenderer.on("theme", (_, dark) => {
+  document.documentElement.style.colorScheme = dark ? "dark" : "light"
+  port?.postMessage(dark)
 })
 ipcRenderer.once("mount", (_, html, chart) => {
-  frame = document.createElement("iframe")
+  const frame = document.createElement("iframe")
   frame.sandbox = "allow-scripts"
   frame.referrerPolicy = "no-referrer"
-  frame.style.cssText = "position:absolute;border:0"
+  frame.style.cssText =
+    "position:absolute;inset:0;width:100%;height:100%;border:0"
   window.addEventListener("message", (event) => {
     if (
       port ||
@@ -310,7 +296,6 @@ ipcRenderer.once("mount", (_, html, chart) => {
         ipcRenderer.send("metric", kind, value)
     }
     ipcRenderer.send("metric", "ready")
-    if (state) port.postMessage(state)
   })
   const library =
     chart === undefined

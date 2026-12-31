@@ -133,36 +133,40 @@ it("does not move a missing visualization into a quote, inline link or code samp
 it("loads by pane only on visibility and ignores old reads and events after switching, stopping and retrying", async () => {
   const request = vi.spyOn(getAppRpcClient(apiBase), "request")
   const pending = Promise.withResolvers<VisualizationDocument>()
-  request
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue({
-      html: "<button>Side</button>",
-      state: emptyVisualizationState,
-    })
+  request.mockReturnValueOnce(pending.promise).mockResolvedValue({
+    html: "<button>Side</button>",
+    state: emptyVisualizationState,
+  })
   const mount = vi
     .fn<VisualizationBridge["mount"]>()
-    .mockResolvedValue(undefined)
+    .mockImplementation(async (id) => ({ partition: id, src: "about:blank" }))
   const close = vi.fn()
   const listeners = new Set<(event: VisualizationEvent) => void>()
   const bridge: VisualizationBridge = {
     mount,
     restore: vi.fn(),
     close,
-    layout: vi.fn(),
+    update: vi.fn(),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
   }
   vi.stubGlobal("yakitoriDesktop", { visualization: bridge })
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600)
   let intersect: (visible: boolean) => void
+  let nearby: (visible: boolean) => void
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(
         callback: (entries: Partial<IntersectionObserverEntry>[]) => void,
+        options?: IntersectionObserverInit,
       ) {
-        intersect = (isIntersecting) => callback([{ isIntersecting }])
+        const report = (isIntersecting: boolean) =>
+          callback([{ isIntersecting }])
+        if (Number.parseFloat(options?.rootMargin ?? "0") > 0) nearby = report
+        else intersect = report
       }
       observe() {}
       disconnect() {}
@@ -199,14 +203,28 @@ it("loads by pane only on visibility and ignores old reads and events after swit
     act(() => {
       for (const listener of listeners) listener(event)
     })
-  notify({ id, kind: "failed" })
+  notify({ id, kind: "height", value: 410 })
+  const guest = view.container.querySelector("webview")
+  const slot = guest?.parentElement
+  expect(guest?.getAttribute("partition")).toBe(id)
+  await act(async () => intersect(false))
+  expect(bridge.update).toHaveBeenLastCalledWith(id, false, false)
+  expect(guest?.isConnected).toBe(true)
+  await act(async () => nearby(false))
+  expect(guest?.isConnected).toBe(false)
+  expect(slot?.style.height).toBe("410px")
   expect(close).toHaveBeenCalledWith(id)
+  await act(async () => intersect(true))
+  const next = mount.mock.calls[1]?.[0]
+  if (!next) throw new Error("No remounted visualization")
+  notify({ id: next, kind: "failed" })
+  expect(close).toHaveBeenCalledWith(next)
   expect(screen.getByText("Visualization unavailable.")).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Restart visualization" }))
   await act(async () => intersect(true))
   notify({ id, kind: "failed" })
-  expect(mount).toHaveBeenCalledTimes(2)
+  expect(mount).toHaveBeenCalledTimes(3)
   fireEvent.click(screen.getByRole("button", { name: "Stop visualization" }))
-  expect(close).toHaveBeenCalledWith(mount.mock.calls[1]?.[0])
+  expect(close).toHaveBeenCalledWith(mount.mock.calls[2]?.[0])
   expect(listeners.size).toBe(0)
 })

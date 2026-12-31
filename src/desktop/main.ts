@@ -427,7 +427,9 @@ async function openMainWindow(
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
       sandbox: true,
+      webviewTag: true,
       preload: path.join(
         path.dirname(fileURLToPath(import.meta.url)),
         "preload.cjs",

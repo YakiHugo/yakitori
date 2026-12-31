@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process"
-import { mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { expect, test } from "@playwright/test"
@@ -8,8 +7,7 @@ import { desktopPreloadAssets } from "../../scripts/lib/desktop-preload-assets.t
 import { createSmokeEnvironment } from "./fixtures.ts"
 
 test("inline views isolate scripts, follow their own transcript and survive a stalled peer", async () => {
-  const info = test.info()
-  test.skip(process.platform !== "darwin", "Native view experiment for macOS")
+  test.skip(process.platform !== "darwin", "Electron webviews on macOS")
   const { root, env, cleanup } = await createSmokeEnvironment()
   const fixture = "test/fixtures/inline-ui"
   try {
@@ -42,7 +40,6 @@ test("inline views isolate scripts, follow their own transcript and survive a st
         },
       },
     })
-    await mkdir(info.outputDir, { recursive: true })
     const { stdout } = await promisify(execFile)(
       resolve(
         "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
@@ -51,7 +48,6 @@ test("inline views isolate scripts, follow their own transcript and survive a st
         resolve(fixture, "experiment.cjs"),
         join(root, "gui", fixture, "host.html"),
         join(root, "home"),
-        info.outputDir,
         desktop,
       ],
       { env, timeout: 40_000, killSignal: "SIGKILL" },

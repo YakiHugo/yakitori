@@ -124,23 +124,12 @@ export function isVisualizationRestore(
   )
 }
 
-// The document rectangle and its visible intersection, in host CSS pixels.
-export type VisualizationLayout = Readonly<{
-  visible: boolean
-  top: number
-  left: number
-  right: number
-  bottom: number
-  x: number
-  y: number
-  width: number
-  height: number
-  dark: boolean
-}>
+// Only the fixed shell URL and a single-use attachment key reach the DOM.
+export type VisualizationMount = Readonly<{ partition: string; src: string }>
 
 export type VisualizationEvent =
   | Readonly<{ id: string; kind: "height" | "wheel"; value: number }>
-  | Readonly<{ id: string; kind: "ready" | "focus" | "failed" }>
+  | Readonly<{ id: string; kind: "ready" | "failed" }>
   | Readonly<{
       id: string
       kind: "interaction"
@@ -151,9 +140,9 @@ export type VisualizationEvent =
 
 // This id identifies one mount, never a durable resource or a filesystem path.
 export type VisualizationBridge = Readonly<{
-  mount(id: string, html: string): Promise<void>
+  mount(id: string, html: string): Promise<VisualizationMount>
   restore(id: string, state: VisualizationRestore): void
-  layout(id: string, box: VisualizationLayout): void
+  update(id: string, visible: boolean, dark: boolean): void
   close(id: string): void
   subscribe(listener: (event: VisualizationEvent) => void): () => void
 }>
