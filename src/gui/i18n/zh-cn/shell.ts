@@ -115,10 +115,7 @@ export const zhCNShell = {
   "Running in background": "正在后台运行",
   "1 attachment": "1 个附件",
   "{0} attachments": "{0} 个附件",
-  "· Chat only (no tools)": "· 仅会话",
   "(required)": "（必填）",
-  "↑ ↓ to navigate · Enter to open": "↑ ↓ 选择 · Enter 打开",
-  "↑↓ Navigate · ⏎ Open": "↑↓ 选择 · ⏎ 打开",
   "⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues":
     "⌘ / Ctrl + Enter 调整当前任务 · Shift + ⌘ / Ctrl + Enter 加入队列",
   "Absolute path to an existing folder": "已有文件夹的绝对路径",
@@ -254,7 +251,6 @@ export const zhCNShell = {
   "Expand workspace": "展开工作区",
   "Available conversations": "可用的会话",
   "In workbench": "已在工作台",
-  "This engine supports browsing history only.": "此引擎仅支持浏览历史会话。",
   "Browse only": "仅可浏览",
   "The engine resumes its context. Earlier messages appear if the engine sends them.":
     "引擎会接续原有上下文。此处会显示引擎发回的历史消息。",
@@ -262,8 +258,6 @@ export const zhCNShell = {
   "Opening conversation…": "正在打开会话…",
   "The engine repeated a history page.": "引擎重复返回了同一页历史会话。",
   "Refresh history": "刷新历史会话",
-  "Refresh history to fetch conversations from the engine.":
-    "刷新历史会话以从引擎获取会话。",
   "Fetch more from engine": "从引擎获取更多会话",
   "This conversation will be archived when the active reply finishes.":
     "当前回复结束后将归档此会话。",
@@ -277,8 +271,6 @@ export const zhCNShell = {
   "Files and folders": "文件和文件夹",
   "Fill view with content · Option-click for Chat":
     "用内容填满视图 · 按住 Option 点击可展开会话",
-  "Find a session by its title or a phrase from the conversation.":
-    "输入会话标题或会话中的关键词。",
   "Find files or open a URL": "查找文件或打开网址",
   "Find in conversation": "在会话中查找",
   "Finding files…": "正在查找文件…",
@@ -286,7 +278,6 @@ export const zhCNShell = {
   "Go back (⌘[)": "后退 (⌘[)",
   "Go forward": "前进",
   "Go forward (⌘])": "前进 (⌘])",
-  "Hide project overview": "隐藏项目概览",
   "Hide sidebar": "隐藏侧边栏",
   "Hide this reminder only. The input may still be delivered; nothing is cancelled or resent.":
     "关闭提醒后，消息仍可能送达。",
@@ -368,7 +359,6 @@ export const zhCNShell = {
   "Project actions for {0}": "项目“{0}”的操作",
   "Project files": "项目文件",
   "Project name": "项目名称",
-  "Project overview": "项目概览",
   "Project path": "项目路径",
   Projects: "项目",
   "Projects / All sessions": "项目 / 所有会话",
@@ -410,7 +400,6 @@ export const zhCNShell = {
   "Turn off activity view": "关闭活动视图",
   "View activity, active sessions": "查看活动，有活跃会话",
   Yesterday: "昨天",
-  "Search titles and messages": "搜索标题和消息",
   "Search titles, messages, and actions": "搜索会话、消息或快捷操作",
   "Searching…": "正在搜索…",
   Tools: "工具",
@@ -418,8 +407,6 @@ export const zhCNShell = {
   "Select a project before creating AGENTS.md.":
     "请先选择项目，再创建 AGENTS.md。",
   "Select a project first": "请先选择项目",
-  "Select a project or open a conversation to browse files and review changes.":
-    "选择项目或打开会话，即可浏览文件和查看变更。",
   "Select a project to browse": "选择项目后即可浏览",
   "Select a project to search files": "选择项目后即可搜索文件",
   "Select effort": "选择推理强度",
@@ -434,7 +421,6 @@ export const zhCNShell = {
   "Show more": "显示更多",
   "Show more pinned chats": "显示更多置顶会话",
   "Show more results": "显示更多结果",
-  "Show project overview": "显示项目概览",
   "Show sidebar": "显示侧边栏",
   "Show workspace": "显示工作区",
   Sidebar: "侧边栏",
@@ -452,8 +438,6 @@ export const zhCNShell = {
   Stopping: "正在停止",
   "Stopping…": "正在停止…",
   Submit: "提交",
-  "Text/image chat only — no tools or file access":
-    "仅支持文本和图片会话，无法使用工具或访问文件",
   "The selected model does not support images. Attachments will be omitted and the model will receive a notice.":
     "所选模型不支持图片。发送时会省略附件，并告知模型。",
   "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.":
@@ -464,7 +448,6 @@ export const zhCNShell = {
   "This model has no reasoning effort levels.": "此模型没有可选的推理强度。",
   "This request has an unsupported URL. You can decline or cancel it.":
     "此请求使用了不支持的网址。你可以拒绝或取消。",
-  "Type to search for files": "输入关键词搜索文件",
   Unpin: "取消固定",
   "Untitled session": "未命名会话",
   "Unused attachments could not be released.": "无法释放未使用的附件。",
@@ -475,5 +458,4 @@ export const zhCNShell = {
   "Workspace views": "工作区视图",
   "Workspace width": "工作区宽度",
   Yes: "是",
-  "Your workspace, alongside your conversation": "在会话旁使用工作区",
 } as const
