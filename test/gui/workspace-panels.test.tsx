@@ -267,3 +267,42 @@ it("loads a window around deep line targets and falls back to line 1 past EOF", 
     "2const second = 2",
   ])
 })
+
+it("discards an old root response when the workspace changes", async () => {
+  const listing = (
+    entries: WorkspaceListResponse["entries"],
+  ): WorkspaceListResponse => ({
+    cwd: "/repo",
+    path: ".",
+    entries,
+    truncated: false,
+  })
+  const previous = deferred<WorkspaceListResponse>()
+  request.mockImplementation(async (_method, params) =>
+    params.cwd === "/old"
+      ? previous.promise
+      : listing([{ name: "current.ts", path: "current.ts", kind: "file" }]),
+  )
+  const view = render(
+    <WorkspaceFileTree
+      cwd="/old"
+      apiBase="http://localhost"
+      onOpenFile={() => {}}
+    />,
+  )
+  view.rerender(
+    <WorkspaceFileTree
+      cwd="/new"
+      apiBase="http://localhost"
+      onOpenFile={() => {}}
+    />,
+  )
+  await screen.findByRole("button", { name: "current.ts" })
+  await act(async () =>
+    previous.resolve(
+      listing([{ name: "stale.ts", path: "stale.ts", kind: "file" }]),
+    ),
+  )
+  expect(screen.queryByRole("button", { name: "stale.ts" })).toBeNull()
+  expect(screen.getByRole("button", { name: "new" })).toBeDefined()
+})
