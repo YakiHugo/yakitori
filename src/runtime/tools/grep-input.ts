@@ -156,6 +156,12 @@ export function parseGrepInput(
       return { ok: false, message: `grep ${key} must be a string.` }
     }
   }
+  for (const key of ["pattern", "glob", "type"] as const) {
+    const value = input[key]
+    if (typeof value === "string" && value.includes("\0")) {
+      return { ok: false, message: `grep ${key} must not contain NUL bytes.` }
+    }
+  }
   const mode = input.output_mode ?? "files_with_matches"
   if (
     !(

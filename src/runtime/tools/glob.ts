@@ -207,6 +207,15 @@ function parseGlobInput(input: unknown):
       result: failure("invalid_tool_input", "glob pattern must be a string."),
     }
   }
+  if (input.pattern.includes("\0")) {
+    return {
+      ok: false,
+      result: failure(
+        "invalid_tool_input",
+        "glob pattern must not contain NUL bytes.",
+      ),
+    }
+  }
   const unsupported = Object.keys(input).find(
     (key) => key !== "pattern" && key !== "path",
   )
