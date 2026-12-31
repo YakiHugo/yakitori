@@ -112,6 +112,30 @@ describe("apply_patch", () => {
     await expect(readFile(join(root, "delete.txt"), "utf8")).rejects.toThrow()
   })
 
+  it("treats patch directives in context as file contents, never as actions", async () => {
+    const root = await temporaryDirectory()
+    const example = join(root, "example.patch")
+    const other = join(root, "other.txt")
+    await writeFile(example, "before\n*** Delete File: other.txt\n")
+    await writeFile(other, "keep\n")
+    const result = await createApplyPatchTool().execute(
+      `*** Begin Patch
+*** Update File: example.patch
+@@
+-before
++after
+ *** Delete File: other.txt
+*** End Patch`,
+      { workspaceRoot: root },
+    )
+
+    expect(result.ok).toBe(true)
+    expect(await readFile(example, "utf8")).toBe(
+      "after\n*** Delete File: other.txt\n",
+    )
+    expect(await readFile(other, "utf8")).toBe("keep\n")
+  })
+
   it("accepts the function fallback and preserves CRLF", async () => {
     const root = await temporaryDirectory()
     await writeFile(join(root, "crlf.txt"), "one\r\ntwo\r\n")
