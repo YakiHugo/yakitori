@@ -7,8 +7,6 @@ import type {
   CitationSource,
 } from "../protocol/execution-view.ts"
 
-export type { CitationSource } from "../protocol/execution-view.ts"
-
 export function citationSources(
   blocks: readonly ModelAssistantTextBlock[],
 ): CitationSource[] {

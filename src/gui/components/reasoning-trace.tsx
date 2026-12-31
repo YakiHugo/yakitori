@@ -1,5 +1,5 @@
 import { useContext } from "react"
-import type { ExecutionEntry } from "../execution-view.ts"
+import type { ExecutionEntry } from "../../shared/execution-view.ts"
 import { LiveTextNotice } from "./cells/live-text-notice.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { MarkdownView } from "./markdown.tsx"

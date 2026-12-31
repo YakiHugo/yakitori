@@ -9,7 +9,7 @@ import { Transcript } from "../../src/gui/components/transcript.tsx"
 import {
   createExecutionViewState,
   reduceExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { LiveSessionEvent } from "../../src/runtime/live-events.ts"

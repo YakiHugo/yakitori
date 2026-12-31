@@ -1,5 +1,5 @@
 import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
-import type { ExecutionEntry } from "../execution-view.ts"
+import type { ExecutionEntry } from "../../shared/execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { permissionPresentation } from "../permission-presentation.ts"
 import { ApprovalPrompt, ApprovalTarget } from "./approval-prompt.tsx"

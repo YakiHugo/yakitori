@@ -18,7 +18,7 @@ import {
   createExecutionViewState,
   type ExecutionEntry,
   projectExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
