@@ -11,7 +11,7 @@ import {
 } from "lucide-react"
 import { useId } from "react"
 import type { HostedToolBlock } from "../../../protocol/hosted-tool.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import type { Message } from "../../i18n/messages.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { openUrlTarget } from "../../lib/open-resource.ts"

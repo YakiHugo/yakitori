@@ -14,7 +14,7 @@ import {
   latestComputerImage,
 } from "../computer-activity.ts"
 import type { ComputerBatch } from "../conversation-activity.ts"
-import type { ExecutionEntry } from "../execution-view.ts"
+import type { ExecutionEntry } from "../../shared/execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"

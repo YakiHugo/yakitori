@@ -33,7 +33,7 @@ import {
   createExecutionViewState,
   type ExecutionView,
   projectExecutionView,
-} from "../execution-view.ts"
+} from "../../shared/execution-view.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"

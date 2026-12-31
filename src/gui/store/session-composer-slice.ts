@@ -1,5 +1,5 @@
 import type { ModelSelection } from "../../protocol/events.ts"
-import { executionEntries } from "../execution-view.ts"
+import { executionEntries } from "../../shared/execution-view.ts"
 import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,

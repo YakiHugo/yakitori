@@ -1,10 +1,8 @@
 import {
   Info,
   Pencil,
-  Plus,
   RefreshCw,
   ShieldCheck,
-  Search,
   Settings2,
   Undo2,
 } from "lucide-react"
@@ -109,7 +107,7 @@ export type McpEmbeddedControls = Readonly<{
 
 export function McpSettings({
   embedded,
-}: Readonly<{ embedded?: McpEmbeddedControls }> = {}) {
+}: Readonly<{ embedded: McpEmbeddedControls }>) {
   const apiBase = useSessionStore((s) => s.apiBase)
   const session = useSessionStore((s) => s.selectedSession)
   const project = useSidebarStore((s) =>
@@ -138,28 +136,25 @@ type PageProps = Readonly<{
   root: string | undefined
   sessionId: string | undefined
   cwd: string | undefined
-  embedded: McpEmbeddedControls | undefined
+  embedded: McpEmbeddedControls
 }>
 function McpPage(props: PageProps) {
   const [local, setLocal] = useState(!!props.sessionId)
-  const [localMarket, setLocalMarket] = useState<boolean>()
   const [search, setSearch] = useState<McpMarketSearch>({
     query: "",
     category: "All",
   })
-  const market = props.embedded ? props.embedded.browsing : localMarket
-  const setMarket = props.embedded ? props.embedded.setBrowsing : setLocalMarket
   return (
     <McpServerList
       key={String(local)}
       {...props}
       local={local}
       changeScope={setLocal}
-      market={market}
-      setMarket={setMarket}
+      market={props.embedded.browsing}
+      setMarket={props.embedded.setBrowsing}
       search={search}
       setSearch={(next) => {
-        setMarket(true)
+        props.embedded.setBrowsing(true)
         setSearch(next)
       }}
     />
@@ -204,12 +199,10 @@ function McpServerList({
   const [pending, setPending] = useState<string>()
   const [edit, setEdit] = useState<McpEdit>()
   const [expanded, setExpanded] = useState<string>()
-  const [localQuery, setLocalQuery] = useState("")
   const [signIn, setSignIn] = useState<{ name: string; url: string }>()
   const [revision, setRevision] = useState(0)
   const mounted = useRef(true)
-  const query = embedded ? embedded.query : localQuery
-  const setQuery = embedded ? embedded.setQuery : setLocalQuery
+  const { query, setQuery } = embedded
   const directory = local ? (root ?? cwd) : undefined
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reload is explicit so drafts retain the version they were based on.
   useEffect(() => {
@@ -422,46 +415,22 @@ function McpServerList({
   }
   const busy = pending !== undefined
   useEffect(() => {
-    embedded?.onCountChange?.(list?.length)
+    embedded.onCountChange?.(list?.length)
   }, [embedded, list?.length])
   useEffect(() => {
-    embedded?.onWritableChange?.(writable && !busy)
+    embedded.onWritableChange?.(writable && !busy)
   }, [embedded, writable, busy])
   useEffect(() => {
-    embedded?.onBrowsingChange?.(browsing)
+    embedded.onBrowsingChange?.(browsing)
   }, [embedded, browsing])
   // biome-ignore lint/correctness/useExhaustiveDependencies: Open custom server dialog once config layers resolve when requested by Extensions header.
   useEffect(() => {
-    if (!embedded?.openAdd || layers === undefined) return
+    if (!embedded.openAdd || layers === undefined) return
     if (writable && !busy) custom()
     embedded.onAddHandled()
-  }, [embedded?.openAdd, layers, writable, busy])
+  }, [embedded.openAdd, layers, writable, busy])
   return (
     <>
-      {!embedded && (
-        <div className="mcp-line mb-6">
-          <div>
-            <h2 className="settings-title">{t("MCP servers")}</h2>
-          </div>
-          <div className="mcp-actions">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setMarket(!browsing)
-                setQuery("")
-              }}
-            >
-              {browsing ? t("My servers") : t("Service marketplace")}
-            </Button>
-            <Button size="sm" disabled={!writable || busy} onClick={custom}>
-              <Plus />
-              {t("Custom server")}
-            </Button>
-          </div>
-        </div>
-      )}
       <div className="mcp-line mb-4">
         <div className="mcp-tabs">
           <button
@@ -487,18 +456,6 @@ function McpServerList({
             </button>
           )}
         </div>
-        {!embedded && !browsing && (
-          <label className="mcp-market-search mcp-list-search">
-            <Search size={15} />
-            <input
-              type="search"
-              value={query}
-              placeholder={t("Search MCP servers")}
-              aria-label={t("Search MCP servers")}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-        )}
       </div>
       <div className="mcp-line">
         {local && root && project && layer && user ? (

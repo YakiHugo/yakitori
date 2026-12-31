@@ -90,7 +90,6 @@ export async function initializeAcp(
         steer: steeringAdvertised || antigravitySteering,
         queue: false,
         subagents: false,
-        ...(steeringAdvertised ? { steeringAdvertised: true } : {}),
         ...(prompt.image === true || prompt.embeddedContext === true
           ? {
               prompt: {

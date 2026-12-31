@@ -1,6 +1,6 @@
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { QueuedInput } from "../../protocol/input-queue.ts"
-import { type ExecutionViewState, executionEntries } from "../execution-view.ts"
+import { type ExecutionViewState, executionEntries } from "../../shared/execution-view.ts"
 import type { readEarlierTurns } from "../lib/session-turn-history.ts"
 import { BackgroundSessionStreams } from "./background-session-streams.ts"
 

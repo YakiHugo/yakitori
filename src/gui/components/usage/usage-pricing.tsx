@@ -17,7 +17,12 @@ import { spinActivityIcon } from "../activity-motion.ts"
 export function UsagePricing({
   pricing,
   view,
-}: Readonly<{ pricing: UsagePricingStatus; view: UsageView }>) {
+  timeZone,
+}: Readonly<{
+  pricing: UsagePricingStatus
+  view: UsageView
+  timeZone: string
+}>) {
   const { t, locale } = useTranslation()
   const f = usageFormat(locale)
   const apiBase = useSessionStore((state) => state.apiBase)
@@ -26,9 +31,15 @@ export function UsagePricing({
   const [error, setError] = useState<string>()
   const total = totalTokens(view.totals)
   const incomplete = hasIncompleteCost(view.totals)
-  const unknown = view.models
-    .filter((row) => row.pricedTokens < totalTokens(row))
-    .map((row) => row.model)
+  const unpricedTokens = Math.max(0, total - view.totals.pricedTokens)
+  const unknown = Array.from(
+    new Set(
+      view.models
+        .filter((row) => row.pricedTokens < totalTokens(row))
+        .map((row) => row.model),
+    ),
+  )
+
   async function refresh() {
     setError(undefined)
     setRefreshing(true)
@@ -43,22 +54,23 @@ export function UsagePricing({
       setRefreshing(false)
     }
   }
+
   return (
     <footer className="usage-pricing">
       {(incomplete || pricing.stale) && (
         <div className="usage-pricing-warning" role="status">
-          <CircleAlert size={16} aria-hidden="true" />
+          <CircleAlert size={15} aria-hidden="true" />
           <div>
-            {view.totals.pricedTokens < total && (
+            {unpricedTokens > 0 && (
               <p>
                 {t(
                   total === 1
                     ? "Partial pricing · {0} of {1} token priced."
                     : "Partial pricing · {0} of {1} tokens priced.",
-                  f.exact(view.totals.pricedTokens),
-                  f.exact(total),
-                )}{" "}
-                {Array.from(new Set(unknown)).join(", ")}
+                  f.compact(view.totals.pricedTokens),
+                  f.compact(total),
+                )}
+                {unknown.length > 0 ? ` (${unknown.join(", ")})` : ""}
               </p>
             )}
             {view.totals.unmeteredTurns ? (
@@ -76,16 +88,15 @@ export function UsagePricing({
         </div>
       )}
       <div className="usage-pricing-row">
-        <div>
-          <strong>
-            {t("Prices updated {0}", f.date(pricing.updatedAt.slice(0, 10)))}
-          </strong>
-          <p>
-            {t(
-              "Estimates based on published API pricing. Actual costs depend on your plan and billing.",
-            )}
-          </p>
-        </div>
+        <p className="usage-pricing-meta">
+          {t(
+            "Estimates based on published API pricing. Actual costs depend on your plan and billing.",
+          )}
+          {" · "}
+          {t("Prices updated {0}", f.date(pricing.updatedAt.slice(0, 10)))}
+          {" · "}
+          {timeZone}
+        </p>
         <button
           type="button"
           className="usage-action"

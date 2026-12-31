@@ -1,5 +1,5 @@
 import { useTranslation } from "../../i18n/use-translation.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 
 export function LiveTextNotice({
   entry,

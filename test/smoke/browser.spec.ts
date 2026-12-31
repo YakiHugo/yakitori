@@ -231,20 +231,24 @@ test("a dropped video keeps both the original and distinct sampled frames after 
     await page.getByRole("button", { name: "Sampled frames" }).click()
     const sheet = page.getByRole("img", { name: "Sampled frames" })
     await expect(sheet).toHaveAttribute("src", /\/attachments\/requests\//)
-    const [start, end] = await sheet.evaluate(async (element) => {
+    const samples = await sheet.evaluate(async (element) => {
       const image = element as HTMLImageElement
       await image.decode()
       const canvas = document.createElement("canvas")
       const ctx = canvas.getContext("2d")
       if (!ctx) throw new Error("Cannot inspect frames")
       ctx.drawImage(image, 0, 0, 100, 100)
-      return [25, 75].map((y) => {
-        const pixel = ctx.getImageData(25, y, 1, 1).data
-        return Number(pixel[0]) - Number(pixel[2])
-      })
+      return [25, 75].flatMap((y) =>
+        [25, 75].map((x) => {
+          const pixel = ctx.getImageData(x, y, 1, 1).data
+          return Number(pixel[0]) - Number(pixel[2])
+        }),
+      )
     })
-    expect(start).toBeGreaterThan(180)
-    expect(end).toBeLessThan(-180)
+    expect(samples[0]).toBeGreaterThan(180)
+    expect(samples[1]).toBeGreaterThan(180)
+    expect(samples[2]).toBeLessThan(-180)
+    expect(samples[3]).toBeLessThan(-180)
   } finally {
     await server?.stop()
     await environment.cleanup()

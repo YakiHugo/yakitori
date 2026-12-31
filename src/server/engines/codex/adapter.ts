@@ -314,9 +314,6 @@ export function createCodexEngine(
     id,
     protocol,
     capabilities,
-    async connect() {
-      await connect()
-    },
     async probeCatalog() {
       const { rpc, version } = await connect()
       return {
@@ -418,7 +415,7 @@ export function createCodexEngine(
         const result = await request(rpc, "turn/start", {
           threadId: binding.engineSessionId,
           input: [{ type: "text", text }],
-          model: input.modelSelection?.model ?? session.controls[0]?.value,
+          model: session.controls[0]?.value,
         })
         const turn = new CodexTurn(
           binding.appSessionId,

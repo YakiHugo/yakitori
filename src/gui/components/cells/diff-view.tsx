@@ -1,7 +1,7 @@
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { FileCode2, WrapText } from "lucide-react"
 import { memo, useMemo, useState } from "react"
-import type { ToolDiff } from "../../execution-view.ts"
+import type { ToolDiff } from "../../../shared/execution-view.ts"
 import {
   languageForPath,
   syntaxTokenStyle,

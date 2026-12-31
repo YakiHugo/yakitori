@@ -3,7 +3,7 @@ import {
   createExecutionViewState,
   projectExecutionView,
   reduceExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import {
   createEventEnvelope,
   type TurnOutcome,

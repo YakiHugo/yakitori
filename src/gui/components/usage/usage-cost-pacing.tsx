@@ -1,14 +1,15 @@
-import { TrendingUp } from "lucide-react"
+import { useId } from "react"
 import type { CostWindowSummary } from "../../../protocol/usage.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { usageFormat } from "../../usage-format.ts"
-import { UsageCard } from "./usage-card.tsx"
 
 export function UsageCostPacing({
   pacing,
 }: Readonly<{ pacing: CostWindowSummary | undefined }>) {
   const { t, locale } = useTranslation()
   const format = usageFormat(locale)
+  const headingId = useId()
+
   function trend(
     current: "thisWeek" | "thisMonth",
     previous: "previousWeek" | "previousMonth",
@@ -19,69 +20,124 @@ export function UsageCostPacing({
     const incomplete = pacing.unpricedWindows.includes(current)
     if (baseline === 0 || (amount === 0 && incomplete)) return
     const change = (amount - baseline) / baseline
-    const text = `${change < 0 ? "↘ " : change > 0 ? "↗ " : ""}${format.percent(Math.abs(change))}`
+    const text = `${change < 0 ? "↘ " : change > 0 ? "↗ " : ""}${format.trendPercent(change)}`
     return {
       direction: change === 0 ? undefined : change > 0 ? "up" : "down",
-      text:
-        incomplete || pacing.unpricedWindows.includes(previous)
-          ? t("{0} · priced only", text)
-          : text,
+      text,
+      pricedOnly: incomplete || pacing.unpricedWindows.includes(previous),
     }
   }
+
+  const hasPartial = (pacing?.unpricedWindows.length ?? 0) > 0
+  const dailyAvg =
+    pacing && pacing.dayOfMonth > 0 && pacing.thisMonthUsd > 0
+      ? format.coveredCost(
+          pacing.thisMonthUsd / pacing.dayOfMonth,
+          pacing.unpricedWindows.includes("thisMonth"),
+        )
+      : undefined
+
+  const wow = trend("thisWeek", "previousWeek")
+  const mom = trend("thisMonth", "previousMonth")
+
   return (
-    <UsageCard
-      title={t("Cost pacing & trends")}
-      icon={TrendingUp}
-      help={t(
-        "Costs follow the selected agents and local calendar. Weeks start on Monday. Trends compare the same elapsed days of the previous week or month. With partial pricing, percentages compare only priced spend in each period. The monthly projection uses average daily spend so far. ≥ marks a projection based on known costs.",
-      )}
-    >
-      <dl className="usage-pacing">
-        {(
-          [
-            ["today", t("Today")],
-            ["thisWeek", t("This week")],
-            ["thisMonth", t("This month")],
-            ["allTime", t("All time")],
-          ] as const
-        ).map(([key, label]) => (
-          <div key={key}>
-            <dt>{label}</dt>
-            <dd>
-              {pacing
-                ? format.coveredCost(
-                    pacing[`${key}Usd`],
-                    pacing.unpricedWindows.includes(key),
-                  )
-                : "—"}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div className="usage-projection">
-        <div>
-          <span>{t("Monthly projection")}</span>
-          <strong>
-            {pacing?.projectedMonthUsd === undefined
-              ? "—"
-              : format.coveredCost(
-                  pacing.projectedMonthUsd,
-                  pacing.unpricedWindows.includes("thisMonth"),
-                )}
-          </strong>
+    <section className="usage-section-block" aria-labelledby={headingId}>
+      <header className="usage-section-head">
+        <div className="usage-section-head-left">
+          <h3 id={headingId}>{t("Cost pacing & forecast")}</h3>
+          <span className="usage-section-hint">
+            {t("Local calendar · independent of period filter")}
+          </span>
         </div>
+        <div className="usage-section-head-right">
+          {dailyAvg && (
+            <span className="usage-section-hint">
+              {t("Month daily avg {0}", dailyAvg)}
+            </span>
+          )}
+          {hasPartial && (
+            <span
+              className="usage-pill-warning"
+              title={t(
+                "Some usage has no model pricing. Figures reflect known API costs only.",
+              )}
+            >
+              {t("Partial pricing")}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className="usage-pacing-strip">
         {(
           [
-            [t("Week over week"), trend("thisWeek", "previousWeek")],
-            [t("Month over month"), trend("thisMonth", "previousMonth")],
+            ["today", t("Today"), "var(--usage-series-1)"],
+            ["thisWeek", t("This week"), "var(--usage-series-3)"],
+            ["thisMonth", t("This month"), "var(--usage-series-2)"],
+            ["allTime", t("All time"), "var(--muted-foreground)"],
           ] as const
-        ).map(([label, change]) => (
-          <div key={label}>
-            <span>{label}</span>
-            <b data-direction={change?.direction}>{change?.text ?? "—"}</b>
+        ).map(([key, label, dotColor]) => {
+          const usd = pacing?.[`${key}Usd`]
+          const incomplete = pacing?.unpricedWindows.includes(key) ?? false
+          return (
+            <div key={key} className="usage-pacing-tile">
+              <strong
+                title={usd !== undefined ? format.exactMoney(usd) : undefined}
+              >
+                {pacing && usd !== undefined
+                  ? format.coveredCost(usd, incomplete)
+                  : "—"}
+              </strong>
+              <span className="usage-pacing-label">
+                <i
+                  className="usage-dot"
+                  style={{ background: dotColor }}
+                  aria-hidden="true"
+                />
+                {label}
+              </span>
+            </div>
+          )
+        })}
+
+        <div className="usage-pacing-tile usage-pacing-forecast">
+          <div className="usage-forecast-top">
+            <span className="usage-pacing-label">
+              {t("Monthly projection")}
+            </span>
+            <strong>
+              {pacing?.projectedMonthUsd === undefined
+                ? "—"
+                : format.coveredCost(
+                    pacing.projectedMonthUsd,
+                    pacing.unpricedWindows.includes("thisMonth"),
+                  )}
+            </strong>
           </div>
-        ))}
+          <div className="usage-forecast-trends">
+            <span
+              title={
+                wow?.pricedOnly
+                  ? t("Compared using priced spend only.")
+                  : undefined
+              }
+            >
+              {t("WoW")}{" "}
+              <b data-direction={wow?.direction}>{wow?.text ?? "—"}</b>
+            </span>
+            <span
+              title={
+                mom?.pricedOnly
+                  ? t("Compared using priced spend only.")
+                  : undefined
+              }
+            >
+              {t("MoM")}{" "}
+              <b data-direction={mom?.direction}>{mom?.text ?? "—"}</b>
+            </span>
+          </div>
+        </div>
       </div>
-    </UsageCard>
+    </section>
   )
 }

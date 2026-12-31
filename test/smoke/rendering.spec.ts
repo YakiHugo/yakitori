@@ -16,7 +16,11 @@ import type {
   VisualizationRestore,
 } from "../../src/protocol/visualization.ts"
 import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
-import { createSmokeEnvironment, enableDeveloperTools } from "./fixtures.ts"
+import {
+  createSmokeEnvironment,
+  enableDeveloperTools,
+  smokeWebmBytes,
+} from "./fixtures.ts"
 
 type RenderingApp = {
   modelInputs: readonly string[]
@@ -821,6 +825,48 @@ test("Markdown images load local, inline and HTTP sources during streaming and a
   await verify()
 })
 
+test("a workspace video keeps its position across turns and pauses behind another tab", async ({
+  page,
+  renderingApp,
+}) => {
+  await writeFile(join(renderingApp.workspace, "replay.webm"), smokeWebmBytes)
+  const prompt = "Show the recording."
+  await renderingApp.send(prompt)
+  await renderingApp.append(
+    prompt,
+    "[Replay](replay.webm) · [Still](smoke.png)",
+  )
+  await renderingApp.finish(prompt)
+  const replay = page.getByRole("link", { name: "Replay", exact: true })
+  await replay.click()
+  const player = page.locator(".workspace-file-preview video")
+  await expect(player).toHaveJSProperty("videoWidth", 64)
+  // Seeking to the final frame (1s) already marks this two-frame clip ended.
+  const position = 0.5
+  await player.evaluate((video: HTMLVideoElement, time) => {
+    video.currentTime = time
+  }, position)
+  await expect(player).toHaveJSProperty("seeking", false)
+  const followUp = "Continue."
+  await renderingApp.send(followUp)
+  await renderingApp.append(followUp, "Continuing.")
+  await renderingApp.finish(followUp)
+  await expect(player).toHaveJSProperty("currentTime", position)
+  await player.evaluate(async (video: HTMLVideoElement) => {
+    video.playbackRate = 0.25
+    await video.play()
+  })
+  await page.getByRole("link", { name: "Still", exact: true }).click()
+  await expect(player).toBeHidden()
+  await expect(player).toHaveJSProperty("paused", true)
+  await expect(player).toHaveJSProperty("ended", false)
+  await replay.click()
+  await expect(player).toBeVisible()
+  expect(
+    await player.evaluate((video: HTMLVideoElement) => video.currentTime),
+  ).toBeGreaterThanOrEqual(position)
+})
+
 test("a PDF keeps its reading position across turns but refreshes when the file changes", async ({
   page,
   renderingApp,
@@ -847,6 +893,11 @@ test("a PDF keeps its reading position across turns but refreshes when the file 
   await renderingApp.append(followUp, "Continuing.")
   await renderingApp.finish(followUp)
   await expect(fifth).toBeInViewport()
+
+  const search = pdf.getByRole("searchbox", { name: "Find in PDF" })
+  await search.fill("Three")
+  await expect(pdf.locator(".textLayer .highlight.selected")).toBeInViewport()
+  await expect(number).toHaveValue("3")
 
   await writeFile(path, pdfFixture(["Revised notes"]))
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))

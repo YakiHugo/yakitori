@@ -9,7 +9,7 @@ import {
   createExecutionViewState,
   executionEntries,
   projectExecutionView,
-} from "../../src/gui/execution-view.ts"
+} from "../../src/shared/execution-view.ts"
 import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,

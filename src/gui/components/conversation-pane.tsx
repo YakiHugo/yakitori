@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { ExecutionView } from "../execution-view.ts"
+import type { ExecutionView } from "../../shared/execution-view.ts"
 import { ConversationScrollContext } from "../hooks/conversation-scroll-context.ts"
 import type { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"

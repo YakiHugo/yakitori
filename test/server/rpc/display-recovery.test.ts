@@ -3,7 +3,7 @@ import {
   createExecutionViewState,
   type ExecutionViewState,
   reduceExecutionView,
-} from "../../../src/gui/execution-view.ts"
+} from "../../../src/shared/execution-view.ts"
 import { createEventEnvelope } from "../../../src/kernel/events.ts"
 import type { AppSessionEventEnvelope } from "../../../src/protocol/events.ts"
 import {

@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
 import { Transcript } from "../../src/gui/components/transcript.tsx"
-import { createExecutionViewState } from "../../src/gui/execution-view.ts"
+import { createExecutionViewState } from "../../src/shared/execution-view.ts"
 import {
   defaultPreferences,
   usePreferencesStore,
