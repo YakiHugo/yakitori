@@ -1,0 +1,82 @@
+.notebook-preview {
+  max-width: 90ch;
+  margin-inline: auto;
+  padding: 12px 16px 32px;
+  font-size: 13px;
+}
+
+.notebook-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.notebook-pages button {
+  padding: 5px;
+  border-radius: 4px;
+}
+
+.notebook-pages button:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+.notebook-pages button:disabled {
+  opacity: 0.35;
+}
+
+.notebook-cell {
+  margin-block: 16px;
+}
+
+.notebook-counter,
+.notebook-preview small {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.notebook-counter {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  white-space: pre;
+}
+
+.notebook-source > pre,
+.notebook-output pre {
+  max-height: 360px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  font: 12px / 1.6 var(--font-mono);
+  tab-size: 4;
+}
+
+.notebook-source > pre {
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 50%, var(--background));
+}
+
+.notebook-output {
+  margin-top: 6px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.notebook-output pre {
+  white-space: pre-wrap;
+}
+
+.notebook-output img {
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.notebook-output :is(img, small) {
+  padding-left: 12px;
+}

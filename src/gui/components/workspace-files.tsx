@@ -54,6 +54,11 @@ const OfficePreview = lazy(() =>
     default: module.OfficePreview,
   })),
 )
+const NotebookPreview = lazy(() =>
+  import("./notebook-preview.tsx").then((module) => ({
+    default: module.NotebookPreview,
+  })),
+)
 const officeExtensions = new Set(["docx", "xlsx", "pptx"])
 
 const iconButton =
@@ -145,22 +150,23 @@ export function WorkspaceFilePreview(
         />
       </Suspense>
     )
-  // Re-read on focus and turn changes without restarting an unchanged
-  // running page or losing the reader's PDF position and zoom.
-  const html = !props.skill && languageForPath(props.path) === "html"
+  // Keep stateful viewers mounted across focus and turn changes.
+  const fullDocument =
+    !props.skill &&
+    (languageForPath(props.path) === "html" || /\.ipynb$/i.test(props.path))
   const pdf = !props.skill && /\.pdf$/i.test(props.path)
   const playback = !props.skill && workspaceMediaMime(props.path)
   const refreshKey = `${activeTurnId ?? ""}:${revision}`
   return (
     <FilePreview
-      key={`${props.apiBase}:${props.cwd}:${props.path}:${html || pdf || playback ? "" : refreshKey}`}
+      key={`${props.apiBase}:${props.cwd}:${props.path}:${fullDocument || pdf || playback ? "" : refreshKey}`}
       {...props}
       playback={
         playback
           ? { video: playback.startsWith("video/"), revision: refreshKey }
           : undefined
       }
-      htmlRevision={html ? refreshKey : undefined}
+      documentRevision={fullDocument ? refreshKey : undefined}
       pdfRevision={pdf ? refreshKey : undefined}
       onEdit={plugins ? () => setEditing(true) : undefined}
     />
@@ -172,7 +178,7 @@ function FilePreview({
   apiBase,
   path,
   active = true,
-  htmlRevision,
+  documentRevision,
   pdfRevision,
   playback,
   lineTarget,
@@ -185,7 +191,7 @@ function FilePreview({
   apiBase: string
   path: string
   active?: boolean
-  htmlRevision: string | undefined
+  documentRevision: string | undefined
   pdfRevision: string | undefined
   playback: Readonly<{ video: boolean; revision: string }> | undefined
   lineTarget?: FileLineTarget
@@ -196,7 +202,7 @@ function FilePreview({
 }>) {
   const { t } = useTranslation()
   const [page, setPage] = useState<WorkspaceReadResponse>()
-  const [htmlDocument, setHtmlDocument] = useState<
+  const [fullDocument, setFullDocument] = useState<
     WorkspaceReadHtmlResponse | { error: string }
   >()
   const [asset, setAsset] = useState<ResolvedAssetUrl>()
@@ -226,31 +232,34 @@ function FilePreview({
   const isOffice = extension !== undefined && officeExtensions.has(extension)
   const language = languageForPath(path)
   const markdown = language === "markdown"
-  const html = htmlRevision !== undefined
+  const hasFullDocument = documentRevision !== undefined
+  const notebook = hasFullDocument && extension === "ipynb"
+  const html = hasFullDocument && !notebook
   const data =
     extension === "csv" || extension === "json" ? extension : undefined
   const diff = extension === "diff" || extension === "patch"
   const hasRenderedView =
-    markdown || html || data !== undefined || diff || isSvg
-  const documentOnly = hasRenderedView && !onEdit && !skill && !lineTarget
+    markdown || hasFullDocument || data !== undefined || diff || isSvg
+  const documentOnly =
+    hasRenderedView && !notebook && !onEdit && !skill && !lineTarget
   const rendered = documentOnly || (hasRenderedView && mode === "preview")
-  const htmlView = html && rendered
-  const liveRevision = htmlView && active ? htmlRevision : undefined
-  const preview = htmlView ? undefined : page
-  const loading = htmlView ? htmlDocument === undefined : fileLoading
+  const documentView = hasFullDocument && rendered
+  const liveRevision = documentView && active ? documentRevision : undefined
+  const preview = documentView ? undefined : page
+  const loading = documentView ? fullDocument === undefined : fileLoading
   const document =
-    htmlDocument && "content" in htmlDocument ? htmlDocument : undefined
-  const content = htmlView ? document?.content : preview?.content
+    fullDocument && "content" in fullDocument ? fullDocument : undefined
+  const content = documentView ? document?.content : preview?.content
   const previewError =
-    htmlView && htmlDocument && "error" in htmlDocument
-      ? htmlDocument.error
+    documentView && fullDocument && "error" in fullDocument
+      ? fullDocument.error
       : undefined
 
   useEffect(() => {
     const id = ++request.current
     const initialTarget = initialLineTarget.current
     if (isPlayable) return
-    if (html && !initialTarget) {
+    if (hasFullDocument && !initialTarget) {
       setLoading(false)
       return
     }
@@ -373,29 +382,31 @@ function FilePreview({
     isPlayable,
     pdfRevision,
     isOffice,
-    html,
+    hasFullDocument,
     skill,
     skillSessionId,
     skillProjectId,
   ])
 
-  // Only source views can use line windows. A page can end inside a style
-  // block or have the middle of a long line replaced with a truncation marker.
+  // A source window can end inside a style block or truncate an inline notebook image.
   useEffect(() => {
     if (liveRevision === undefined) {
-      setHtmlDocument(undefined)
+      setFullDocument(undefined)
       return
     }
     let current = true
     void getAppRpcClient(apiBase)
-      .request("workspace/readHtml", { cwd, path })
+      .request(notebook ? "workspace/readNotebook" : "workspace/readHtml", {
+        cwd,
+        path,
+      })
       .then(
         (result) => {
-          if (current) setHtmlDocument(result)
+          if (current) setFullDocument(result)
         },
         (cause: unknown) => {
           if (current)
-            setHtmlDocument({
+            setFullDocument({
               error:
                 cause instanceof Error
                   ? cause.message
@@ -406,13 +417,13 @@ function FilePreview({
     return () => {
       current = false
     }
-  }, [apiBase, cwd, path, liveRevision])
+  }, [apiBase, cwd, path, liveRevision, notebook])
 
   useEffect(() => {
     if (handledTargetId.current === lineTarget?.requestId) return
     handledTargetId.current = lineTarget?.requestId
     if (lineTarget === undefined) {
-      if (html) setMode("preview")
+      if (hasFullDocument) setMode("preview")
       return
     }
     if (!skill && (isPlayable || isPdf || isOffice || (isImage && !isSvg)))
@@ -462,7 +473,7 @@ function FilePreview({
     path,
     lineTarget,
     page,
-    html,
+    hasFullDocument,
     skill,
     isImage,
     isSvg,
@@ -548,7 +559,7 @@ function FilePreview({
 
   const showSource = async () => {
     setMode("source")
-    if ((!isSvg && !html) || page || fileLoading) return
+    if ((!isSvg && !hasFullDocument) || page || fileLoading) return
     const id = ++request.current
     setLoading(true)
     setError(undefined)
@@ -570,7 +581,7 @@ function FilePreview({
 
   const showPreview = async () => {
     setMode("preview")
-    if (html) setError(undefined)
+    if (hasFullDocument) setError(undefined)
     if (!isSvg || asset || loading) return
     const id = ++request.current
     setLoading(true)
@@ -787,7 +798,7 @@ function FilePreview({
         </div>
       )}
       {!documentOnly &&
-      (html ||
+      (hasFullDocument ||
         (preview && !preview.binary && lines.length > 0) ||
         (isSvg && (asset || failure))) ? (
         <div className="file-preview-toolbar">
@@ -924,9 +935,20 @@ function FilePreview({
             </PdfPreview>
           </Suspense>
         ) : null}
-        {active && htmlView && document ? (
+        {active && documentView && document ? (
           document.content === "" ? (
             <p className="file-preview-empty">{t("This file is empty.")}</p>
+          ) : notebook ? (
+            <Suspense
+              fallback={<p role="status">{t("Loading document viewer…")}</p>}
+            >
+              <div {...source}>
+                <NotebookPreview
+                  content={document.content}
+                  fallbackActions={fallbackActions}
+                />
+              </div>
+            </Suspense>
           ) : (
             <div className="h-full" {...source}>
               <HtmlPreview
