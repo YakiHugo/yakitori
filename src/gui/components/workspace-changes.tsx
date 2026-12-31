@@ -11,10 +11,7 @@ import { useEffect, useRef, useState } from "react"
 import type { GitDiffResponse } from "../../protocol/workspace.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import {
-  useWorkspaceStore,
-  type WorkspaceTab,
-} from "../store/workspace-store.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { spinActivityIcon } from "./activity-motion.ts"
 import { DiffView } from "./cells/diff-view.tsx"
 import { type ChangeFileItem, ChangeFileTree } from "./change-file-tree.tsx"
@@ -22,19 +19,17 @@ import { Select } from "./ui/select.tsx"
 import { ChangeStats } from "./change-stats.tsx"
 import "./workspace-changes.css"
 
-type ChangeTarget = Extract<WorkspaceTab, { kind: "changes" }>["target"]
 type ChangesProps = Readonly<{
   cwd: string
   apiBase: string
   active?: boolean
-  target?: ChangeTarget
 }>
 
 export function WorkspaceChanges(props: ChangesProps) {
   return <ChangesBrowser key={`${props.apiBase}:${props.cwd}`} {...props} />
 }
 
-function ChangesBrowser({ cwd, apiBase, active = true, target }: ChangesProps) {
+function ChangesBrowser({ cwd, apiBase, active = true }: ChangesProps) {
   const { t } = useTranslation()
   const { status, loading, error, refresh, revision } = useWorkspaceGitStatus({
     cwd,
@@ -45,16 +40,6 @@ function ChangesBrowser({ cwd, apiBase, active = true, target }: ChangesProps) {
   const [query, setQuery] = useState("")
   const [selectedKey, setSelectedKey] = useState<string>()
   const [showFiles, setShowFiles] = useState(true)
-  useEffect(() => {
-    if (!target) return
-    setScope("all")
-    setQuery("")
-    setSelectedKey(
-      target.path === undefined
-        ? undefined
-        : `${target.staged ? "staged" : "unstaged"}:${target.path}`,
-    )
-  }, [target])
 
   const entries = status?.entries ?? []
   const unstaged: ChangeFileItem[] = entries
