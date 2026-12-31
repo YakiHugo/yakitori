@@ -28,9 +28,9 @@ const CODEX_APP_SERVER_TIMEOUT_MS = 12_000
 const MAX_STDOUT_BYTES = 256 * 1024
 const MAX_STDERR_BYTES = 16 * 1024
 
-export type EngineUsageKind = "antigravity" | "codex" | "grok"
+type EngineUsageKind = "antigravity" | "codex" | "grok"
 
-export function detectEngineUsageKind(
+function detectEngineUsageKind(
   settings: AcpEngineSettings | undefined,
 ): EngineUsageKind | undefined {
   if (!settings || settings.enabled === false) return undefined
@@ -176,7 +176,7 @@ async function readAntigravityEngineUsage(input: {
   }
 }
 
-export function parseAntigravityUsage(
+function parseAntigravityUsage(
   stdout: string,
 ): readonly ApiRateLimitBucket[] | undefined {
   const trimmed = stdout.trim()
@@ -599,7 +599,7 @@ async function readCodexAppServerRateLimits(input: {
   }
 }
 
-export function parseCodexAppServerRateLimits(value: unknown):
+function parseCodexAppServerRateLimits(value: unknown):
   | Readonly<{
       plan?: string
       buckets: readonly ApiRateLimitBucket[]

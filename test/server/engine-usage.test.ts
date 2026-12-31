@@ -5,10 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ApiReadSubscriptionResponse } from "../../src/protocol/application.ts"
 import { AcpRpcError } from "../../src/server/engines/acp/stdio.ts"
 import type { EngineAdapter } from "../../src/server/engines/engine.ts"
-import {
-  parseAntigravityUsage,
-  readEngineUsage,
-} from "../../src/server/engines/usage.ts"
+import { readEngineUsage } from "../../src/server/engines/usage.ts"
 import { UsageSnapshotCache } from "../../src/server/usage-cache.ts"
 
 const tempDirs: string[] = []
@@ -50,35 +47,6 @@ afterEach(async () => {
   )
 })
 
-describe("parseAntigravityUsage", () => {
-  it("avoids IEEE-754 double-subtraction rounding bias at .xx5 remaining fractions", () => {
-    const stdout = JSON.stringify({
-      status: "SUCCESS",
-      command: {
-        name: "usage",
-        data: {
-          groups: [
-            {
-              name: "Gemini Models",
-              buckets: [
-                { window: "5h", remaining_fraction: 0.285 },
-                { window: "weekly", remaining_fraction: 0.565 },
-                { name: "Extra", remaining_fraction: 0.575 },
-              ],
-            },
-          ],
-        },
-      },
-    })
-    const buckets = parseAntigravityUsage(stdout) ?? []
-    expect(
-      buckets.map((bucket) =>
-        Math.round(Math.min(100, Math.max(0, 100 - bucket.usedPercent))),
-      ),
-    ).toEqual([29, 57, 58])
-  })
-})
-
 describe("readEngineUsage", () => {
   it("invokes agy with strictly ['usage', '--json'] and maps success, login, and unsupported outputs", async () => {
     const dir = await makeTempDir()
@@ -106,7 +74,10 @@ describe("readEngineUsage", () => {
             groups: [
               {
                 name: "Gemini Models",
-                buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.95 }]
+                buckets: [
+                  { id: "gemini-5h", window: "5h", remaining_fraction: 0.285 },
+                  { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.95 }
+                ]
               }
             ]
           }
@@ -135,6 +106,12 @@ describe("readEngineUsage", () => {
       usage: {
         status: "available",
         buckets: [
+          {
+            name: "Gemini Models · 5-hour",
+            window: "5-hour",
+            group: "Gemini Models",
+            usedPercent: 71.5,
+          },
           {
             name: "Gemini Models · Weekly",
             window: "Weekly",
