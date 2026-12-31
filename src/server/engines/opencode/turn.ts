@@ -85,8 +85,10 @@ export function openCodeHistory(session: Row, messages: unknown) {
   return events
 }
 
+type TurnServer = Pick<OpenCodeServer, "connected" | "request" | "json">
+
 export class OpenCodeTurn {
-  readonly #server: OpenCodeServer
+  readonly #server: TurnServer
   readonly #cwd: string
   readonly #sessionId: string
   readonly #path: string
@@ -96,10 +98,10 @@ export class OpenCodeTurn {
   readonly #assistants = new Set<string>()
   readonly #parts = new Map<string, { reasoning: boolean; length: number }>()
   #dispatched = false
-  #cancelled = false
+  #cancellation: Promise<void> | undefined
 
   constructor(
-    server: OpenCodeServer,
+    server: TurnServer,
     cwd: string,
     sessionId: string,
     turn: DirectTurn,
@@ -156,9 +158,15 @@ export class OpenCodeTurn {
         )
       } else this.#turn.end("completed")
     } catch (error) {
-      if (
+      if (this.#cancellation) {
+        // The event stream may close before the session abort is acknowledged.
+        const cancelled = await this.#cancellation.then(
+          () => true,
+          () => false,
+        )
+        if (cancelled) return this.#turn.end("cancelled")
+      } else if (
         this.#dispatched &&
-        !this.#cancelled &&
         this.#server.connected &&
         !signal.aborted
       ) {
@@ -167,10 +175,7 @@ export class OpenCodeTurn {
           .json(this.#cwd, `${this.#path}/abort`, {})
           .catch(() => {})
       }
-      this.#turn.end(
-        this.#cancelled ? "cancelled" : "disconnected",
-        String(error),
-      )
+      this.#turn.end("disconnected", String(error))
     } finally {
       this.#stream.abort()
     }
@@ -288,9 +293,19 @@ export class OpenCodeTurn {
 
   async cancel() {
     if (this.#turn.ended) return
-    if (this.#dispatched)
-      await this.#server.json(this.#cwd, `${this.#path}/abort`, {})
-    this.#cancelled = true
+    this.#cancellation ??= this.#requestCancellation()
+    await this.#cancellation
+  }
+
+  async #requestCancellation() {
+    if (this.#dispatched) {
+      try {
+        await this.#server.json(this.#cwd, `${this.#path}/abort`, {})
+      } catch (error) {
+        this.#cancellation = undefined
+        throw error
+      }
+    }
     this.#stream.abort()
   }
 
