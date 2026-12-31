@@ -186,6 +186,12 @@ describe("goal handlers", () => {
       { reviewer: { kind: "native", selection: { model: "test" } } },
       {
         reviewer: {
+          kind: "native",
+          selection: { provider: "faux", model: "scripted", speed: " " },
+        },
+      },
+      {
+        reviewer: {
           kind: "acp",
           engineId: "test",
           model: { configId: "model", value: "" },
