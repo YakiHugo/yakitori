@@ -973,8 +973,8 @@ export const zhCNSettings = {
   "All tools are disabled for WeChat.": "微信会话不能使用任何工具。",
   "WeChat can only read and search workspace files (read_file, grep, glob).":
     "微信会话只能读取和搜索工作区文件（read_file、grep、glob）。",
-  "WeChat uses the same tools and approval policy as the desktop app. Some actions may run automatically.":
-    "微信会话使用与桌面端相同的工具和审批策略，部分操作可能自动执行。",
+  "Each engine controls its own tools and approvals. Some actions may run automatically.":
+    "工具和审批策略由各引擎控制，部分操作可能自动执行。",
   "After a mode change, your next message starts a new WeChat session.":
     "切换模式后，下一条消息会开启新的微信会话。",
   "Chat only": "仅对话",
@@ -983,12 +983,32 @@ export const zhCNSettings = {
   "Enable Super Agent for WeChat?": "为微信启用 Super Agent？",
   "Yakitori may act on messages from {0} without asking first. It can edit files, run shell commands, control your browser and computer, and use MCP tools.":
     "收到 {0} 的微信消息后，Yakitori 可能不经确认就修改文件、执行 Shell 命令、操作浏览器和电脑，或调用 MCP 工具。",
-  "WeChat uses the desktop app’s tools and approval policy. Browser control needs the desktop app. Computer control needs a connected Mac and system permissions.":
-    "工具和审批策略与桌面端相同。操作浏览器需要运行桌面应用，操作电脑需要连接 Mac 并授予系统权限。",
+  "Each engine controls its own tools and approvals. Check its settings before giving WeChat access.":
+    "各引擎自行控制工具和审批策略。开放给微信前，请检查对应引擎的设置。",
   "Enable Super Agent": "启用 Super Agent",
-  "WeChat conversation": "微信专属会话",
-  "Inspect replies and full history in Yakitori's dedicated WeChat session.":
-    "在 Yakitori 专属微信会话中查看回复与完整记录。",
+  "Main agent": "主 Agent",
+  "Use main agent": "跟随主 Agent",
+  "Additional engines and models": "额外授权的引擎和模型",
+  "Only the main agent’s engine and engines you allow here can handle WeChat messages, resume desktop conversations or receive delegated tasks.":
+    "只有主 Agent 使用的引擎和这里授权的引擎可以处理微信消息、续聊桌面会话或接收委派任务。",
+  "Allowed engine {0}": "已授权引擎 {0}",
+  "Check this engine’s connection in Settings.": "请在设置中检查此引擎的连接。",
+  "WeChat projects": "微信可访问的项目",
+  "After saving, WeChat starts in the first project. You can set a main agent per project.":
+    "保存后默认进入第一个项目。每个项目都可以单独指定主 Agent。",
+  "WeChat uses the default workspace until you add a project.":
+    "未添加项目时，微信使用默认工作区。",
+  "Resume desktop conversations": "续聊桌面会话",
+  "WeChat can read and continue eligible conversations in the selected projects.":
+    "允许微信查看并继续上述项目中符合条件的桌面会话。",
+  "Cross-engine delegation": "跨引擎委派",
+  "Let Yakitori share tasks with other allowed engines. Each engine’s own tools are managed separately.":
+    "允许 Yakitori 将任务交给其他已授权引擎。各引擎自身的工具仍由其独立管理。",
+  "Saving unlinks the current conversation. Your next message starts a new one.":
+    "保存后将解除当前会话绑定，下一条微信消息会开启新会话。",
+  "WeChat conversation": "微信当前会话",
+  "Open the conversation currently linked to WeChat.": "查看微信当前关联的会话。",
+  "Could not open this conversation.": "无法打开此会话。",
   "Open session": "打开会话",
   "Owner account": "绑定主人账号",
   "Only messages from this WeChat user are accepted.":
@@ -999,6 +1019,8 @@ export const zhCNSettings = {
   "Ask WeChat security to require a phone PIN during QR binding (optional; WeChat may still require it automatically).":
     "绑定时主动请求微信安全侧弹出手机 PIN 码校验（可选；微信安全侧也可能自动要求校验）。",
   "WeChat commands": "微信可用指令",
+  "List or switch WeChat projects": "查看或切换微信项目",
+  "Find or resume a conversation": "查看或继续会话",
   "Check current session, mode, and running task": "查看当前会话、权限模式与运行状态",
   "Stop the active WeChat task": "中止当前正在运行的微信任务",
   "Start a fresh WeChat conversation": "开启一个新的微信对话会话",

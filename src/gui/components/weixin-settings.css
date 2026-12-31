@@ -129,6 +129,70 @@
   color: #e2b34f;
 }
 
+.weixin-policy {
+  min-width: 0;
+}
+
+.weixin-policy .weixin-policy-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.weixin-policy .weixin-policy-block p {
+  margin: 0;
+}
+
+.weixin-policy-line,
+.weixin-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weixin-target {
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.weixin-target .ui-select-trigger {
+  width: auto;
+  flex: 1 1 118px;
+}
+
+.weixin-target .ui-select-trigger:nth-child(2) {
+  flex: 1.8 1 144px;
+}
+
+.weixin-target .ui-select-trigger:nth-child(3) {
+  flex: 0.6 1 90px;
+}
+
+.weixin-project > span {
+  width: min(20%, 138px);
+}
+
+.weixin-policy-line > .ui-select-trigger {
+  max-width: min(48%, 184px);
+}
+
+.weixin-project .ui-select-trigger:only-child {
+  flex: 0 1 184px;
+}
+
+@container settings (max-width: 580px) {
+  .weixin-project {
+    flex-wrap: wrap;
+  }
+
+  .weixin-project > span {
+    width: 100%;
+  }
+}
+
 .weixin-commands-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
