@@ -25,7 +25,30 @@ export async function sampleVideo(url: string, signal?: AbortSignal) {
     const listeners = new AbortController()
     return new Promise<void>((resolve, reject) => {
       const options = { signal: listeners.signal }
-      video.addEventListener(event, () => resolve(), options)
+      // Chromium may signal loadeddata or seeked while drawImage still sees
+      // a blank canvas or the previous frame. Subscribe before starting the
+      // operation so that either notification can arrive first.
+      let ready = false
+      let presented =
+        event === "durationchange" ||
+        typeof video.requestVideoFrameCallback !== "function"
+      if (!presented) {
+        const id = video.requestVideoFrameCallback(() => {
+          presented = true
+          if (ready) resolve()
+        })
+        listeners.signal.addEventListener("abort", () =>
+          video.cancelVideoFrameCallback(id),
+        )
+      }
+      video.addEventListener(
+        event,
+        () => {
+          ready = true
+          if (presented) resolve()
+        },
+        options,
+      )
       video.addEventListener("error", () => reject(failure()), options)
       deadline.addEventListener("abort", () => reject(failure()), options)
       start()
@@ -67,7 +90,7 @@ export async function sampleVideo(url: string, signal?: AbortSignal) {
     for (let i = 0; i < count; i++) {
       const time =
         (i * (duration - Math.min(0.04, duration / 10))) / (count - 1)
-      if (i > 0 || video.currentTime !== 0 || video.seeking)
+      if (video.currentTime !== time || video.seeking)
         await wait("seeked", () => {
           video.currentTime = time
         })
