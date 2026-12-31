@@ -274,6 +274,50 @@ it.each(
   })
 })
 
+it.skipIf(process.platform === "win32")(
+  "stops a merged edit when a second path changes targets after preflight",
+  async () => {
+    await withWorkspace(async (workspaceRoot) => {
+      const original = join(workspaceRoot, "original.txt")
+      const other = join(workspaceRoot, "other.txt")
+      const alias = join(workspaceRoot, "alias.txt")
+      await writeFile(original, "one two")
+      await writeFile(other, "one two")
+      await realFs.symlink(original, alias)
+      vi.mocked(link).mockImplementationOnce(async (from, to) => {
+        await realFs.link(from, to)
+        await rm(alias)
+        await realFs.symlink(other, alias)
+      })
+
+      const result = await createEditFileTool().execute(
+        {
+          edits: [
+            { path: "first.txt", oldString: "", newString: "created" },
+            { path: "original.txt", oldString: "one", newString: "ONE" },
+            { path: "alias.txt", oldString: "two", newString: "TWO" },
+          ],
+        },
+        { workspaceRoot },
+      )
+      expect(result).toMatchObject({
+        ok: false,
+        code: "path_changed",
+        output: {
+          failedPath: "alias.txt",
+          changes: [{ path: "first.txt", kind: "add" }],
+          fileObservations: [{ path: "first.txt", sha256: digest("created") }],
+        },
+      })
+      expect(await readFile(join(workspaceRoot, "first.txt"), "utf8")).toBe(
+        "created",
+      )
+      expect(await readFile(original, "utf8")).toBe("one two")
+      expect(await readFile(other, "utf8")).toBe("one two")
+    })
+  },
+)
+
 it("identifies a later edit CAS failure and retains prior changes and the CAS diagnostic", async () => {
   await withWorkspace(async (workspaceRoot) => {
     const b = join(workspaceRoot, "b.txt")
