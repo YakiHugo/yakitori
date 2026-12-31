@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { basename, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import {
@@ -20,6 +21,7 @@ import {
 } from "../protocol/memory.ts"
 import type {
   MemoryArchiveParams,
+  CodexMemoryExport,
   MemoryCreateParams,
   MemoryEntryMutationResponse,
   MemoryForgetParams,
@@ -50,6 +52,8 @@ import {
   resolveProjectConfigRoot,
 } from "./session-workspace.ts"
 import { importBlocker, parseMemoryImport } from "./memory-transfer.ts"
+import {listCodexMemoryFiles,publishCodexMemoryNote} from "./codex-memory-files.ts"
+import {codexMemoryNote,sensitiveMemory} from "../shared/memory-transfer.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
 
@@ -182,6 +186,28 @@ export class MemoryService {
     }
   }
 
+  async exportToCodex(params: CodexMemoryExport) {
+    const {layout,root,scope,selected} = params
+    const directories = await listCodexMemoryFiles()
+    if (!directories.some(dir => dir.layout === layout && dir.root === root))
+      throw new MemoryStoreConflictError("Codex directory changed. Preview again.")
+    const result = await this.list({...params, scope,status:"active"})
+    const entries = new Map(result.entries.map(entry => [entry.id,entry]))
+    const chosen = selected.map(({id,revision}) => {
+      const entry = entries.get(id)
+      if (!entry || entry.revision !== revision || entry.mateId !== this.activeMateId ||
+          sensitiveMemory(`${entry.title}\n${entry.body}`))
+        throw new MemoryStoreConflictError("Memory changed or contains private details. Preview again.")
+      entries.delete(id)
+      return entry
+    })
+    const note = codexMemoryNote(chosen)
+    const timestamp = new Date(this.#now()).toISOString().slice(0,19).replaceAll(":","-")
+    const filename = `${timestamp}-yakitori-${randomUUID()}.md`
+    return { path: await publishCodexMemoryNote(layout, filename,
+      `${note}\n<!-- yakitori-export ${sha256Hex(note)} -->\n`) }
+  }
+
   async #reviewImport(params: MemoryImportParams) {
     const mateId = this.activeMateId
     const workspace = await this.#resolveWorkspace(params.cwd, params.projectId)
@@ -189,7 +215,7 @@ export class MemoryService {
       throw new MemoryStoreValidationError("Open a persistent project to import project memory.")
     const target = { mateId, scope: params.scope,
       ...(params.scope === "project" && workspace.projectKey ? {projectKey: workspace.projectKey} : {}) }
-    const candidates = parseMemoryImport(params)
+    const candidates = await parseMemoryImport(params)
     if (!candidates.length) throw new MemoryStoreValidationError("No memories found.")
     const states = this.#store.reviewImports(target, candidates)
     const items = candidates.map((candidate, index): MemoryImportPreview => {

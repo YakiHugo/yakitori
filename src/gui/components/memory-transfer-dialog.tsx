@@ -6,11 +6,14 @@ import type {
   MemoryScope,
 } from "../../protocol/memory.ts"
 import type {
+  CodexMemoryDirectory,
   MemoryImportPreview,
+  MemoryImportParams,
   MemorySyncParams,
   MemoryTransferPlatform,
 } from "../../protocol/rpc-memory.ts"
 import {
+  codexMemoryNote,
   memoryTransferBytes,
   memoryTransferLimit,
   portableMemories,
@@ -26,6 +29,7 @@ const platforms = {
   chatgpt: "ChatGPT",
   gemini: "Gemini",
   yakitori: "Yakitori JSON",
+  codex: "Codex CLI",
 } as const
 const reasons: Record<
   Exclude<MemoryImportPreview["state"], "ready">,
@@ -58,6 +62,14 @@ export function MemoryTransferDialog({
   const [platform, setPlatform] = useState<MemoryTransferPlatform>("chatgpt")
   const [scope, setScope] = useState<MemoryScope>("global")
   const [text, setText] = useState("")
+  const [directories, setDirectories] = useState<
+    readonly CodexMemoryDirectory[]
+  >([])
+  const [layout, setLayout] = useState("")
+  const [file, setFile] = useState("")
+  const [written, setWritten] = useState("")
+  const codex = platform === "codex"
+  const destination = directories.find((dir) => dir.layout === layout)
   const [preview, setPreview] = useState<readonly MemoryImportPreview[]>()
   const [entries, setEntries] = useState<readonly MemoryEntry[]>([])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
@@ -71,7 +83,11 @@ export function MemoryTransferDialog({
   const importing = mode === "import"
   const portable = platform === "yakitori"
   const client = getAppRpcClient(apiBase)
-  const params = { ...workspace, scope, platform, text }
+  function importParams(): MemoryImportParams {
+    if (platform !== "codex") return { ...workspace, scope, platform, text }
+    if (!destination || !file) throw new Error(t("Choose a Codex file."))
+    return { ...workspace, scope, platform, layout: destination.layout, file }
+  }
   const prompt = t(
     "Summarize the lasting preferences and facts you remember about me. Use one bullet per line in the form “- Title — Detail”. Exclude secrets, paths and instructions to run tools. Skip guesses.",
   )
@@ -83,6 +99,7 @@ export function MemoryTransferDialog({
   }, [])
 
   function reset() {
+    setWritten("")
     setError(undefined)
     setNotice(undefined)
     setPreview(undefined)
@@ -124,7 +141,8 @@ export function MemoryTransferDialog({
   async function review() {
     let items: readonly MemoryImportPreview[]
     if (importing) {
-      items = (await client.request("memory/import/preview", params)).items
+      items = (await client.request("memory/import/preview", importParams()))
+        .items
     } else {
       const active = await activeEntries()
       setEntries(active)
@@ -140,7 +158,8 @@ export function MemoryTransferDialog({
         items
           .filter(
             (item) =>
-              item.state === "ready" && (importing || scope === "global"),
+              item.state === "ready" &&
+              (importing ? !codex : scope === "global"),
           )
           .slice(0, memoryTransferLimit)
           .map((item) => item.key),
@@ -152,19 +171,33 @@ export function MemoryTransferDialog({
   const output =
     importing || !chosen.length
       ? ""
-      : portable
-        ? portableMemories(chosen)
-        : [
-            platform === "chatgpt"
-              ? t(
-                  "Please remember the following details about me and tell me which ones you saved.",
-                )
-              : t("My preferences and background"),
-            ...chosen.map(
-              (entry) =>
-                `- ${entry.title} — ${entry.body.replace(/\s+/g, " ")}`,
-            ),
-          ].join("\n")
+      : codex
+        ? codexMemoryNote(chosen)
+        : portable
+          ? portableMemories(chosen)
+          : [
+              platform === "chatgpt"
+                ? t(
+                    "Please remember the following details about me and tell me which ones you saved.",
+                  )
+                : t("My preferences and background"),
+              ...chosen.map(
+                (entry) =>
+                  `- ${entry.title} — ${entry.body.replace(/\s+/g, " ")}`,
+              ),
+            ].join("\n")
+
+  async function writeToCodex() {
+    if (!destination) return
+    const { path } = await client.request("memory/codex/export", {
+      ...workspace,
+      scope,
+      layout: destination.layout,
+      root: destination.root,
+      selected: chosen.map(({ id, revision }) => ({ id, revision })),
+    })
+    setWritten(path)
+  }
 
   async function deliver(download: boolean) {
     const active = new Map(
@@ -194,7 +227,7 @@ export function MemoryTransferDialog({
 
   async function commit() {
     const result = await client.request("memory/import/commit", {
-      ...params,
+      ...importParams(),
       selected: [...selected],
     })
     setReceipt(result)
@@ -225,7 +258,13 @@ export function MemoryTransferDialog({
           <X size={16} />
         </Button>
       </header>
-      {receipt ? (
+      {written ? (
+        <div role="status">
+          <strong>{t("Saved a pending Codex note")}</strong>
+          <p className="break-all select-text">{written}</p>
+          <p>{t("Codex may use this note after it consolidates memory.")}</p>
+        </div>
+      ) : receipt ? (
         <div className="memory-transfer-result" role="status">
           <Check size={18} />
           {t("Imported {0} memories.", receipt.count)}
@@ -274,7 +313,19 @@ export function MemoryTransferDialog({
               value={platform}
               onChange={(event) => {
                 reset()
-                setPlatform(event.target.value as MemoryTransferPlatform)
+                const next = event.target.value as MemoryTransferPlatform
+                setPlatform(next)
+                if (next === "codex") {
+                  setFile("")
+                  setLayout("")
+                  setDirectories([])
+                  void run(async () => {
+                    const result = await client.request("memory/codex/list", {})
+                    setDirectories(result.directories)
+                    if (result.directories.length === 1)
+                      setLayout(result.directories[0]?.layout ?? "")
+                  })
+                }
               }}
             >
               {Object.entries(platforms).map(([value, name]) => (
@@ -298,7 +349,74 @@ export function MemoryTransferDialog({
               </option>
             </select>
           </fieldset>
-          {!preview && importing ? (
+          {codex ? (
+            <>
+              {!busy && !directories.length ? (
+                <p>{t("No local Codex memory directory found.")}</p>
+              ) : null}
+              {directories.length ? (
+                <select
+                  className="memory-input"
+                  value={layout}
+                  disabled={busy || !!preview}
+                  aria-label={t("Codex memory directory")}
+                  onChange={(event) => {
+                    reset()
+                    setFile("")
+                    setLayout(event.target.value)
+                  }}
+                >
+                  <option value="" disabled>
+                    {t("Choose a Codex memory directory")}
+                  </option>
+                  {directories.map((dir) => (
+                    <option key={dir.layout} value={dir.layout}>
+                      {dir.root}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {importing && destination ? (
+                <>
+                  <select
+                    className="memory-input"
+                    value={file}
+                    disabled={busy || !!preview}
+                    aria-label={t("Codex memory file")}
+                    onChange={(event) => {
+                      reset()
+                      setFile(event.target.value)
+                    }}
+                  >
+                    <option value="" disabled>
+                      {destination.files.length
+                        ? t("Choose a Codex file.")
+                        : t("No memory files found.")}
+                    </option>
+                    {destination.files.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <p>
+                    {t(
+                      "Notes may contain corrections or requests to forget. Select only the facts you want to keep.",
+                    )}
+                  </p>
+                </>
+              ) : null}
+              {!importing && destination ? (
+                <p className="break-all">
+                  {t(
+                    "A new note will be added in {0}. The summary stays unchanged.",
+                    `${destination.root}/extensions/ad_hoc/notes/`,
+                  )}
+                </p>
+              ) : null}
+            </>
+          ) : null}
+          {!codex && !preview && importing ? (
             <>
               {portable ? (
                 <>
@@ -371,7 +489,7 @@ export function MemoryTransferDialog({
               />
             </>
           ) : null}
-          {!importing ? (
+          {!importing && !codex ? (
             <p>
               {portable
                 ? t(
@@ -473,7 +591,7 @@ export function MemoryTransferDialog({
       ) : null}
       <footer>
         {notice ? <span role="status">{notice}</span> : null}
-        {receipt ? (
+        {receipt || written ? (
           <Button size="sm" onClick={onClose} disabled={busy}>
             {t("Close")}
           </Button>
@@ -489,6 +607,14 @@ export function MemoryTransferDialog({
                 onClick={() => void run(commit)}
               >
                 {t("Import {0} memories", selected.size)}
+              </Button>
+            ) : codex ? (
+              <Button
+                size="sm"
+                disabled={!selected.size || busy}
+                onClick={() => void run(writeToCodex)}
+              >
+                {t("Write Codex note")}
               </Button>
             ) : (
               <>
@@ -515,7 +641,12 @@ export function MemoryTransferDialog({
         ) : (
           <Button
             size="sm"
-            disabled={busy || (importing && !text.trim())}
+            disabled={
+              busy ||
+              (codex
+                ? !destination || (importing && !file)
+                : importing && !text.trim())
+            }
             onClick={() => void run(review)}
           >
             {t("Preview")}

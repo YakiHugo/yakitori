@@ -32,6 +32,8 @@ import type {
   MemoryUpdateParams,
 } from "../../protocol/rpc-memory.ts"
 import type { MemoryService } from "../memory-service.ts"
+import { listCodexMemoryFiles } from "../codex-memory-files.ts"
+import { memoryTransferLimit } from "../../shared/memory-transfer.ts"
 import { ApiErrorCode } from "../protocol.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import {
@@ -329,10 +331,25 @@ function parseSessionModeSetParams(
   return { threadId, mode }
 }
 
+function parseCodexLayout(value: unknown) {
+  if (value !== "memories" && value !== "memories_v2")
+    throw invalidParams("Choose a Codex memory directory.")
+  return value
+}
+
 function parseImportParams(
   record: Record<string, unknown>,
 ): MemoryImportParams {
   const { platform } = record
+  if (platform === "codex") {
+    return {
+      ...parseSyncParams(record),
+      scope: parseMemoryScope(record.scope),
+      platform,
+      layout: parseCodexLayout(record.layout),
+      file: requiredNonEmptyString(record.file, "file"),
+    }
+  }
   if (
     platform !== "chatgpt" &&
     platform !== "gemini" &&
@@ -349,6 +366,48 @@ function parseImportParams(
 }
 
 export const memoryMethods: readonly RpcMethodDefinition[] = [
+  {
+    method: "memory/codex/list",
+    scope: () => ({ kind: "globalSharedRead", name: "memory" }),
+    async invoke(_params, context) {
+      requireMemoryService(context, "memory/codex/list")
+      return {
+        result: { directories: await runMemoryService(listCodexMemoryFiles) },
+      }
+    },
+  },
+  {
+    method: "memory/codex/export",
+    scope: () => ({ kind: "global", name: "memory" }),
+    async invoke(params, context) {
+      const service = requireMemoryService(context, "memory/codex/export")
+      const record = requireParamsRecord(params, "memory/codex/export")
+      if (
+        !Array.isArray(record.selected) ||
+        !record.selected.length ||
+        record.selected.length > memoryTransferLimit
+      )
+        throw invalidParams("Select a batch of memories to export.")
+      const selected = record.selected.map((item: unknown) => {
+        const row = requireParamsRecord(item, "selected")
+        const revision = optionalExpectedRevision(row.revision)
+        if (revision === undefined)
+          throw invalidParams("Missing memory revision.")
+        return { id: requiredNonEmptyString(row.id, "id"), revision }
+      })
+      return {
+        result: await runMemoryService(() =>
+          service.exportToCodex({
+            ...parseSyncParams(record),
+            layout: parseCodexLayout(record.layout),
+            root: requiredNonEmptyString(record.root, "root"),
+            scope: parseMemoryScope(record.scope),
+            selected,
+          }),
+        ),
+      }
+    },
+  },
   {
     method: "memory/import/preview",
     scope: () => ({ kind: "globalSharedRead", name: "memory" }),

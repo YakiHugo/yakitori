@@ -101,14 +101,31 @@ export type MemorySessionModeResponse = Readonly<{
   mode: ThreadMemoryMode
 }>
 
-export type MemoryTransferPlatform = "chatgpt" | "gemini" | "yakitori"
+export type MemoryTransferPlatform = "chatgpt" | "gemini" | "yakitori" | "codex"
+
+export type CodexMemoryLayout = "memories" | "memories_v2"
+export type CodexMemoryDirectory = Readonly<{
+  layout: CodexMemoryLayout
+  root: string
+  files: readonly string[]
+}>
+export type CodexMemoryExport = MemorySyncParams &
+  Readonly<{
+    layout: CodexMemoryLayout
+    root: string
+    scope: MemoryScope
+    selected: readonly Readonly<{ id: string; revision: number }>[]
+  }>
 
 export type MemoryImportParams = MemorySyncParams &
-  Readonly<{
-    scope: MemoryScope
-    platform: MemoryTransferPlatform
-    text: string
-  }>
+  Readonly<{ scope: MemoryScope }> &
+  (
+    | Readonly<{
+        platform: Exclude<MemoryTransferPlatform, "codex">
+        text: string
+      }>
+    | Readonly<{ platform: "codex"; layout: CodexMemoryLayout; file: string }>
+  )
 
 export type MemoryImportPreview = Readonly<{
   key: string
@@ -123,6 +140,8 @@ export type MemoryImportCommit = MemoryImportParams &
   Readonly<{ selected: readonly string[] }>
 
 export type MemoryRpcParams = Readonly<{
+  "memory/codex/list": Record<string, never>
+  "memory/codex/export": CodexMemoryExport
   "memory/import/preview": MemoryImportParams
   "memory/import/commit": MemoryImportCommit
   "memory/import/undo": Readonly<{ revisionId: string }>
@@ -138,6 +157,10 @@ export type MemoryRpcParams = Readonly<{
 }>
 
 export type MemoryRpcResponses = Readonly<{
+  "memory/codex/list": Readonly<{
+    directories: readonly CodexMemoryDirectory[]
+  }>
+  "memory/codex/export": Readonly<{ path: string }>
   "memory/import/preview": Readonly<{ items: readonly MemoryImportPreview[] }>
   "memory/import/commit": Readonly<{ revisionId: string; count: number }>
   "memory/import/undo": Readonly<{ count: number }>
