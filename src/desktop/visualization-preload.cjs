@@ -309,6 +309,53 @@ ipcRenderer.once("mount", (_, html, chart) => {
   html.dark{color-scheme:dark}
   body{margin:0;display:flow-root;font:14px/1.6 system-ui,sans-serif;color:CanvasText}
   button,input,select,textarea{font:inherit}
+
+  /* Opt in per fragment so replayed HTML keeps its original layout. Keep
+     specificity low so the fragment can override these chat defaults. */
+  :where(main[data-viz]) {
+    --viz-bg: light-dark(white, oklch(.205 0 0));
+    --viz-text: light-dark(#1a1c1f, oklch(.985 0 0));
+    --viz-muted: light-dark(#62666e, #a1a1aa);
+    --viz-line: light-dark(oklch(.922 0 0), #ffffff1a);
+    --viz-accent: light-dark(#305d9f, #8dbbff);
+    background: var(--viz-bg);
+    color: var(--viz-text);
+    accent-color: var(--viz-accent);
+    font: 14px/1.625 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow-wrap: anywhere;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 4px 16px 16px;
+
+    &, * { box-sizing: border-box }
+    :where(h1, h2, h3, p, figure) { margin: 0 }
+    :where(h1, h2, h3) { font-size: 16px; line-height: 1.4; font-weight: 600 }
+    :where(small) { color: var(--viz-muted); font-size: 12px }
+    button, select, input, textarea { max-width: 100%; font-size: 13px }
+    :where(button, select, textarea,
+      input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=hidden])) {
+      color: inherit;
+      background: var(--viz-bg);
+      border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+    :where(summary, :is(button, select, input[type=checkbox], input[type=radio]):enabled) {
+      cursor: pointer;
+    }
+    :where(button:enabled:hover, select:enabled:hover) {
+      background: color-mix(in srgb, var(--viz-text) 6%, var(--viz-bg));
+    }
+    :where(:disabled) { opacity: .55 }
+    :where(:focus-visible) { outline: 2px solid var(--viz-accent); outline-offset: 2px }
+    :where(summary) { color: var(--viz-muted); font-size: 13px }
+    :where(details[open] > summary) { margin-bottom: 8px }
+    :where(table) { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+    :where(th, td) { padding-block: 6px; text-align: start; border-bottom: 1px solid var(--viz-line) }
+    :where(th, td):not(:last-child) { padding-inline-end: 12px }
+    :where(th) { color: var(--viz-muted); font-size: 12px; font-weight: 500 }
+  }
 </style>
 <body><script>(${bootstrap.toString()})()</script>${library}${html}`
   document.body.append(frame)

@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, RotateCw, Square } from "lucide-react"
+import { RotateCw, Square } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
 import type { VisualizationReference } from "../../protocol/visualization.ts"
 import type { visualizationText } from "../../shared/markdown-visible-text.ts"
@@ -252,12 +252,8 @@ export function InlineVisualization({
       className="my-3 min-w-0 overflow-hidden rounded-xl border bg-card"
       aria-label={source.title}
     >
-      <div className="flex items-center gap-2 px-3 py-2 text-detail">
-        <ChartNoAxesCombined
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-hidden
-        />
-        <span className="truncate font-medium" title={source.title}>
+      <div className="flex items-center gap-2 px-4 pt-2 pb-1 text-caption text-muted-foreground">
+        <span className="truncate" title={source.title}>
           {source.title}
         </span>
         {bridge ? (
@@ -267,19 +263,21 @@ export function InlineVisualization({
               paused ? "Restart visualization" : "Stop visualization",
             )}
             title={t(paused ? "Restart visualization" : "Stop visualization")}
-            className="ms-auto rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="ms-auto -me-1 grid size-6 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setStatus(paused ? "loading" : "stopped")}
           >
             {paused ? (
-              <RotateCw className="size-4" />
+              <RotateCw className="size-3.5" />
             ) : (
-              <Square className="size-3.5" />
+              <Square className="size-3" />
             )}
           </button>
         ) : null}
       </div>
+      {/* The measured inline height belongs to the guest, never its status. */}
       {bridge && !paused ? (
         <div
+          key="guest"
           ref={slot}
           className="relative grid h-64 place-items-center text-detail text-muted-foreground"
         >
@@ -290,7 +288,7 @@ export function InlineVisualization({
       ) : (
         <div
           role="status"
-          className="px-3 pb-3 text-detail text-muted-foreground"
+          className="px-4 pb-3 text-detail text-muted-foreground"
         >
           {t(
             !bridge
