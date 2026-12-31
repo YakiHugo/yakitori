@@ -1,14 +1,11 @@
 import { createHash, randomUUID } from "node:crypto"
-import {
-  answerText,
-  type StoredThread,
-  type ThreadStore,
-} from "../../core/index.ts"
+import { answerText, type StoredThread } from "../../core/index.ts"
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
 import { createUserInput, type InputContent } from "../../core/user-input.ts"
 import { isKernelEvent } from "../../kernel/events.ts"
 import { createSessionId, EventType } from "../../kernel/index.ts"
 import { ATTACHMENT_FILE_SAFETY_BYTES } from "../../protocol/attachment-upload.ts"
+import type { ModelSelection } from "../../protocol/event-primitives.ts"
 import type { RuntimePermissionRequest } from "../../protocol/permissions.ts"
 import type {
   WeixinCapabilityMode,
@@ -16,6 +13,7 @@ import type {
   WeixinConnectionStatus,
   WeixinLoginAttempt,
   WeixinRpcParams,
+  WeixinTarget,
 } from "../../protocol/weixin.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import type {
@@ -31,6 +29,14 @@ import {
   proposalMessage,
 } from "./automation-tool.ts"
 import {
+  type ExternalPermission,
+  type ExternalTurnState,
+  readExternalTurn,
+  respondExternalPermission,
+  submitExternalTurn,
+  watchExternalTurn,
+} from "./external-turn.ts"
+import {
   chunkWeixinText,
   extractInboundText,
   filterWeixinMarkdown,
@@ -39,8 +45,8 @@ import {
 } from "./format.ts"
 import {
   createILinkClient,
-  type ILinkClient,
   ILINK_DEFAULT_BASE_URL,
+  type ILinkClient,
   STALE_TOKEN_ERRCODE,
   type WeixinMessage,
   type WeixinMessageItem,
@@ -56,6 +62,7 @@ import {
   type WeixinInboxRecord,
   WeixinStore,
 } from "./weixin-store.ts"
+import { WeixinWorkspace, type WorkspaceOptions } from "./workspace.ts"
 
 const STALE_TOKEN_PAUSE_MS = 60 * 60 * 1000
 const QR_LOGIN_TIMEOUT_MS = 8 * 60 * 1000
@@ -66,38 +73,36 @@ const POLL_BACKOFF_DELAY_MS = 30_000
 const TYPING_KEEPALIVE_MS = 5_000
 const MAX_OUTBOX_ATTEMPTS = 3
 
-export type WeixinServiceOptions = Readonly<{
-  directory: string
-  workspace: string
-  internalRoots: readonly string[]
-  rolloutAssets: RolloutAssets
-  handlers: Pick<
-    ServerHandlers,
-    | "createSession"
-    | "execSession"
-    | "automations"
-    | "admitInput"
-    | "steerInput"
-    | "cancelTurn"
-    | "readSidebar"
-    | "resolvePermission"
-  >
-  listPendingPermissions: (
-    sessionId: string,
-  ) => readonly RuntimePermissionRequest[]
-  threadStore: ThreadStore
-  eventHub: SessionEventHub
-  onCapabilityPolicyChanged?: (sessionId: string) => Promise<void> | void
-  notifyChanged?: () => void
-  log?: (message: string) => void
-  botAgent?: string
-  fetchFn?: typeof fetch
-  baseUrl?: string
-  allowLoopbackBaseUrl?: boolean
-  autoStart?: boolean
-  pollRetryDelayMs?: number
-  pollBackoffDelayMs?: number
-}>
+export type WeixinServiceOptions = WorkspaceOptions &
+  Readonly<{
+    directory: string
+    internalRoots: readonly string[]
+    rolloutAssets: RolloutAssets
+    handlers: Pick<
+      ServerHandlers,
+      | "createSession"
+      | "execSession"
+      | "automations"
+      | "admitInput"
+      | "steerInput"
+      | "cancelTurn"
+      | "resolvePermission"
+    >
+    listPendingPermissions: (
+      sessionId: string,
+    ) => readonly RuntimePermissionRequest[]
+    eventHub: SessionEventHub
+    onCapabilityPolicyChanged?: (sessionId: string) => Promise<void> | void
+    notifyChanged?: () => void
+    log?: (message: string) => void
+    botAgent?: string
+    fetchFn?: typeof fetch
+    baseUrl?: string
+    allowLoopbackBaseUrl?: boolean
+    autoStart?: boolean
+    pollRetryDelayMs?: number
+    pollBackoffDelayMs?: number
+  }>
 
 type ActiveLoginControl = {
   attemptId: string
@@ -109,8 +114,9 @@ type ActiveTurnTracking = {
   inbox: WeixinInboxRecord
   sessionId: string
   turnId: string
-  subscription: SessionEventSubscription
-  permissions: Map<string, RuntimePermissionRequest>
+  external?: true
+  subscription: Pick<SessionEventSubscription, "close">
+  permissions: Map<string, RuntimePermissionRequest | ExternalPermission>
   progress: ReturnType<typeof createWeixinProgress>
   typingTimer?: ReturnType<typeof setInterval> | undefined
   typingTicket?: string | undefined
@@ -198,6 +204,7 @@ function extractStoredTurnOutcome(
 
 export class WeixinService {
   private readonly store: WeixinStore
+  private readonly workspace: WeixinWorkspace
   private readonly client: ILinkClient
   private readonly options: WeixinServiceOptions
   private readonly log: (message: string) => void
@@ -212,6 +219,7 @@ export class WeixinService {
   private dispatchChain: Promise<void> = Promise.resolve()
   private outboxChain: Promise<void> = Promise.resolve()
   private activeTurn: ActiveTurnTracking | undefined
+  private admitting: string | undefined
   private transfer: AbortController | undefined
   private typingTicketCache = new Map<string, string>()
 
@@ -219,6 +227,7 @@ export class WeixinService {
     this.options = options
     this.log = options.log ?? (() => {})
     this.store = new WeixinStore(options.directory)
+    this.workspace = new WeixinWorkspace(this.store, options)
     this.client = createILinkClient({
       ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
       ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
@@ -235,6 +244,28 @@ export class WeixinService {
 
   private emitChanged(): void {
     this.options.notifyChanged?.()
+  }
+
+  collaborationScope(id: string, turnId?: string) {
+    if (this.closed) return undefined
+    const managed = this.store.readBoundSessionCapabilityMode(id)
+    const live =
+      this.activeTurn?.sessionId === id && this.activeTurn.turnId === turnId
+    if (!managed && this.admitting !== id && !live) return undefined
+    const state = this.store.readState()
+    const targets =
+      state.enabled &&
+      state.capabilityMode === "super_agent" &&
+      state.boundSessionId === id &&
+      (this.admitting === id || live)
+        ? this.workspace.delegationTargets()
+        : []
+    return {
+      targets,
+      remember: (recipient: string) =>
+        this.store.rememberRecipient(id, recipient),
+      owns: (recipient: string) => this.store.ownsRecipient(id, recipient),
+    }
   }
 
   resolveSessionCapabilityPolicy(
@@ -328,6 +359,7 @@ export class WeixinService {
         enabled: persisted.enabled,
         status,
         capabilityMode: persisted.capabilityMode,
+        ...this.workspace.accountSettings(persisted.boundSessionId),
         ...(persisted.boundSessionId === undefined
           ? {}
           : { boundSessionId: persisted.boundSessionId }),
@@ -452,8 +484,26 @@ export class WeixinService {
       active.settled = true
       this.finishActiveTurn(active)
       this.store.updateInbox(active.inbox.dedupKey, { status: "interrupted" })
+      if (active.external) {
+        await this.options.engines
+          .cancel({ sessionId, turnId: active.turnId })
+          .catch((error) =>
+            this.log(`[weixin] cancel failed: ${String(error)}`),
+          )
+      } else if (!this.store.readBoundSessionCapabilityMode(sessionId)) {
+        // A shared desktop thread keeps its actor. Retire only the turn
+        // admitted through this pairing.
+        await this.options.handlers.cancelTurn({
+          sessionId,
+          turnId: active.turnId,
+        })
+      }
     }
-    await this.options.onCapabilityPolicyChanged?.(sessionId)
+    if (
+      this.store.readBoundSessionCapabilityMode(sessionId) &&
+      !this.options.engines.hasSession(sessionId)
+    )
+      await this.options.onCapabilityPolicyChanged?.(sessionId)
   }
 
   updateSettings(
@@ -473,6 +523,7 @@ export class WeixinService {
   ): Promise<WeixinChannelState> {
     const previous = this.store.readState()
     if (
+      patch.policy !== undefined ||
       patch.capabilityMode === "super_agent" ||
       patch.capabilityMode === "automation"
     ) {
@@ -492,7 +543,19 @@ export class WeixinService {
     const capabilityChanged =
       patch.capabilityMode !== undefined &&
       patch.capabilityMode !== previous.capabilityMode
+    if (patch.policy) {
+      if ((patch.capabilityMode ?? previous.capabilityMode) !== "super_agent")
+        throw new ConfigurationError(
+          "Enable Super Agent before saving its settings.",
+        )
+      if (this.activeTurn)
+        throw new ConfigurationError(
+          "Wait for the current WeChat task to finish before changing its settings.",
+        )
+      await this.workspace.validate(patch.policy)
+    }
     if (capabilityChanged || patch.enabled === false) this.revokeAutomation()
+    if (patch.policy) this.store.setPolicy(patch.policy)
     this.store.updateSettings({
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
       ...(patch.capabilityMode === undefined
@@ -505,7 +568,7 @@ export class WeixinService {
     })
 
     if (
-      (capabilityChanged || patch.enabled === false) &&
+      (capabilityChanged || patch.policy || patch.enabled === false) &&
       previous.boundSessionId !== undefined
     ) {
       await this.retireSession(previous.boundSessionId)
@@ -848,6 +911,35 @@ export class WeixinService {
         this.store.updateInbox(record.dedupKey, { status: "interrupted" })
         continue
       }
+      if (
+        record.sessionId &&
+        record.requestId &&
+        this.options.engines.hasSession(record.sessionId)
+      ) {
+        const outcome = readExternalTurn(
+          this.options.engines,
+          record.sessionId,
+          record.requestId,
+        )
+        if (outcome.state === "steered") {
+          this.store.updateInbox(record.dedupKey, { status: "completed" })
+        } else if (outcome.state === "started") {
+          if (
+            !this.activeTurn &&
+            this.store.readState().boundSessionId === record.sessionId
+          )
+            this.trackExternal(
+              record,
+              creds,
+              record.sessionId,
+              record.requestId,
+              outcome.turnId,
+            )
+          else
+            this.store.updateInbox(record.dedupKey, { status: "interrupted" })
+        } else this.finishExternal(record, creds, outcome)
+        continue
+      }
       if (record.sessionId && record.turnId) {
         const stored = await this.options.threadStore.readThread(
           record.sessionId,
@@ -869,7 +961,7 @@ export class WeixinService {
             this.enqueueFinalReply(
               record,
               creds.ownerUserId,
-              `Task failed: ${outcome.message}`,
+              "任务失败，请在桌面端查看详情。",
             )
             this.store.updateInbox(record.dedupKey, { status: "failed" })
             continue
@@ -1106,20 +1198,32 @@ export class WeixinService {
     record: WeixinInboxRecord,
     creds: WeixinCredentials,
   ): void {
-    const mode = this.store.readState().capabilityMode
+    const initial = this.store.readState()
     if (record.command === "/cancel") this.transfer?.abort()
     void this.serializeDispatch(async () => {
       const state = this.store.readState()
       if (
         !state.enabled ||
-        state.capabilityMode !== mode ||
+        state.capabilityMode !== initial.capabilityMode ||
+        state.grantedAtMs !== initial.grantedAtMs ||
         record.accountId !== state.accountId ||
         record.senderId !== state.ownerUserId
       ) {
         this.store.updateInbox(record.dedupKey, { status: "interrupted" })
         return
       }
-      await this.dispatchInboxRecord(record, creds)
+      try {
+        await this.dispatchInboxRecord(record, creds)
+      } catch (error) {
+        this.log(`[weixin] task unavailable: ${String(error)}`)
+        if (!this.shuttingDown)
+          this.commandReply(
+            record,
+            creds,
+            "无法确认任务状态，请在桌面端检查当前项目和会话。发送 /new 可另开会话。",
+            "failed",
+          )
+      }
     }).catch((error) => {
       this.log(`[weixin] dispatch error: ${String(error)}`)
     })
@@ -1131,7 +1235,28 @@ export class WeixinService {
   ): Promise<void> {
     if (this.shuttingDown || this.closed) return
 
-    if (record.command) {
+    if (
+      record.command === "/resume" &&
+      record.bodyText.startsWith("继续") &&
+      this.store.readState().capabilityMode === "super_agent"
+    ) {
+      if (this.activeTurn)
+        return this.commandReply(
+          record,
+          creds,
+          "当前任务还在运行，结束后才能切换。",
+          "rejected",
+        )
+      if (!(await this.workspace.resume(record.bodyText, record.createdAt))) {
+        return this.commandReply(
+          record,
+          creds,
+          "未找到唯一匹配的会话。请发送 /session 查看并选择。",
+          "rejected",
+        )
+      }
+      this.emitChanged()
+    } else if (record.command) {
       if (confirmationPattern.test(record.command)) {
         const plans = this.options.handlers.automations
         const owner = this.automationOwner()
@@ -1151,9 +1276,10 @@ export class WeixinService {
       return
     }
 
-    const sessionId = await this.ensureBoundSession()
-    const interactive =
-      this.resolveSessionCapabilityPolicy(sessionId) === "super_agent"
+    const previousTurn = this.activeTurn
+    const sessionId = await this.ensureBoundSession(record)
+    const interactive = this.store.readState().capabilityMode === "super_agent"
+    const external = this.options.engines.hasSession(sessionId)
     const requestId = deterministicRequestId(record.dedupKey)
     this.store.updateInbox(record.dedupKey, {
       status: "dispatching",
@@ -1164,8 +1290,9 @@ export class WeixinService {
     let prepared: Awaited<ReturnType<typeof prepareWeixinInput>> | undefined
     if (record.mediaItems?.length) {
       try {
-        const metadata =
-          await this.options.threadStore.readThreadMetadata(sessionId)
+        const metadata = external
+          ? { rolloutId: sessionId }
+          : await this.options.threadStore.readThreadMetadata(sessionId)
         if (!metadata) throw new Error("Missing WeChat session.")
         prepared = await this.withTransfer((signal) =>
           prepareWeixinInput({
@@ -1195,19 +1322,152 @@ export class WeixinService {
     let accepted = false
     try {
       if (this.shuttingDown) return
+      if (previousTurn && previousTurn !== this.activeTurn) {
+        this.commandReply(
+          record,
+          creds,
+          "原任务已经结束，补充要求未执行。请重新发送。",
+          "rejected",
+        )
+        return
+      }
+      if (interactive) this.admitting = sessionId
       const request = {
         sessionId,
         requestId,
         content: prepared?.content ?? createUserInput(record.bodyText),
       }
+      if (external) {
+        const active = this.activeTurn
+        const result = await submitExternalTurn(this.options.engines, {
+          ...request,
+          ...(active && { expectedTurnId: active.turnId }),
+        })
+        if (result.status === "rejected") {
+          const unknown = result.reason === "outcome_unknown"
+          accepted = unknown
+          this.commandReply(
+            record,
+            creds,
+            unknown
+              ? "暂时无法确认消息是否已执行，请在桌面查看，避免重复操作。"
+              : result.reason === "session_busy" ||
+                  result.reason === "cannot_steer"
+                ? "当前会话正在工作，暂时无法接收补充。请稍后再试。"
+                : "当前会话无法接收这条消息。请在桌面检查，或用 /new 另开会话。",
+            "rejected",
+          )
+          return
+        }
+        accepted = true
+        if (active) {
+          this.commandReply(record, creds, "已把补充要求发给当前任务。")
+          return
+        }
+        this.store.updateInbox(record.dedupKey, {
+          status: "admitted",
+          turnId: result.turnId,
+          sessionId,
+          requestId,
+        })
+        this.trackExternal(record, creds, sessionId, requestId, result.turnId)
+        return
+      }
       await this.submitInput(record, creds, request, interactive, () => {
         accepted = true
       })
     } finally {
+      this.admitting = undefined
       await prepared?.cleanup(accepted).catch(() => {
         this.log("[weixin] could not release attachment drafts")
       })
     }
+  }
+
+  private commandReply(
+    record: WeixinInboxRecord,
+    creds: WeixinCredentials,
+    text: string,
+    status: "completed" | "failed" | "rejected" | "interrupted" = "completed",
+  ) {
+    this.store.updateInbox(record.dedupKey, { status })
+    this.enqueueFinalReply(record, creds.ownerUserId, text, true)
+    this.scheduleOutboxDrain(creds)
+  }
+
+  private finishExternal(
+    record: WeixinInboxRecord,
+    creds: WeixinCredentials,
+    outcome: ExternalTurnState,
+  ) {
+    if (outcome.state === "completed") {
+      this.store.updateInbox(record.dedupKey, { status: "completed" })
+      this.enqueueFinalReply(
+        record,
+        creds.ownerUserId,
+        outcome.text || "任务已结束，未收到文字回复。",
+      )
+      this.scheduleOutboxDrain(creds)
+    } else if (outcome.state === "interrupted")
+      this.commandReply(record, creds, "任务已中断。", "interrupted")
+    else
+      this.commandReply(
+        record,
+        creds,
+        outcome.state === "failed"
+          ? "任务失败，请在桌面端查看详情。"
+          : "任务结果暂时无法确认，请在桌面查看，避免重复执行。",
+        "failed",
+      )
+  }
+
+  private trackExternal(
+    record: WeixinInboxRecord,
+    creds: WeixinCredentials,
+    sessionId: string,
+    requestId: string,
+    turnId: string,
+  ) {
+    const tracking: ActiveTurnTracking = {
+      external: true,
+      inbox: record,
+      sessionId,
+      turnId,
+      permissions: new Map(),
+      settled: false,
+      progress: createWeixinProgress(turnId, () => {}),
+      subscription: watchExternalTurn(
+        this.options.engines,
+        sessionId,
+        requestId,
+        (outcome) => {
+          if (
+            tracking !== this.activeTurn ||
+            tracking.settled ||
+            this.shuttingDown
+          )
+            return
+          if (outcome.state === "started") {
+            const codes = new Set(
+              outcome.permissions.map((p) =>
+                this.permissionCode(p.permissionRequestId),
+              ),
+            )
+            for (const code of tracking.permissions.keys())
+              if (!codes.has(code)) tracking.permissions.delete(code)
+            for (const permission of outcome.permissions)
+              this.relayPermission(tracking, permission, creds)
+            return
+          }
+          tracking.settled = true
+          this.finishActiveTurn(tracking)
+          void this.sendCancelTyping(tracking, creds)
+          this.finishExternal(record, creds, outcome)
+        },
+      ),
+    }
+    this.activeTurn = tracking
+    void this.startTypingKeepalive(tracking, creds)
   }
 
   private async withTransfer<T>(
@@ -1254,6 +1514,30 @@ export class WeixinService {
       this.scheduleOutboxDrain(creds)
       return
     }
+
+    // A desktop session owns its own choice, including after a restart.
+    let modelSelection: ModelSelection | undefined
+    try {
+      const target = this.store.sessionTarget(
+        sessionId,
+        this.store.workspace().projectId,
+      )
+      if (interactive && target?.model)
+        modelSelection = await this.workspace.nativeSelection(target)
+      else if (!interactive || target)
+        modelSelection = await this.options.readDefaultModel()
+    } catch (error) {
+      this.store.updateInbox(record.dedupKey, { status: "failed" })
+      this.log(`[weixin] model selection error: ${String(error)}`)
+      this.enqueueFinalReply(
+        record,
+        creds.ownerUserId,
+        "无法读取默认模型，请检查 Yakitori 的模型设置。",
+      )
+      this.scheduleOutboxDrain(creds)
+      return
+    }
+    const input = { ...request, ...(modelSelection && { modelSelection }) }
 
     // Subscribe BEFORE admitting so we never miss a fast turn completion.
     let tracking: ActiveTurnTracking | undefined
@@ -1308,9 +1592,9 @@ export class WeixinService {
     const subscription = this.options.eventHub.subscribe(sessionId, receive)
 
     const result = interactive
-      ? await this.options.handlers.admitInput(request, "start_if_idle")
+      ? await this.options.handlers.admitInput(input, "start_if_idle")
       : await this.options.handlers.execSession?.({
-          ...request,
+          ...input,
           role: "user",
           approvalMode: "noninteractive-deny",
         })
@@ -1350,7 +1634,7 @@ export class WeixinService {
       this.enqueueFinalReply(
         record,
         creds.ownerUserId,
-        `Could not start task: ${result.error.message}`,
+        "无法启动任务，请在桌面端检查当前会话。",
       )
       this.scheduleOutboxDrain(creds)
       return
@@ -1453,7 +1737,7 @@ export class WeixinService {
 
   private relayPermission(
     tracking: ActiveTurnTracking,
-    request: RuntimePermissionRequest,
+    request: RuntimePermissionRequest | ExternalPermission,
     creds: WeixinCredentials,
   ): void {
     const code = this.permissionCode(request.permissionRequestId)
@@ -1522,22 +1806,35 @@ export class WeixinService {
       this.scheduleOutboxDrain(creds)
       return
     }
+    if (superAgent && (command === "/project" || command === "/session")) {
+      const arg = commandText.slice(command.length).trim()
+      if (arg && active)
+        return this.commandReply(
+          record,
+          creds,
+          "当前任务还在运行，结束后才能切换。",
+          "rejected",
+        )
+      const result =
+        command === "/project"
+          ? await this.workspace.projectCommand(arg)
+          : await this.workspace.sessionCommand(arg)
+      if (arg) this.emitChanged()
+      this.commandReply(record, creds, result)
+      return
+    }
     if (command === "/send") {
       const path = commandText.slice(command.length).trim()
       if (superAgent && path && state.boundSessionId) {
         // Do not retry an upload across a crash or an ambiguous send result.
         this.store.updateInbox(record.dedupKey, { status: "dispatching" })
-        const metadata = await this.options.threadStore.readThreadMetadata(
-          state.boundSessionId,
-        )
-        if (
-          metadata &&
-          this.resolveSessionCapabilityPolicy(metadata.id) === "super_agent"
-        ) {
+        const metadata = await this.workspace.current(state.boundSessionId)
+        if (metadata.cwd) {
+          const cwd = metadata.cwd
           try {
             await this.withTransfer(async (signal) => {
               const file = await readWeixinFile(
-                metadata.workingDirectory ?? this.options.workspace,
+                cwd,
                 path,
                 this.options.internalRoots,
               )
@@ -1596,13 +1893,22 @@ export class WeixinService {
         (behavior === "deny" ||
           weixinPermissionPrompt(code, permission).canApprove)
       ) {
-        const result = await this.options.handlers.resolvePermission({
-          sessionId: active.sessionId,
-          turnId: active.turnId,
-          permissionRequestId: permission.permissionRequestId,
-          behavior,
-        })
-        if (result.ok)
+        const ok =
+          "external" in permission
+            ? await respondExternalPermission(
+                this.options.engines,
+                permission,
+                behavior,
+              )
+            : (
+                await this.options.handlers.resolvePermission({
+                  sessionId: active.sessionId,
+                  turnId: active.turnId,
+                  permissionRequestId: permission.permissionRequestId,
+                  behavior,
+                })
+              ).ok
+        if (ok)
           message =
             behavior === "allow" ? "已允许本次操作。" : "已拒绝本次操作。"
       }
@@ -1625,11 +1931,14 @@ export class WeixinService {
         creds.ownerUserId,
         superAgent
           ? [
-              "Super Agent · 使用桌面工具和审批策略",
+              "Super Agent",
               "可发文字、图片、文件或视频，任务进行中可以补充要求。",
               "进度 /status 查看当前任务和待确认的操作",
               "取消任务 /cancel 停止当前任务",
               "新会话 /new 重新开始",
+              "项目 /project 查看可用项目，/project 名称 选择",
+              "会话 /session 查看可用会话，/session 编号 继续",
+              "也可以直接说「继续昨天的任务」，有多个匹配时会请你选择。",
               "发送文件 报告.pdf 或 /send 报告.pdf 回传工作区文件",
               "菜单 /help 查看这些命令",
               "收到确认请求后，回复 /allow 编号 或 /deny 编号，仅对该次操作生效。",
@@ -1649,12 +1958,20 @@ export class WeixinService {
     }
 
     if (command === "/status") {
+      const project = superAgent
+        ? await this.workspace.project().catch(() => undefined)
+        : undefined
+      const current =
+        superAgent && state.boundSessionId
+          ? await this.workspace
+              .current(state.boundSessionId)
+              .catch(() => undefined)
+          : undefined
       const lines = superAgent
         ? [
             `Super Agent · ${active ? "任务进行中" : "空闲"}`,
-            ...(active?.progress.currentTool
-              ? [`最近调用 ${active.progress.currentTool}`]
-              : []),
+            ...(project ? [`项目 · ${project.name}`] : []),
+            ...(current ? [`会话 · ${current.title}`] : []),
             ...(active?.permissions.size
               ? [`有 ${active.permissions.size} 项操作等你确认。`]
               : []),
@@ -1689,19 +2006,28 @@ export class WeixinService {
         this.scheduleOutboxDrain(creds)
         return
       }
-      const cancelled = await this.options.handlers.cancelTurn({
-        sessionId: active.sessionId,
-        turnId: active.turnId,
-      })
+      const cancelled = active.external
+        ? (
+            await this.options.engines.cancel({
+              sessionId: active.sessionId,
+              turnId: active.turnId,
+            })
+          ).status === "requested"
+        : (
+            await this.options.handlers.cancelTurn({
+              sessionId: active.sessionId,
+              turnId: active.turnId,
+            })
+          ).ok
       this.store.updateInbox(record.dedupKey, { status: "completed" })
       this.enqueueFinalReply(
         record,
         creds.ownerUserId,
-        cancelled.ok
+        cancelled
           ? superAgent
             ? "已请求取消当前任务。"
             : "Cancellation requested for the current WeChat task."
-          : `Could not cancel task: ${cancelled.error.message}`,
+          : "未能确认任务已取消，请检查任务状态。",
       )
       this.scheduleOutboxDrain(creds)
       return
@@ -1720,6 +2046,12 @@ export class WeixinService {
         this.scheduleOutboxDrain(creds)
         return
       }
+      if (superAgent) {
+        // Delay the choice until we have the actual input and attachments.
+        this.store.updateSettings({ boundSessionId: null })
+        this.emitChanged()
+        return this.commandReply(record, creds, "下一条消息将开启新会话。")
+      }
       const sessionId = await this.createFreshBoundSession()
       this.store.updateInbox(record.dedupKey, {
         status: "completed",
@@ -1728,9 +2060,7 @@ export class WeixinService {
       this.enqueueFinalReply(
         record,
         creds.ownerUserId,
-        superAgent
-          ? "已新开 Super Agent 会话，可以直接发送任务。"
-          : `Started a new WeChat session (${sessionId}).`,
+        `Started a new WeChat session (${sessionId}).`,
       )
       this.scheduleOutboxDrain(creds)
       return
@@ -1747,8 +2077,64 @@ export class WeixinService {
     this.scheduleOutboxDrain(creds)
   }
 
-  private async ensureBoundSession(): Promise<string> {
+  private async ensureBoundSession(record: WeixinInboxRecord): Promise<string> {
     const persisted = this.store.readState()
+    if (persisted.capabilityMode === "super_agent") {
+      if (persisted.boundSessionId) {
+        const id = persisted.boundSessionId
+        // A pairing created before the workspace selector owns only its
+        // current dedicated session, never the entire historical fence table.
+        if (
+          !this.store.workspace().policy &&
+          this.store.readBoundSessionCapabilityMode(id) === "super_agent"
+        )
+          this.store.rememberSession(id, undefined, { engineId: "yakitori" })
+        await this.workspace.current(id)
+        return id
+      }
+      const project = await this.workspace.project()
+      const cwd = project?.roots[0] ?? this.options.workspace
+      for await (const target of this.workspace.routes(record, project)) {
+        if (target.engineId === "yakitori")
+          return this.createFreshBoundSession(target, project?.id, cwd)
+        // Only empty-session creation can fail over. Once input is admitted,
+        // the original engine owns the result even if the connection drops.
+        const created = await this.options.engines
+          .create(
+            {
+              engineId: target.engineId,
+              cwd,
+              ...(project && { projectId: project.id }),
+              requestId: deterministicRequestId(
+                JSON.stringify([record.dedupKey, target]),
+              ),
+              title: "WeChat",
+            },
+            target.model
+              ? {
+                  model: target.model,
+                  ...(target.reasoningEffort && {
+                    reasoningEffort: target.reasoningEffort,
+                  }),
+                }
+              : undefined,
+          )
+          .catch((error) => {
+            this.log(
+              `[weixin] engine could not create an empty session: ${String(error)}`,
+            )
+            return undefined
+          })
+        if (!created) continue
+        const id = created.session.id
+        this.store.recordBoundSession(id, "super_agent")
+        this.store.rememberSession(id, project?.id, target)
+        this.store.updateSettings({ boundSessionId: id })
+        this.emitChanged()
+        return id
+      }
+      throw new ConfigurationError("No configured WeChat target is available.")
+    }
     if (persisted.boundSessionId) {
       const meta = await this.options.threadStore.readThreadMetadata(
         persisted.boundSessionId,
@@ -1767,14 +2153,22 @@ export class WeixinService {
     return this.createFreshBoundSession()
   }
 
-  private async createFreshBoundSession(): Promise<string> {
+  private async createFreshBoundSession(
+    target?: WeixinTarget,
+    projectId?: string,
+    cwd?: string,
+  ): Promise<string> {
     const reservedId = createSessionId()
     const capabilityMode = this.store.readState().capabilityMode
     // Record ownership BEFORE createSession instantiates the turn processor
     // so the restricted capability policy applies from the very first turn.
     this.store.recordBoundSession(reservedId, capabilityMode)
     const created = await this.options.handlers.createSession(
-      { title: "WeChat" },
+      {
+        title: "WeChat",
+        ...(projectId && { projectId }),
+        ...(cwd && { workingDirectory: cwd }),
+      },
       reservedId,
     )
     if (!created.ok) {
@@ -1784,6 +2178,7 @@ export class WeixinService {
     }
     const sessionId = created.value.session.id
     this.store.recordBoundSession(sessionId, capabilityMode)
+    if (target) this.store.rememberSession(sessionId, projectId, target)
     this.store.updateSettings({ boundSessionId: sessionId })
     this.emitChanged()
     return sessionId
@@ -1830,7 +2225,7 @@ export class WeixinService {
       this.enqueueFinalReply(
         tracking.inbox,
         creds.ownerUserId,
-        `Task failed: ${outcome.message}`,
+        "任务失败，请在桌面端查看详情。",
       )
     } else {
       this.store.updateInbox(tracking.inbox.dedupKey, { status: "interrupted" })

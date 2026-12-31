@@ -1,4 +1,8 @@
-import type { WeixinCapabilityMode } from "../../protocol/weixin.ts"
+import type {
+  WeixinCapabilityMode,
+  WeixinPolicy,
+  WeixinTarget,
+} from "../../protocol/weixin.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import type { WeixinService } from "../weixin/weixin-service.ts"
 import type { RpcMethodDefinition } from "./method-types.ts"
@@ -69,7 +73,11 @@ export const weixinMethods: readonly RpcMethodDefinition[] = [
         result: await requireService(context.weixin).updateSettings({
           ...(enabled === undefined ? {} : { enabled }),
           ...(capabilityMode === undefined ? {} : { capabilityMode }),
-          ...(capabilityMode === "super_agent" ||
+          ...(record.policy === undefined
+            ? {}
+            : { policy: requirePolicy(record.policy) }),
+          ...(record.policy !== undefined ||
+          capabilityMode === "super_agent" ||
           capabilityMode === "automation"
             ? {
                 expectedAccountId: requireText(
@@ -134,4 +142,58 @@ function requireCapabilityMode(value: unknown): WeixinCapabilityMode {
   throw new ConfigurationError(
     'WeChat capabilityMode must be "chat_only", "read_only", "automation" or "super_agent".',
   )
+}
+
+function requireTarget(value: unknown): WeixinTarget {
+  const target = requireRecord(value)
+  const engineId = requireText(target.engineId, "engineId")
+  const model =
+    target.model === undefined ? undefined : requireText(target.model, "model")
+  if (target.reasoningEffort !== undefined && !model)
+    throw new ConfigurationError(
+      "Choose a model before setting reasoning effort.",
+    )
+  return {
+    engineId,
+    ...(model && { model }),
+    ...(target.reasoningEffort === undefined
+      ? {}
+      : {
+          reasoningEffort: requireText(
+            target.reasoningEffort,
+            "reasoningEffort",
+          ),
+        }),
+  }
+}
+
+function requirePolicy(value: unknown): WeixinPolicy {
+  const policy = requireRecord(value)
+  if (!Array.isArray(policy.allowedTargets) || !Array.isArray(policy.projects))
+    throw new ConfigurationError(
+      "Expected WeChat allowed targets and projects.",
+    )
+  const ids = new Set<string>()
+  return {
+    primary: requireTarget(policy.primary),
+    allowedTargets: policy.allowedTargets.map(requireTarget),
+    allowDesktopSessions: requireBoolean(
+      policy.allowDesktopSessions,
+      "allowDesktopSessions",
+    ),
+    allowDelegation: requireBoolean(policy.allowDelegation, "allowDelegation"),
+    projects: policy.projects.map((item: unknown) => {
+      const entry = requireRecord(item)
+      const projectId = requireText(entry.projectId, "projectId")
+      if (ids.has(projectId))
+        throw new ConfigurationError("Duplicate WeChat project.")
+      ids.add(projectId)
+      return {
+        projectId,
+        ...(entry.primary === undefined
+          ? {}
+          : { primary: requireTarget(entry.primary) }),
+      }
+    }),
+  }
 }

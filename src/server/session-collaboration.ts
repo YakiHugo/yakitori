@@ -1,11 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import { PersistContext } from "../core/thread-store.ts"
+import { createSessionId } from "../kernel/ids.ts"
 import type {
   ApprovalPolicy,
   JsonValue,
   ModelSelection,
 } from "../kernel/index.ts"
-import { createSessionId } from "../kernel/ids.ts"
 import { fingerprintOperation } from "../kernel/operation.ts"
 import {
   type AcpConfigControl,
@@ -20,15 +20,15 @@ import {
 import type { EngineDescriptor } from "../protocol/engine.ts"
 import type { WorkbenchSession } from "../protocol/workbench.ts"
 import {
-  createThreadCollaboration,
   type CreateThreadRequest,
+  createThreadCollaboration,
   type ListThreadsInput,
   type ThreadCollaboration,
   ThreadCollaborationError,
   validateThreadMessage,
 } from "../runtime/thread-collaboration.ts"
 import { ConfigurationError } from "./config-errors.ts"
-import { EngineRegistryError, type EngineRegistry } from "./engine-registry.ts"
+import { type EngineRegistry, EngineRegistryError } from "./engine-registry.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
 import {
@@ -61,19 +61,6 @@ function configuredDefaultEffort(
     : undefined
 }
 
-function nativeModels(router: ModelRouter) {
-  return router.list().flatMap(({ name, models }) =>
-    models
-      .filter((model) => model.visible !== false)
-      .map((model) => ({
-        id: `${name}/${model.id}`,
-        efforts: model.efforts ?? [],
-        defaultEffort: model.defaultEffort ?? null,
-        selection: { provider: name, model: model.id },
-      })),
-  )
-}
-
 function describeEngine(
   engine: EngineDescriptor,
   router: ModelRouter,
@@ -85,14 +72,14 @@ function describeEngine(
       id,
       label,
       available,
-      models: nativeModels(router).map(
-        ({ id: modelId, efforts, defaultEffort }) => ({
+      models: router
+        .nativeModels()
+        .map(({ id: modelId, efforts, defaultEffort }) => ({
           id: modelId,
           efforts,
           defaultEffort:
             configuredDefaultEffort(defaults, id, modelId) ?? defaultEffort,
-        }),
-      ),
+        })),
     }
   const model = catalog?.controls.find(isAcpModelControl)
   return {
@@ -195,6 +182,20 @@ export function createSessionCollaboration(
       workspace: Readonly<{ cwd?: string; projectId?: string }>,
     ): Promise<ThreadDefaultsConfiguration | undefined>
     approvalPolicy?: ApprovalPolicy
+    collaborationScope?(
+      id: string,
+      turnId?: string,
+    ):
+      | Readonly<{
+          targets: readonly Readonly<{
+            engineId: string
+            model?: string
+            reasoningEffort?: string
+          }>[]
+          remember(id: string): void
+          owns(id: string): boolean
+        }>
+      | undefined
   },
 ): ThreadCollaboration {
   const { engines, database, router, store } = input
@@ -313,12 +314,35 @@ export function createSessionCollaboration(
   return {
     bind(source, turnId) {
       const local = native.bind(source)
+      const scope = () => input.collaborationScope?.(source, turnId)
+      const forbidden = () =>
+        new ThreadCollaborationError(
+          "invalid_source",
+          "This operation is outside the conversation's delegation settings.",
+        )
+      function requireRecipient(id: string) {
+        const access = scope()
+        if (access && (!access.targets.length || !access.owns(id)))
+          throw forbidden()
+      }
       async function create(
         request: CreateThreadRequest,
         key: string,
         signal?: AbortSignal,
       ) {
         const { engine, model, title, requestId, message } = request
+        const access = scope()
+        const target = access?.targets.find(
+          (t) => t.engineId === engine && (!t.model || t.model === model),
+        )
+        if (
+          access &&
+          (!target ||
+            (target.reasoningEffort &&
+              request.reasoningEffort &&
+              request.reasoningEffort !== target.reasoningEffort))
+        )
+          throw forbidden()
         const { cwd, projectId, approvalIntent } = await sourceWorkspace(
           source,
           turnId,
@@ -333,6 +357,7 @@ export function createSessionCollaboration(
           ...(projectId ? { projectId } : {}),
         })
         const reasoningEffort =
+          target?.reasoningEffort ??
           request.reasoningEffort ??
           configuredDefaultEffort(defaults, engine, model)
         const params = {
@@ -341,7 +366,7 @@ export function createSessionCollaboration(
         }
         let modelSelection: ModelSelection | undefined
         if (engine === "yakitori") {
-          const choice = nativeModels(router).find((row) => row.id === model)
+          const choice = router.nativeModels().find((row) => row.id === model)
           if (
             !choice ||
             (reasoningEffort && !choice.efforts.includes(reasoningEffort))
@@ -400,6 +425,15 @@ export function createSessionCollaboration(
           input.notifyCreated(threadId)
         }
         signal?.throwIfAborted()
+        if (access) {
+          if (
+            !scope()?.targets.some(
+              (t) => t.engineId === engine && (!t.model || t.model === model),
+            )
+          )
+            throw forbidden()
+          access.remember(threadId)
+        }
         const send = { threadId, message, requestId }
         const receipt = await local.send({
           ...send,
@@ -415,9 +449,14 @@ export function createSessionCollaboration(
       return {
         models: (id) =>
           engineOperation(async () => {
+            const access = scope()
             const entries = engines
               .engines()
               .filter((e) => (id ? id === e.id : !e.preferredEngineId))
+              .filter(
+                (e) =>
+                  !access || access.targets.some((t) => t.engineId === e.id),
+              )
             if (!entries.length)
               throw new ThreadCollaborationError(
                 "unknown_engine",
@@ -433,8 +472,8 @@ export function createSessionCollaboration(
             })
             return {
               engines: await Promise.all(
-                entries.map(async (engine) =>
-                  describeEngine(
+                entries.map(async (engine) => {
+                  const description = describeEngine(
                     id &&
                       engine.available &&
                       engine.kind !== "native" &&
@@ -445,8 +484,19 @@ export function createSessionCollaboration(
                       : engine,
                     router,
                     defaults,
-                  ),
-                ),
+                  )
+                  if (!access) return description
+                  return {
+                    ...description,
+                    models: description.models.filter((model) =>
+                      access.targets.some(
+                        (t) =>
+                          t.engineId === engine.id &&
+                          (!t.model || t.model === model.id),
+                      ),
+                    ),
+                  }
+                }),
               ),
             }
           }),
@@ -477,14 +527,26 @@ export function createSessionCollaboration(
           pending.set(key, result)
           return result
         },
-        list: (request = {}) => listThreads(input.getHandlers(), request),
+        async list(request = {}) {
+          // Only explicit user navigation can enumerate the workbench.
+          if (scope()) throw forbidden()
+          return listThreads(input.getHandlers(), request)
+        },
         async read(request) {
+          requireRecipient(request.threadId)
           return engines.hasSession(request.threadId)
             ? readExternalThread(engines.read(request.threadId), request)
             : local.read(request)
         },
-        send: (request) => engineOperation(() => local.send(request)),
-        wait: local.wait,
+        send: (request) =>
+          engineOperation(() => {
+            requireRecipient(request.threadId)
+            return local.send(request)
+          }),
+        async wait(requests, timeout, signal) {
+          for (const request of requests) requireRecipient(request.threadId)
+          return local.wait(requests, timeout, signal)
+        },
       }
     },
   }

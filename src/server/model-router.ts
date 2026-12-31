@@ -421,6 +421,17 @@ export function createModelRouter(input: {
       }
     },
     list: () => directory,
+    nativeModels: () =>
+      directory.flatMap(({ name, models }) =>
+        models
+          .filter((model) => model.visible !== false)
+          .map((model) => ({
+            id: `${name}/${model.id}`,
+            efforts: model.efforts ?? [],
+            defaultEffort: model.defaultEffort ?? null,
+            selection: { provider: name, model: model.id },
+          })),
+      ),
     accounts: () => accounts,
     route,
     routeTitle,

@@ -690,6 +690,8 @@ export async function createYakitoriApplication(
       database,
       engines: engineRegistry,
       router: modelRouter,
+      collaborationScope: (id, turnId) =>
+        weixinServiceForCleanup?.collaborationScope(id, turnId),
       approvalPolicy,
       getHandlers: () => handlers,
       notifyCreated: (sessionId) =>
@@ -949,10 +951,15 @@ export async function createYakitoriApplication(
     )
     const weixin = createWeixinService({
       directory: join(rootDir, "weixin"),
+      engines: engineRegistry,
+      projectStore,
       workspace,
       internalRoots,
       rolloutAssets,
       handlers,
+      readDefaultModel: async () =>
+        (await userConfig.read()) ?? initialSelection,
+      modelRouter,
       listPendingPermissions: (sessionId) => permissionGate.list(sessionId),
       threadStore,
       eventHub,
