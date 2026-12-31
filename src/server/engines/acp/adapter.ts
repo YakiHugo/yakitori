@@ -1715,10 +1715,17 @@ export class AcpEngine implements EngineAdapter {
     for (const [controller, owner] of session.elicitations) {
       if (turnId === undefined || turnId === owner) controller.abort()
     }
-    for (const [id, pending] of session.permissions) {
+    for (const [requestId, pending] of session.permissions) {
       if (turnId !== undefined && pending.turnId !== turnId) continue
+      session.permissions.delete(requestId)
       pending.resolve()
-      session.permissions.delete(id)
+      // The prompt can keep streaming after ACP cancellation. Withdraw the
+      // approval as soon as the host stops accepting a response.
+      this.emit(session, {
+        type: "permission.resolved",
+        turnId: pending.turnId,
+        requestId,
+      })
     }
   }
 }
