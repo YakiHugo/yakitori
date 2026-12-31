@@ -53,7 +53,12 @@ describe("persisted thread search", () => {
     })
     const location = { rolloutId: threadId, turnId, itemId }
     expect(matches.map((match) => match.location)).toEqual([location])
-    const target = await reopened.readDisplayLocation(threadId, location, {})
+    const target = await reopened.readDisplayActivity(
+      threadId,
+      location.rolloutId,
+      location.turnId,
+      { aroundItemId: location.itemId },
+    )
     expect(
       target?.records.some(
         ({ item }) =>
@@ -129,7 +134,12 @@ describe("persisted thread search", () => {
         })
       )?.occurrences,
     ).toMatchObject([{ turnId, itemId, resultItemId: result.id }])
-    const page = await reopened.readDisplayLocation(threadId, location, {})
+    const page = await reopened.readDisplayActivity(
+      threadId,
+      location.rolloutId,
+      location.turnId,
+      { aroundItemId: location.itemId },
+    )
     expect(
       page?.records.some(
         ({ item }) =>
@@ -173,14 +183,22 @@ describe("persisted thread search", () => {
     const location = result.matches[0]?.location
     expect(location).toEqual({ rolloutId: threadId, turnId, itemId })
     if (location === undefined) throw new Error("Missing search location.")
-    const page = await reopened.readDisplayLocation(threadId, location, {})
-    expect(page?.records.map(({ seq }) => seq)).toEqual([1, 2, 3])
-    expect(page?.historyAfter).toBe(4)
-    const later = await reopened.readDisplayLocation(threadId, location, {
-      after: 4,
+    const page = await reopened.readCompletedTurns(threadId, {
+      view: "summary",
+      limit: 1,
+      aroundTurnId: location.turnId,
+      rolloutId: location.rolloutId,
     })
-    expect(later?.records.some(({ seq }) => seq === 5)).toBe(true)
-    expect(later?.historyAfter).toBeUndefined()
+    expect(page?.turns[0]?.records?.map(({ seq }) => seq)).toEqual([1, 2, 3])
+    expect(page?.nextAfter).toBe(4)
+    const later = await reopened.readCompletedTurns(threadId, {
+      view: "summary",
+      limit: 1,
+      after: 4,
+      rolloutId: location.rolloutId,
+    })
+    expect(later?.turns[0]?.records?.some(({ seq }) => seq === 5)).toBe(true)
+    expect(later?.nextAfter).toBeUndefined()
     expect(
       (await reopened.searchThreads({ searchTerm: "title only", limit: 5 }))
         .matches[0]?.location,
@@ -205,7 +223,12 @@ describe("persisted thread search", () => {
       expectedRolloutId: threadId,
     })
     expect(
-      await reopened.readDisplayLocation(threadId, location, {}),
+      await reopened.readCompletedTurns(threadId, {
+        view: "summary",
+        limit: 1,
+        aroundTurnId: location.turnId,
+        rolloutId: location.rolloutId,
+      }),
     ).toBeUndefined()
     const inherited = await reopened.readTranscriptItem(forkId, itemId)
     expect(inherited?.record).toMatchObject({
