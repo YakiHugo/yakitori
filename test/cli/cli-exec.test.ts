@@ -14,6 +14,64 @@ const cliEntry = resolve("src/cli/main.ts")
 const execFileAsync = promisify(execFile)
 
 describe("non-interactive session/exec and yakitori exec", () => {
+  it("streams JSONL in arrival order when the turn finishes before exec acknowledges it", async () => {
+    const home = await mkdtemp(join(tmpdir(), "yakitori-exec-jsonl-"))
+    const host = await createHttpServerHost({
+      host: "127.0.0.1",
+      port: 0,
+      application: {
+        rootDir: home,
+        workspace: home,
+        userConfigPath: join(home, "config.toml"),
+        provider: "faux",
+      },
+    })
+    try {
+      const { handlers, threadManager } = host.application
+      const execute = handlers.execSession
+      if (!execute) throw new Error("Missing session/exec")
+      handlers.execSession = async (input) => {
+        const result = await execute(input)
+        if (result.ok) {
+          await expect
+            .poll(() => threadManager.getThread(result.value.sessionId)?.status)
+            .toBe("idle")
+        }
+        return result
+      }
+      const { stdout } = await execFileAsync(process.execPath, [
+        cliEntry,
+        "exec",
+        "--home",
+        home,
+        "--cwd",
+        home,
+        "--jsonl",
+        "hello",
+      ])
+      const lines = stdout
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+      const final = lines.pop()
+      expect(final).toMatchObject({ ok: true, answer: "Hello from faux." })
+      expect(lines[0]).toMatchObject({
+        eventType: "turn.started",
+        data: { turnId: final.turnId },
+      })
+      expect(lines.at(-1)).toMatchObject({ eventType: "turn.completed" })
+      expect(
+        lines
+          .filter((line) => line.type === "delta")
+          .map((line) => line.delta)
+          .join(""),
+      ).toBe(final.answer)
+    } finally {
+      await host.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("enforces server-side noninteractive-deny even when the shared host defaults to always_approve", async () => {
     const home = await mkdtemp(join(tmpdir(), "yakitori-exec-deny-"))
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-exec-deny-ws-"))
