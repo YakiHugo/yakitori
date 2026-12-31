@@ -25,13 +25,9 @@ import { ConfigVersionConflictError } from "./user-config.ts"
 export function createModelSourceTool(service: ProviderService): RuntimeTool {
   // Approval and execution see the same draft even if settings change in the meantime.
   const drafts = new WeakMap<object, ReturnType<typeof parseDraft>>()
-  const resolve = (input: unknown) => {
-    if (typeof input !== "object" || input === null)
-      return parseDraft(input, service)
-    const prepared = drafts.get(input) ?? parseDraft(input, service)
-    drafts.set(input, prepared)
-    return prepared
-  }
+  const draftKey = (input: unknown, invocationKey?: object) =>
+    invocationKey ??
+    (typeof input === "object" && input !== null ? input : undefined)
   return {
     toolName: plainToolName("configure_model_sources"),
     description:
@@ -126,21 +122,27 @@ export function createModelSourceTool(service: ProviderService): RuntimeTool {
     },
     effect: "mutate",
     supportsParallelToolCalls: false,
-    async approvalRequirement(input, { signal }) {
+    async approvalRequirement(input, { signal, invocationKey }) {
       signal?.throwIfAborted()
-      const prepared = resolve(input)
+      const key = draftKey(input, invocationKey)
+      const prepared = parseDraft(input, service)
+      if (key) drafts.set(key, prepared)
       const draft = await (signal
         ? waitForTurnReadiness(prepared, signal)
         : prepared)
       return draft.kind === "invalid" ? { kind: "none" } : draft.approval
     },
-    async execute(input, { signal }) {
+    async execute(input, { signal, invocationKey }) {
       try {
         signal?.throwIfAborted()
         const wait = <T>(pending: Promise<T>) =>
           signal ? waitForTurnReadiness(pending, signal) : pending
-        const draft = await wait(resolve(input))
-        if (typeof input === "object" && input !== null) drafts.delete(input)
+        const key = draftKey(input, invocationKey)
+        const prepared = key && drafts.get(key)
+        if (key) drafts.delete(key)
+        if (invocationKey && !prepared)
+          throw new ConfigurationError("Missing model source approval draft.")
+        const draft = await wait(prepared ?? parseDraft(input, service))
         if (draft.kind === "invalid") throw draft.error
         signal?.throwIfAborted()
         let result: unknown
@@ -155,7 +157,7 @@ export function createModelSourceTool(service: ProviderService): RuntimeTool {
             result = await service.move(draft.id, draft.beforeId, signal)
             break
           case "remove":
-            result = await service.delete(draft.id, signal)
+            result = await draft.remove(signal)
             break
           case "refresh":
             if (draft.id) result = await service.refreshModels(draft.id, signal)
@@ -236,7 +238,7 @@ async function parseDraft(input: unknown, service: ProviderService) {
       if (record.action === "remove")
         return {
           kind: "remove",
-          id,
+          remove: await service.prepareRemoval(id),
           approval: approval(`remove ${id}`),
         } as const
       const beforeId =
