@@ -256,6 +256,38 @@ describe("app RPC client", () => {
     client.close()
   })
 
+  it("cannot answer a new server's permission through a stale request with the same RPC id", async () => {
+    vi.useFakeTimers()
+    const client = createAppRpcClient({ apiBase: "http://api.test" })
+    const ping = client.request("server/ping", {})
+    const first = completeHandshake(FakeWebSocket.instances[0])
+    await flushMicrotasks()
+    first.emitMessage({ id: 1, result: {} })
+    await ping
+    const request = {
+      id: 0,
+      method: "session/permission/request",
+      params: { sessionId: "session_1", permissionRequestId: "old" },
+    }
+    first.emitMessage(request)
+    first.emitClose()
+    await vi.advanceTimersByTimeAsync(250)
+    const next = completeHandshake(FakeWebSocket.instances[1])
+    await flushMicrotasks()
+    next.emitMessage({
+      ...request,
+      params: { sessionId: "session_2", permissionRequestId: "new" },
+    })
+    expect(() =>
+      client.answerPermission("old", { behavior: "allow" }),
+    ).toThrow(ApiRequestError)
+    client.answerPermission("new", { behavior: "deny" })
+    expect(next.sentFrames().filter((frame) => "result" in frame)).toEqual([
+      { id: 0, result: { behavior: "deny" } },
+    ])
+    client.close()
+  })
+
   it("reconnects with bounded backoff and reads the new live watermark", async () => {
     vi.useFakeTimers()
     const snapshots: number[] = []
