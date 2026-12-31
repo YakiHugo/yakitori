@@ -490,6 +490,45 @@ it("keeps a side steer in its own draft until recorded and routes the next-turn 
   )
 })
 
+it("keeps each side approval pending until confirmed and retires stale controls on disconnect", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  render(<Panel />)
+  const handlers = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  if (!handlers) throw new Error("Missing side stream")
+  const snapshot = {
+    session: {
+      ...detail,
+      activeTurnId: "own",
+      pendingPermissions: ["one", "two", "three"].map((id) => ({
+        permissionRequestId: id,
+        turnId: "own",
+        toolCallId: id,
+        action: "file.write" as const,
+        subject: id,
+        createdAt: "2026-11-01",
+      })),
+    },
+    completedTurns: [],
+  }
+  act(() => handlers.onSnapshot(snapshot))
+  const user = userEvent.setup()
+  const approvals = () =>
+    screen.queryAllByRole("group", { name: /Permission · file.write/ })
+  const choices = screen.getAllByRole("button", { name: "Allow" })
+  for (const allow of choices.slice(0, 2)) await user.click(allow)
+  expect(approvals()).toHaveLength(1)
+  act(() => handlers.onDisconnected?.(new Error("Connection lost")))
+  expect(approvals()).toHaveLength(0)
+  expect(screen.queryByRole("button", { name: "Stop side chat" })).toBeNull()
+  act(() => handlers.onSnapshot(snapshot))
+  expect(approvals()).toHaveLength(3)
+  expect(approvals().some((group) => group.hasAttribute("disabled"))).toBe(
+    false,
+  )
+})
+
 it("answers and interrupts the side turn while the main conversation stays selected", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")

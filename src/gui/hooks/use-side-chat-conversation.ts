@@ -68,7 +68,6 @@ export function useSideChatConversation({
   const { native, external, engine, view, completionSeq } = session
   const [error, setError] = useState<string>()
   const [stopping, setStopping] = useState<string>()
-  const [resolving, setResolving] = useState<string>()
   const [reverting, setReverting] = useState(false)
   const revertingRef = useRef(false)
   // The draft inherits its model when the tab opens, before the fork exists.
@@ -353,19 +352,27 @@ export function useSideChatConversation({
         preview,
         changeModel: setSelection,
         sessionSkills,
-        isResolving: (id: string) => resolving === id,
+        isResolving: session.isResolving,
         onResolve: (
           _turnId: string,
           id: string,
           behavior: "allow" | "deny",
         ) => {
           setError(undefined)
+          session.updateExecution({
+            type: "permission_resolving",
+            permissionRequestId: id,
+            behavior,
+          })
           try {
-            setResolving(id)
             answerNativePermission(client, id, behavior)
           } catch (cause) {
             setError(String(cause))
-            setResolving(undefined)
+            session.updateExecution({
+              type: "permission_retry",
+              permissionRequestId: id,
+              behavior,
+            })
           }
         },
       }
