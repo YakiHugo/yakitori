@@ -4,7 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { app, type BrowserWindow } from "electron"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { registerVoiceDictation } from "../../src/desktop/voice-dictation.ts"
+import {
+  registerVoiceDictation,
+  type VoiceDictationOptions,
+} from "../../src/desktop/voice-dictation.ts"
 import type { VoiceDictationEvent } from "../../src/protocol/voice-dictation.ts"
 
 type Request = { sender: unknown; senderFrame: unknown }
@@ -39,13 +42,14 @@ afterEach(async () => {
   electron.open.mockClear()
 })
 
-async function setup() {
+async function setup(options?: VoiceDictationOptions) {
   const executable = path.join(directory, "speech")
   await writeFile(
     executable,
     `#!/usr/bin/env node
 const { createInterface } = require("node:readline")
-const { writeFileSync } = require("node:fs")
+const { appendFileSync, writeFileSync } = require("node:fs")
+appendFileSync(__dirname + "/pids.log", String(process.pid) + "\\n")
 let request
 const send = value => console.log(JSON.stringify(value))
 createInterface({input:process.stdin}).on("line", line => {
@@ -54,15 +58,24 @@ createInterface({input:process.stdin}).on("line", line => {
     request = command
     send({type:"state", state:"recording"})
     if (command.contextualStrings?.includes("malformed")) console.log('{"type":"level","level":2}')
+    if (command.contextualStrings?.includes("malformed-audio")) console.log('{"type":"audio","wavBase64":"AA==","durationMs":-1}')
+    if (command.contextualStrings?.includes("error")) send({type:"error", code:"recognition_failed", message:"boom"})
     if (command.contextualStrings?.includes("crash")) process.exit(7)
   } else if (command.type === "stop") {
-    if (request.contextualStrings.includes("stalled")) return
-    send({type:"transcript", finalText:(request.locale ?? "system") + " " + request.contextualStrings.join(" "), volatileText:""})
+    if (request.contextualStrings?.includes("stalled")) return
+    if (request.mode === "capture") {
+      send({type:"audio", wavBase64:"UklGRg==", durationMs:250})
+    } else {
+      send({type:"transcript", finalText:(request.locale ?? "system") + " " + (request.contextualStrings ?? []).join(" "), volatileText:""})
+    }
     send({type:"state", state:"idle"})
   } else if (command.type === "cancel") {
     send({type:"transcript", finalText:"late transcript", volatileText:""})
   }
-}).on("close", () => writeFileSync(__dirname + "/" + request.contextualStrings[0] + ".closed", "EOF"))
+}).on("close", () => {
+  if (!request?.contextualStrings?.[0]) return
+  try { writeFileSync(__dirname + "/" + request.contextualStrings[0] + ".closed", "EOF") } catch {}
+})
 `,
     { mode: 0o700 },
   )
@@ -82,6 +95,7 @@ createInterface({input:process.stdin}).on("line", line => {
     }) as unknown as BrowserWindow,
     executable,
     origin,
+    options,
   )
   const event = { sender: webContents, senderFrame: mainFrame }
   const invoke = (name: string, input: unknown, source: Request = event) => {
@@ -103,28 +117,79 @@ createInterface({input:process.stdin}).on("line", line => {
         ).toBe("EOF"),
       helperWait,
     )
-  return { events, invoke, start, closed, event, mainFrame, webContents }
+  const pids = async () =>
+    (await readFile(path.join(directory, "pids.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+  return { events, invoke, start, closed, pids, event, mainFrame, webContents }
 }
 
-it("delivers the final transcript before idle and closes the helper input", async () => {
-  const { events, invoke, closed } = await setup()
+it("reuses a warm helper across recordings and forwards mode and audio events", async () => {
+  const { events, invoke, closed, pids } = await setup()
   invoke("start", {
     sessionId: "draft",
     locale: "zh-CN",
+    mode: "apple",
     contextualStrings: ["Swift", "烤鸡"],
   })
   invoke("stop", "draft")
-  await closed("Swift")
-  expect(events).toEqual([
-    { sessionId: "draft", type: "state", state: "recording" },
-    {
-      sessionId: "draft",
-      type: "transcript",
-      finalText: "zh-CN Swift 烤鸡",
-      volatileText: "",
-    },
-    { sessionId: "draft", type: "state", state: "idle" },
-  ])
+  await vi.waitFor(
+    () =>
+      expect(events).toEqual([
+        { sessionId: "draft", type: "state", state: "recording" },
+        {
+          sessionId: "draft",
+          type: "transcript",
+          finalText: "zh-CN Swift 烤鸡",
+          volatileText: "",
+        },
+        { sessionId: "draft", type: "state", state: "idle" },
+      ]),
+    helperWait,
+  )
+
+  invoke("start", {
+    sessionId: "capture-pass",
+    locale: "en-US",
+    mode: "capture",
+    contextualStrings: ["capture-pass"],
+  })
+  invoke("stop", "capture-pass")
+  await vi.waitFor(
+    () =>
+      expect(events.slice(3)).toEqual([
+        { sessionId: "capture-pass", type: "state", state: "recording" },
+        {
+          sessionId: "capture-pass",
+          type: "audio",
+          wavBase64: "UklGRg==",
+          durationMs: 250,
+        },
+        { sessionId: "capture-pass", type: "state", state: "idle" },
+      ]),
+    helperWait,
+  )
+
+  expect(await pids()).toHaveLength(1)
+  window.emit("closed")
+  await closed("capture-pass")
+})
+
+it("closes a warm helper after the idle timeout expires", async () => {
+  const { events, invoke, start, closed } = await setup({ idleTimeoutMs: 120 })
+  start("idle-expire")
+  invoke("stop", "idle-expire")
+  await vi.waitFor(
+    () =>
+      expect(events.at(-1)).toEqual({
+        sessionId: "idle-expire",
+        type: "state",
+        state: "idle",
+      }),
+    helperWait,
+  )
+  await closed("idle-expire")
 })
 
 it("drops late events and stale cancel requests after an editor starts a new recording", async () => {
@@ -134,17 +199,23 @@ it("drops late events and stale cancel requests after an editor starts a new rec
   start("second")
   invoke("cancel", "first")
   invoke("stop", "second")
-  await Promise.all([closed("first"), closed("second")])
-  expect(events).toEqual([
-    { sessionId: "second", type: "state", state: "recording" },
-    {
-      sessionId: "second",
-      type: "transcript",
-      finalText: "system second",
-      volatileText: "",
-    },
-    { sessionId: "second", type: "state", state: "idle" },
-  ])
+  await closed("first")
+  await vi.waitFor(
+    () =>
+      expect(events).toEqual([
+        { sessionId: "second", type: "state", state: "recording" },
+        {
+          sessionId: "second",
+          type: "transcript",
+          finalText: "system second",
+          volatileText: "",
+        },
+        { sessionId: "second", type: "state", state: "idle" },
+      ]),
+    helperWait,
+  )
+  window.emit("closed")
+  await closed("second")
 })
 
 it.each([
@@ -171,26 +242,35 @@ it.each([
 it.each([
   "crash",
   "malformed",
-])("reports a %s helper and allows the next recording", async (reason) => {
-  const { events, invoke, start, closed } = await setup()
+  "malformed-audio",
+  "error",
+])("reports a %s helper, closes it, and allows the next recording", async (reason) => {
+  const { events, invoke, start, closed, pids } = await setup()
   start(reason)
   await vi.waitFor(
     () =>
       expect(events.at(-1)).toMatchObject({
         sessionId: reason,
         type: "error",
-        code: "helper_unavailable",
+        code: reason === "error" ? "recognition_failed" : "helper_unavailable",
       }),
     helperWait,
   )
+  if (reason !== "crash") await closed(reason)
   start("next")
   invoke("stop", "next")
+  await vi.waitFor(
+    () =>
+      expect(events.at(-1)).toEqual({
+        sessionId: "next",
+        type: "state",
+        state: "idle",
+      }),
+    helperWait,
+  )
+  expect(await pids()).toHaveLength(2)
+  window.emit("closed")
   await closed("next")
-  expect(events.at(-1)).toEqual({
-    sessionId: "next",
-    type: "state",
-    state: "idle",
-  })
 })
 
 it("unlocks the editor and closes a helper that never sends its final result", async () => {
@@ -212,10 +292,20 @@ it("unlocks the editor and closes a helper that never sends its final result", a
   await closed("stalled")
   start("next")
   invoke("stop", "next")
+  await vi.waitFor(
+    () =>
+      expect(events.at(-1)).toEqual({
+        sessionId: "next",
+        type: "state",
+        state: "idle",
+      }),
+    helperWait,
+  )
+  window.emit("closed")
   await closed("next")
 })
 
-it("accepts only the expected GUI document and fixed privacy panes", async () => {
+it("accepts only the expected GUI document, valid start modes, and fixed privacy panes", async () => {
   const { invoke, event, mainFrame } = await setup()
   expect(() => invoke("start", {}, { ...event, senderFrame: {} })).toThrow(
     "untrusted frame",
@@ -223,6 +313,9 @@ it("accepts only the expected GUI document and fixed privacy panes", async () =>
   mainFrame.url = "https://untrusted.example/"
   expect(() => invoke("start", {})).toThrow("untrusted origin")
   mainFrame.url = "http://127.0.0.1:4142"
+  expect(() =>
+    invoke("start", { sessionId: "bad-mode", locale: "en-US", mode: "local" }),
+  ).toThrow("Dictation mode")
   expect(() => invoke("privacy", "https://untrusted.example")).toThrow(
     "Unknown dictation permission",
   )

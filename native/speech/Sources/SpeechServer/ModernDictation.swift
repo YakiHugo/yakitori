@@ -7,28 +7,47 @@ import Speech
     _ locale: Locale, _ context: [String], _ inputFormat: AVAudioFormat,
     _ update: @escaping @MainActor (RecognitionUpdate) -> Void
 ) async throws -> Recognition? {
-    // A system-installed dictation language can be usable even when AssetInventory
-    // reports only .supported for this app's modules.
     if locale.language.languageCode == .chinese, SpeechTranscriber.isAvailable,
-       let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale),
-       await SpeechTranscriber.installedLocales.contains(supported) {
-        try Task.checkCancellation()
+       let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
         // The editors show a waveform during capture. Let the model use the whole
         // phrase for mixed Chinese/English speech instead of requesting fast results.
         let transcriber = SpeechTranscriber(locale: supported, preset: .transcription)
-        do {
-            return try await analyze(transcriber, context, inputFormat, update) {
-                DictationVocabulary.formatChinese(String($0.text.characters))
-            }
-        } catch {
-            // Only fall back during preparation, before any audio has been consumed.
+        try await ensureAssetsInstalled(for: transcriber)
+        if await SpeechTranscriber.installedLocales.contains(supported) {
             try Task.checkCancellation()
+            do {
+                return try await analyze(transcriber, context, inputFormat, update) {
+                    DictationVocabulary.formatChinese(String($0.text.characters))
+                }
+            } catch {
+                // Only fall back during preparation, before any audio has been consumed.
+                try Task.checkCancellation()
+            }
         }
     }
-    guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: locale),
-          await DictationTranscriber.installedLocales.contains(locale) else { return nil }
-    let transcriber = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
+    guard let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) else { return nil }
+    let transcriber = DictationTranscriber(locale: supported, preset: .progressiveLongDictation)
+    try await ensureAssetsInstalled(for: transcriber)
+    guard await DictationTranscriber.installedLocales.contains(supported) else { return nil }
+    try Task.checkCancellation()
     return try await analyze(transcriber, context, inputFormat, update) { String($0.text.characters) }
+}
+
+@available(macOS 26, *)
+@MainActor private func ensureAssetsInstalled(for module: any SpeechModule) async throws {
+    try Task.checkCancellation()
+    guard await AssetInventory.status(forModules: [module]) == .supported else { return }
+    try Task.checkCancellation()
+    do {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+            try Task.checkCancellation()
+            try await request.downloadAndInstall()
+        }
+    } catch {
+        // Offline or restricted environments cannot download new assets; preserve
+        // system-installed locales and legacy dictation fallback without failing.
+        try Task.checkCancellation()
+    }
 }
 
 @available(macOS 26, *)

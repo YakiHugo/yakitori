@@ -14,6 +14,7 @@ struct SpeechFailure: LocalizedError {
 
 enum RecognitionUpdate {
     case transcript(String, String)
+    case audio(String, Int)
     case finished
     case failed(Error)
 }
@@ -28,13 +29,16 @@ struct Recognition {
 @MainActor final class DictationServer {
     private struct Command: Decodable {
         enum Kind: String, Decodable { case status, start, stop, cancel }
+        enum Mode: String, Decodable { case apple, capture }
         let type: Kind
         let locale: String?
+        let mode: Mode?
         let contextualStrings: [String]?
     }
 
     private enum State: String { case idle, starting, recording, stopping }
     private var state = State.idle
+    private var activeMode = Command.Mode.apple
     private var generation = 0
     private var startup: Task<Void, Never>?
     private var capture: Microphone?
@@ -55,16 +59,23 @@ struct Recognition {
                 return
             }
             let locale = command.locale.map { Locale(identifier: $0) } ?? .current
+            let mode = command.mode ?? .apple
+            activeMode = mode
             setState(.starting)
             let current = generation
             startup = Task {
-                do { try await start(locale, command.contextualStrings ?? [], generation: current) }
+                do { try await start(locale, command.contextualStrings ?? [], mode: mode, generation: current) }
                 catch { if generation == current { fail(error) } }
             }
         case .cancel: reset()
         case .stop:
             if state == .starting {
-                emit(["type": "transcript", "finalText": "", "volatileText": ""])
+                if activeMode == .capture {
+                    let (wav, durationMs) = WavEncoder().encode()
+                    emit(["type": "audio", "wavBase64": wav.base64EncodedString(), "durationMs": durationMs])
+                } else {
+                    emit(["type": "transcript", "finalText": "", "volatileText": ""])
+                }
                 reset()
                 return
             }
@@ -75,7 +86,7 @@ struct Recognition {
         }
     }
 
-    private func start(_ locale: Locale, _ context: [String], generation current: Int) async throws {
+    private func start(_ locale: Locale, _ context: [String], mode: Command.Mode, generation current: Int) async throws {
         try Task.checkCancellation()
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
             throw SpeechFailure("microphone_denied", "Allow Yakitori Speech to use the microphone in System Settings.")
@@ -87,12 +98,20 @@ struct Recognition {
             switch event {
             case .transcript(let final, let volatile):
                 self.emit(["type": "transcript", "finalText": final, "volatileText": volatile])
+            case .audio(let wavBase64, let durationMs):
+                self.emit(["type": "audio", "wavBase64": wavBase64, "durationMs": durationMs])
             case .finished: self.reset()
             case .failed(let error): self.fail(error)
             }
         }
-        let hints = DictationVocabulary.hints(for: context)
-        let engine = try await recognitionEngine(locale, hints, microphone.format, update)
+        let engine: Recognition
+        switch mode {
+        case .capture:
+            engine = try captureDictation(microphone.format, update)
+        case .apple:
+            let hints = DictationVocabulary.hints(for: context)
+            engine = try await recognitionEngine(locale, hints, microphone.format, update)
+        }
         guard !Task.isCancelled else { engine.cancel(); return }
         capture = microphone
         recognition = engine
@@ -123,6 +142,7 @@ struct Recognition {
 
     private func reset() {
         generation += 1
+        activeMode = .apple
         startup?.cancel()
         startup = nil
         capture?.stop()
@@ -147,7 +167,7 @@ struct Recognition {
 
     private func emit(_ event: [String: Any]) {
         // All events contain only locally constructed JSON primitives.
-        var data = try! JSONSerialization.data(withJSONObject: event)
+        var data = try! JSONSerialization.data(withJSONObject: event, options: .withoutEscapingSlashes)
         data.append(10)
         FileHandle.standardOutput.write(data)
     }

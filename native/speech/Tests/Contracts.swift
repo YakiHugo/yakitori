@@ -7,6 +7,7 @@ import CoreMedia
         testChineseDictationPreservesCommandsAndIdentifiers()
         testMeterRespondsToAmplitudeAtThirtyFramesPerSecondAcrossTapBoundaries()
         try testConvertingAndFlushingPreservesBothChannelsAndDurationAcrossChunks()
+        try testWavEncoderBuildsValidRiffHeaderAndEnforcesCap()
         print("Speech contracts passed")
     }
 
@@ -75,5 +76,67 @@ import CoreMedia
         try conversion.finish(yield: collect)
         precondition(samples.count == 1600)
         precondition(samples[400] > 15_000 && samples[1200] > 15_000)
+    }
+
+    static func testWavEncoderBuildsValidRiffHeaderAndEnforcesCap() throws {
+        let input = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let conversion = try DictationAudioConverter(from: input, to: WavEncoder.outputFormat)
+        let buffer = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 480)!
+        buffer.frameLength = 480
+        let inputChannels = buffer.floatChannelData!
+        var encoder = WavEncoder()
+        for active in 0..<2 {
+            inputChannels[active].update(repeating: 1, count: 480)
+            inputChannels[1 - active].update(repeating: 0, count: 480)
+            for _ in 0..<5 {
+                try conversion.append(buffer) { try encoder.append($0) }
+            }
+        }
+        try conversion.finish { try encoder.append($0) }
+        let (wav, durationMs) = encoder.encode()
+        let expectedDataSize = 1600 * 2
+        precondition(durationMs == 100)
+        precondition(wav.count == 44 + expectedDataSize)
+        precondition(String(decoding: wav[0..<4], as: UTF8.self) == "RIFF")
+        precondition(readUInt32LE(wav, offset: 4) == UInt32(36 + expectedDataSize))
+        precondition(String(decoding: wav[8..<12], as: UTF8.self) == "WAVE")
+        precondition(String(decoding: wav[12..<16], as: UTF8.self) == "fmt ")
+        precondition(readUInt32LE(wav, offset: 16) == 16)
+        precondition(readUInt16LE(wav, offset: 20) == 1)
+        precondition(readUInt16LE(wav, offset: 22) == 1)
+        precondition(readUInt32LE(wav, offset: 24) == 16_000)
+        precondition(readUInt32LE(wav, offset: 28) == 32_000)
+        precondition(readUInt16LE(wav, offset: 32) == 2)
+        precondition(readUInt16LE(wav, offset: 34) == 16)
+        precondition(String(decoding: wav[36..<40], as: UTF8.self) == "data")
+        precondition(readUInt32LE(wav, offset: 40) == UInt32(expectedDataSize))
+        precondition(readInt16LE(wav, offset: 44 + 400 * 2) > 15_000)
+        precondition(readInt16LE(wav, offset: 44 + 1200 * 2) > 15_000)
+
+        var capped = WavEncoder(maxBytes: 100)
+        let small = AVAudioPCMBuffer(pcmFormat: WavEncoder.outputFormat, frameCapacity: 60)!
+        small.frameLength = 60
+        var threwLimit = false
+        do {
+            try capped.append(small)
+        } catch let failure as SpeechFailure {
+            threwLimit = failure.code == "recognition_failed"
+        }
+        precondition(threwLimit)
+    }
+
+    private static func readUInt16LE(_ data: Data, offset: Int) -> UInt16 {
+        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private static func readInt16LE(_ data: Data, offset: Int) -> Int16 {
+        Int16(bitPattern: readUInt16LE(data, offset: offset))
+    }
+
+    private static func readUInt32LE(_ data: Data, offset: Int) -> UInt32 {
+        UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
     }
 }
