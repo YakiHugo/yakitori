@@ -40,13 +40,14 @@ import {
   sidebarLists,
   sidebarSessionPageSize,
 } from "../store/sidebar-store.ts"
-import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
 import { attentionReadEntries } from "./session-status.tsx"
 import { ActivityArchiveDialog } from "./sidebar-activity-archive.tsx"
 import {
+  needsSessionSkeleton,
   SidebarSessionDialogs,
   SidebarSessionRow,
+  SidebarSessionSkeleton,
 } from "./sidebar-sessions.tsx"
 import { SidebarMenu } from "./sidebar-surfaces.tsx"
 
@@ -211,7 +212,6 @@ export function SidebarActivityView() {
   const timelineComplete =
     list !== undefined &&
     !list.initialPagePending &&
-    !list.loading &&
     !list.error &&
     list.nextCursor === undefined
 
@@ -372,7 +372,7 @@ export function SidebarActivityView() {
   const showPinnedSection =
     options.showPinned &&
     (sections.pinned.length > 0 ||
-      pinnedList?.loading ||
+      needsSessionSkeleton(pinnedList) ||
       pinnedList?.error !== undefined ||
       pinnedList?.nextCursor !== undefined)
   const controlsOnActive = showActiveSection
@@ -598,22 +598,7 @@ function ActivityPageControls({
   load(append: boolean): void
 }>) {
   const { t } = useTranslation()
-  if (list?.loading) {
-    return (
-      <div role="status" className="sidebar-session-skeleton">
-        <span className="sr-only">{t("Loading sessions…")}</span>
-        <span className="sidebar-session-skeleton-row w-4/5">
-          <span ref={sweepActivityBar} className="activity-bar" />
-        </span>
-        <span className="sidebar-session-skeleton-row w-3/5">
-          <span ref={sweepActivityBar} className="activity-bar" />
-        </span>
-        <span className="sidebar-session-skeleton-row w-11/12">
-          <span ref={sweepActivityBar} className="activity-bar" />
-        </span>
-      </div>
-    )
-  }
+  if (needsSessionSkeleton(list)) return <SidebarSessionSkeleton />
   if (list?.error) {
     return (
       <div className="sidebar-list-note">
@@ -627,6 +612,7 @@ function ActivityPageControls({
   return list?.nextCursor ? (
     <button
       type="button"
+      disabled={list.loading}
       className="sidebar-row sidebar-list-more text-muted-foreground"
       onClick={() => load(true)}
     >

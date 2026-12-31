@@ -13,7 +13,15 @@ import {
   SquarePen,
   X,
 } from "lucide-react"
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { hasActiveSessions } from "../lib/sidebar-activity.ts"
@@ -52,7 +60,8 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
       list !== undefined &&
       !list.initialPagePending &&
       !list.error &&
-      list.ids.length === 0 &&
+      !list.nextCursor &&
+      list.ids.every((id) => state.deletingSessionIds.has(id)) &&
       !state.projects.some((project) => project.pinned)
     )
   })
@@ -75,6 +84,36 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
       ? t("View activity, active sessions")
       : t("Activity view")
   const projects = useSidebarStore((state) => state.projects)
+  const collapsed = useSidebarStore((state) => state.collapsedProjects)
+  // Activity and pinning can remount a project without collapsing it.
+  const [ranges, setRanges] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  )
+  const openProjects = new Set(
+    projects.filter(({ id }) => !collapsed[id]).map(({ id }) => id),
+  )
+  const retained = [...ranges].filter(([id]) => openProjects.has(id))
+  if (retained.length !== ranges.size) setRanges(new Map(retained))
+  const renderProject = (project: ApiProject) => (
+    <ProjectItem
+      key={project.id}
+      project={project}
+      collapsed={!!collapsed[project.id]}
+    >
+      <SessionItems
+        projectId={project.id}
+        visibleCount={ranges.get(project.id)}
+        onReveal={(count) => {
+          if (collapsed[project.id]) return
+          setRanges((current) =>
+            (current.get(project.id) ?? 0) >= count
+              ? current
+              : new Map(current).set(project.id, count),
+          )
+        }}
+      />
+    </ProjectItem>
+  )
   const [showAll, setShowAll] = useState(false)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const allList = useSidebarStore(
@@ -195,13 +234,16 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
           ) : (
             <>
               <SidebarGroups
+                emptyPinned={emptyPinned}
                 pinnedProjects={projects
                   .filter((project) => project.pinned)
-                  .map((project) => (
-                    <ProjectItem key={project.id} project={project} />
-                  ))}
+                  .map(renderProject)}
               />
-              <ProjectsSection />
+              <ProjectsSection>
+                {projects
+                  .filter((project) => !project.pinned)
+                  .map(renderProject)}
+              </ProjectsSection>
               {projects.length === 0 ? (
                 <SessionItems projectId={undefined} />
               ) : (
@@ -231,9 +273,8 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   )
 }
 
-function ProjectsSection() {
+function ProjectsSection({ children }: Readonly<{ children: ReactNode }>) {
   const { t } = useTranslation()
-  const projects = useSidebarStore((state) => state.projects)
   const projectsError = useSidebarStore((state) => state.projectsError)
   const loadProjects = useSidebarStore((state) => state.loadProjects)
 
@@ -257,20 +298,17 @@ function ProjectsSection() {
           </button>
         </div>
       )}
-      {projects
-        .filter((project) => !project.pinned)
-        .map((project) => (
-          <ProjectItem key={project.id} project={project} />
-        ))}
+      {children}
     </div>
   )
 }
 
-function ProjectItem({ project }: { readonly project: ApiProject }) {
+function ProjectItem({
+  project,
+  collapsed,
+  children,
+}: Readonly<{ project: ApiProject; collapsed: boolean; children: ReactNode }>) {
   const { t } = useTranslation()
-  const collapsed = useSidebarStore(
-    (state) => state.collapsedProjects[project.id] === true,
-  )
   const needsPage = useSidebarStore((state) =>
     needsInitialSessionPage(state.sessionPages[sessionListKey(project.id)]),
   )
@@ -400,7 +438,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
         </SidebarMenu>
       </div>
       <CollapsibleContent className="sidebar-project-content">
-        <SessionItems projectId={project.id} />
+        {children}
       </CollapsibleContent>
       {editing && (
         <EditProjectDialog

@@ -110,6 +110,31 @@ afterEach(() => {
 })
 
 describe("sidebar Activity View UI", () => {
+  it("keeps the cached timeline and empty states in place during refresh", () => {
+    const chat = nativeSession("chat", "Cached chat")
+    useSidebarStore.setState({
+      activityView: true,
+      ...sidebarFixture({
+        "": { sessions: [chat] },
+        "sidebar:section:pinned": { sessions: [] },
+      }),
+    })
+    render(<App />)
+    const empty = screen.getByText("No active sessions")
+    act(() => {
+      useSidebarStore.setState(
+        sidebarFixture({
+          "": { sessions: [chat], loading: true },
+          "sidebar:section:pinned": { sessions: [], loading: true },
+        }),
+      )
+    })
+    expect(screen.getByText("No active sessions")).toBe(empty)
+    expect(screen.getByRole("button", { name: "Cached chat" })).toBeDefined()
+    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull()
+    expect(screen.queryByText("Loading sessions…")).toBeNull()
+  })
+
   it("keeps running chats in place across progress updates and prioritizes approvals and fresh runs", () => {
     const show = (...sessions: WorkbenchSession[]) => {
       act(() => {

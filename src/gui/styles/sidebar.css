@@ -198,7 +198,7 @@
   --engine-icon-size: 13px;
 }
 .sidebar-activity-empty {
-  padding: 6px 8px;
+  padding-inline: 8px;
   font-size: 13px;
   color: var(--muted-foreground);
   user-select: none;
@@ -247,11 +247,15 @@
 .sidebar-frame[data-open="false"] .sidebar-resize {
   display: none;
 }
-.sidebar-row {
+.sidebar-row,
+.sidebar-session-empty,
+.sidebar-activity-empty {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-height: 32px;
+}
+.sidebar-row {
+  gap: 8px;
   padding: 5px 8px;
   border-radius: 8px;
   font-size: 14px;
@@ -270,8 +274,18 @@
   gap: 2px;
   border-radius: 7px;
 }
-.sidebar-session {
+.sidebar-session,
+.sidebar-session-empty,
+.sidebar-activity-empty {
   margin-block: 2px;
+}
+/* Clip incoming rows before the Show more button. */
+.sidebar-session-stack {
+  display: flow-root;
+  overflow: clip;
+}
+.sidebar-session-stack + :where(.sidebar-list-more) {
+  margin-bottom: 2px;
 }
 .sidebar-session[data-selected="true"],
 .sidebar-session[data-renaming="true"] {
@@ -399,6 +413,9 @@
   padding: 8px 8px 8px 28px;
   font-size: 12px;
   color: var(--muted-foreground);
+}
+.sidebar-session-empty {
+  padding-block: 0;
 }
 .sidebar-list-note button {
   margin-top: 6px;
