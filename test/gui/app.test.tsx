@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useNoticeStore } from "../../src/gui/store/notice-store.ts"
 import { App } from "../../src/gui/app.tsx"
-import { createExecutionViewState } from "../../src/gui/execution-view.ts"
+import { createExecutionViewState } from "../../src/shared/execution-view.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"

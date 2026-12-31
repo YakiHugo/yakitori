@@ -24,8 +24,19 @@ export function AccountFinancials({
   const { t, locale } = useTranslation()
   const amountFormat = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 20,
+    maximumFractionDigits: 4,
   })
+  const usdFormat = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  })
+  const formatMetricAmount = (currency: string, amount: number) =>
+    currency === "USD"
+      ? usdFormat.format(amount)
+      : `${currency} ${amountFormat.format(amount)}`
   if (financials.status === "unavailable") {
     return (
       <p className="text-xs text-muted-foreground">
@@ -48,7 +59,7 @@ export function AccountFinancials({
               {t(metricLabels[metric.kind])}
             </dt>
             <dd className="font-medium tabular-nums">
-              {metric.currency} {amountFormat.format(metric.amount)}
+              {formatMetricAmount(metric.currency, metric.amount)}
             </dd>
           </div>
         ))}

@@ -1,7 +1,11 @@
 import { type BrowserWindow, ipcMain, shell } from "electron"
-import { resolveOpenableWorkspaceFile } from "./resource-path.ts"
+import {
+  resolveOpenableWorkspaceFile,
+  resolvePreviewableWorkspaceFile,
+} from "./resource-path.ts"
 
 const openFileChannel = "yakitori:open-file"
+const previewFileChannel = "yakitori:preview-file"
 const openUrlChannel = "yakitori:open-url"
 
 export function registerResourceOpener(
@@ -18,6 +22,21 @@ export function registerResourceOpener(
     const error = await shell.openPath(targetPath)
     if (error !== "") throw new Error(error)
   })
+
+  if (process.platform === "darwin") {
+    ipcMain.handle(previewFileChannel, async (event, input: unknown) => {
+      requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
+      const { workspaceRoot, path } = requireFileRequest(input)
+      if (workspaceRoot === undefined)
+        throw new TypeError("File previews require a workspace root.")
+      const targetPath = await resolvePreviewableWorkspaceFile(
+        workspaceRoot,
+        path,
+      )
+      requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
+      trustedWindow.previewFile(targetPath)
+    })
+  }
 
   ipcMain.handle(openUrlChannel, async (event, input: unknown) => {
     requireTrustedSender(event.sender, event.senderFrame, trustedWindow)

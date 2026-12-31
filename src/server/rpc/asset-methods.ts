@@ -5,20 +5,24 @@ import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
 import {
   invalidParams,
   isRecord,
-  requireParamsRecord,
   type RpcMethodDefinition,
   RpcMethodError,
+  requireParamsRecord,
 } from "./method-types.ts"
 
 function parseResource(value: unknown): AssetResource {
   if (!isRecord(value) || typeof value.kind !== "string") {
     throw invalidParams("resource must be an object with a kind.")
   }
-  if (value.kind === "workspace-image") {
+  if (
+    value.kind === "workspace-image" ||
+    value.kind === "workspace-media" ||
+    value.kind === "workspace-pdf"
+  ) {
     if (typeof value.cwd !== "string" || typeof value.path !== "string") {
-      throw invalidParams("workspace-image requires string cwd and path.")
+      throw invalidParams(`${value.kind} requires string cwd and path.`)
     }
-    return { kind: "workspace-image", cwd: value.cwd, path: value.path }
+    return { kind: value.kind, cwd: value.cwd, path: value.path }
   }
   if (value.kind === "conversation-image") {
     if (typeof value.path !== "string") {

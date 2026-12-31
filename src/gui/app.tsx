@@ -1,5 +1,4 @@
 import { GitFork } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
 import type { UsageTarget } from "./lib/subscription-usage.ts"
 import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
@@ -17,11 +16,11 @@ import {
 import { PreferencesEffects } from "./components/preferences-effects.tsx"
 import { GoalBar } from "./components/session-goal.tsx"
 import { SettingsPage } from "./components/settings-page.tsx"
-import { SidebarNameDialog } from "./components/sidebar-name-dialog.tsx"
+import { EditableSessionHeadingTitle } from "./components/inline-title-input.tsx"
 import { Transcript } from "./components/transcript.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { WorkspaceFrame } from "./components/workspace-frame.tsx"
-import { executionEntries } from "./execution-view.ts"
+import { executionEntries } from "../shared/execution-view.ts"
 import { useChatInterrupt } from "./hooks/use-chat-interrupt.ts"
 import {
   type ComposerRoute,
@@ -303,20 +302,26 @@ function SessionHeader() {
       : undefined,
   )
   const selectSession = useSessionStore((state) => state.selectSession)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const engines = useEngineStore((state) => state.engines)
   if (!session) return null
   const engine = resolveEngineIdentity(undefined, engines)
   return (
     <div className="window-session-heading">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <EngineIcon
           engine={engine}
           title={engine.label}
           className="window-engine-icon"
         />
-        <h2 className="truncate text-sm font-semibold">
-          {session.title ?? t("Untitled session")}
-        </h2>
+        <EditableSessionHeadingTitle
+          key={session.id}
+          title={session.title}
+          fallbackTitle={t("Untitled session")}
+          onRename={(title) =>
+            changeSidebar({ type: "session", sessionId: session.id, title })
+          }
+        />
         {session.parentSessionId !== undefined ? (
           <button
             type="button"
@@ -335,31 +340,6 @@ function SessionHeader() {
           </button>
         ) : null}
       </div>
-      <SessionRename />
     </div>
   )
-}
-
-function SessionRename() {
-  const { t } = useTranslation()
-  const session = useSessionStore((state) => state.selectedSession)
-  const revision = useUiOverlayStore((state) => state.renameDialogRevision)
-  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
-  const [open, setOpen] = useState(false)
-  const previousRevision = useRef(revision)
-  useEffect(() => {
-    if (previousRevision.current === revision) return
-    previousRevision.current = revision
-    setOpen(true)
-  }, [revision])
-  return open && session ? (
-    <SidebarNameDialog
-      title={t("Rename conversation")}
-      initialName={session.title ?? ""}
-      onClose={() => setOpen(false)}
-      onSave={(title) =>
-        changeSidebar({ type: "session", sessionId: session.id, title })
-      }
-    />
-  ) : null
 }

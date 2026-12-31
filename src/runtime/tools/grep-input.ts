@@ -234,7 +234,6 @@ export function parseGrepInput(
 export function buildGrepArguments(
   input: GrepInput,
   path: string,
-  includeIgnored: boolean,
 ): readonly string[] {
   // TODO(grep-ordering): Evaluate removing ripgrep sorting so broad searches
   // can stop during traversal instead of collecting enough state to sort
@@ -243,7 +242,6 @@ export function buildGrepArguments(
     "--hidden",
     "--no-require-git",
     ...VCS_DIRECTORIES.flatMap((directory) => ["--glob", `!${directory}`]),
-    ...(includeIgnored ? ["--no-ignore"] : []),
     ...(input.caseInsensitive ? ["-i"] : []),
     ...(input.glob === undefined ? [] : ["--glob", input.glob]),
     ...(input.type === undefined ? [] : ["--type", input.type]),

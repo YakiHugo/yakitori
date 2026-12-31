@@ -1,16 +1,15 @@
-import type { RuntimePermissionRequest } from "../protocol/permissions.ts"
+import type {
+  RuntimePermissionRequest,
+  SessionPermissionEvent,
+} from "../protocol/permissions.ts"
 
 export type { RuntimePermissionRequest } from "../protocol/permissions.ts"
-
-import type { RuntimePermissionEvent } from "../protocol/permission-events.ts"
-
-export type { RuntimePermissionEvent } from "../protocol/permission-events.ts"
 
 import type { SessionPermissionReason } from "../core/session-io.ts"
 
 export type RuntimePermissionReason = SessionPermissionReason
 
-export type RuntimePermissionOutcome =
+type RuntimePermissionOutcome =
   | { readonly kind: "allow"; readonly reason?: RuntimePermissionReason }
   | { readonly kind: "deny"; readonly reason?: RuntimePermissionReason }
   | { readonly kind: "timeout"; readonly reason: RuntimePermissionReason }
@@ -27,7 +26,7 @@ export type PermissionGate = {
     readonly reason?: string
     readonly signal?: AbortSignal
     readonly timeoutMs: number
-    readonly publish?: (event: RuntimePermissionEvent) => void
+    readonly publish?: (event: SessionPermissionEvent) => void
   }): Promise<RuntimePermissionOutcome>
   resolve(input: {
     readonly sessionId: string
@@ -39,8 +38,8 @@ export type PermissionGate = {
   list(sessionId: string): readonly RuntimePermissionRequest[]
 }
 
-export type PermissionGateOptions = {
-  readonly publish?: (event: RuntimePermissionEvent) => void
+type PermissionGateOptions = {
+  readonly publish?: (event: SessionPermissionEvent) => void
 }
 
 type PendingPermission = RuntimePermissionRequest & {
@@ -84,7 +83,7 @@ export function createPermissionGate(
           if (!pending.delete(permissionRequestId)) return
           if (timer !== undefined) clearTimeout(timer)
           input.signal?.removeEventListener("abort", onAbort)
-          const event: RuntimePermissionEvent = {
+          const event: SessionPermissionEvent = {
             type: "permission.resolved",
             permissionRequestId,
             sessionId: input.sessionId,
@@ -103,7 +102,7 @@ export function createPermissionGate(
         }
 
         pending.set(permissionRequestId, { ...request, settle })
-        const event: RuntimePermissionEvent = {
+        const event: SessionPermissionEvent = {
           type: "permission.requested",
           ...request,
         }

@@ -1666,11 +1666,11 @@ export class ExternalSessionService {
     return true
   }
 
-  cancel(id: string, turnId: string, reason?: string) {
+  cancel(id: string, turnId: string) {
     return this.#run(async () => {
       const binding = await this.#bind(id)
       this.#checkAccepting(id)
-      return this.#engine.cancel(binding, turnId, reason)
+      return this.#engine.cancel(binding, turnId)
     }, id)
   }
 

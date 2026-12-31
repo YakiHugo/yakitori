@@ -1,6 +1,6 @@
 import { useTranslation } from "../i18n/use-translation.ts"
 import { type RefObject, useLayoutEffect, useState } from "react"
-import type { ExecutionEntry } from "../execution-view.ts"
+import type { ExecutionEntry } from "../../shared/execution-view.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 
 export function isConversationRequest(

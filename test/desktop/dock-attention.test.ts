@@ -1,10 +1,9 @@
 import { EventEmitter } from "node:events"
 import type { BrowserWindow } from "electron"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  DOCK_BOUNCE_DELAY_MS,
-  registerDockAttention,
-} from "../../src/desktop/dock-attention.ts"
+import { registerDockAttention } from "../../src/desktop/dock-attention.ts"
+
+const DOCK_BOUNCE_DELAY_MS = 30 * 60_000
 
 const dock = vi.hoisted(() => ({
   setBadge: vi.fn<(text: string) => void>(),

@@ -222,9 +222,10 @@ describe("provider registry", () => {
         capabilities: {},
         retry: { sleep: async () => {}, random: () => 0 },
       },
-      createAttemptStream(attempt) {
-        attempts.push(attempt)
-        return async function* () {
+      createTurnStream() {
+        return async function* (req) {
+          const attempt = req.attempt ?? { number: 1, maxAttempts: 1 }
+          attempts.push(attempt)
           if (attempt.number === 1) {
             yield {
               type: "failure",

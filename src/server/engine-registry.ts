@@ -392,7 +392,6 @@ export class EngineRegistry {
       : {
           id,
           capabilities: unavailableCapabilities,
-          connect: unavailable,
           bind: unavailable,
           send: unavailable,
           cancel: unavailable,

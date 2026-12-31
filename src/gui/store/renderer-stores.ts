@@ -1,5 +1,5 @@
 import { useMemo } from "react"
-import { type ExecutionView, projectExecutionView } from "../execution-view.ts"
+import { type ExecutionView, projectExecutionView } from "../../shared/execution-view.ts"
 import { createProvidersStore } from "./providers-store.ts"
 import { createSessionStores } from "./session-store.ts"
 import { createUiOverlayStore } from "./ui-overlay-store.ts"

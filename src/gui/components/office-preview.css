@@ -23,15 +23,54 @@
   min-height: 400px;
   margin: 0 auto;
   padding: clamp(24px, 7%, 64px);
-  background: var(--background);
+  /* Word's explicit RGB colors assume light paper, including in dark mode. */
+  color: #202124;
+  background: #fff;
+  --border: #dcdde0;
+  --muted-foreground: #63666a;
   box-shadow: 0 1px 12px #00000016;
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 
-.office-document-page p {
+.office-document-page :is(p, h1, h2, h3, h4, h5, h6) {
   margin: 0 0 0.9em;
   white-space: pre-wrap;
+}
+
+.office-document-page :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.15em 0 0.45em;
+  font-weight: 650;
+  font-size: 1.1em;
+  line-height: 1.25;
+}
+
+.office-document-page h1 {
+  font-size: 2em;
+}
+
+.office-document-page h2 {
+  font-size: 1.55em;
+}
+
+.office-document-page h3 {
+  font-size: 1.3em;
+}
+
+.office-document-page > :first-child,
+.office-document-page td > :first-child {
+  margin-top: 0;
+}
+
+.office-document-page td > :last-child {
+  margin-bottom: 0;
+}
+
+.office-document-page img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
 }
 
 .office-document-table-scroll,
@@ -199,6 +238,13 @@
 .office-slide p:first-child {
   font-size: clamp(17px, 3vw, 28px);
   font-weight: 600;
+}
+
+.office-slide img {
+  align-self: center;
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
 }
 
 .office-slide-notes {

@@ -3,7 +3,7 @@ import type { WebContents } from "electron"
 import { expect, it } from "vitest"
 import { BrowserDrag } from "../../src/desktop/browser-drag.ts"
 import { BrowserPendingMutations } from "../../src/desktop/browser-mutations.ts"
-import { parseBrowserDragRequest } from "../../src/protocol/desktop-browser.ts"
+import { parseBrowserRequest } from "../../src/protocol/desktop-browser.ts"
 
 const target = {
   tabId: "owned",
@@ -109,10 +109,10 @@ function fixture() {
 
 it("parses one-use drag sources without accepting page code, coordinates or cross-action fields", () => {
   expect(
-    parseBrowserDragRequest({ action: "drag_prepare", target, reference }),
+    parseBrowserRequest({ action: "drag_prepare", target, reference }),
   ).toEqual({ action: "drag_prepare", target, reference })
   expect(
-    parseBrowserDragRequest({ action: "drag_drop", target, reference, dragId }),
+    parseBrowserRequest({ action: "drag_drop", target, reference, dragId }),
   ).toMatchObject({ dragId })
   for (const input of [
     { action: "drag_prepare", target, reference, dragId },
@@ -121,7 +121,7 @@ it("parses one-use drag sources without accepting page code, coordinates or cros
     { action: "drag_drop", target, reference, dragId, x: 12 },
     { action: "drag_drop", target, reference, dragId, script: "drop()" },
   ])
-    expect(() => parseBrowserDragRequest(input)).toThrow()
+    expect(() => parseBrowserRequest(input)).toThrow()
 })
 
 it("routes captured HTML5 data through root input while cleaning the original source renderer", async () => {

@@ -1,9 +1,9 @@
 import { app, type BrowserWindow, type IpcMainEvent } from "electron"
 import type { DockAttentionUpdate } from "../protocol/completion-notifications.ts"
 
-export const DOCK_BOUNCE_DELAY_MS = 30 * 60 * 1000
+const DOCK_BOUNCE_DELAY_MS = 30 * 60 * 1000
 
-export function formatDockBadge(count: number): string {
+function formatDockBadge(count: number): string {
   if (count <= 0) return ""
   return count > 99 ? "99+" : String(count)
 }
@@ -35,16 +35,11 @@ function parseDockAttentionUpdate(
   return { badgeCount, waitingSessionIds: ids }
 }
 
-export function registerDockAttention(
-  window: BrowserWindow,
-  options: Readonly<{ bounceDelayMs?: number; now?: () => number }> = {},
-): () => void {
-  const bounceDelayMs = options.bounceDelayMs ?? DOCK_BOUNCE_DELAY_MS
-  const now = options.now ?? (() => Date.now())
+export function registerDockAttention(window: BrowserWindow): () => void {
   const waitingSince = new Map<string, number>()
   let unfocusedSince: number | undefined = window.isFocused()
     ? undefined
-    : now()
+    : Date.now()
   let lastBadge: string | undefined
   let bounceTimer: ReturnType<typeof setTimeout> | undefined
   let activeBounceId: number | undefined
@@ -81,7 +76,10 @@ export function registerDockAttention(
       const effective = Math.max(enteredAt, unfocusedSince)
       if (effective < earliest) earliest = effective
     }
-    const delay = Math.max(0, earliest + bounceDelayMs - now())
+    const delay = Math.max(
+      0,
+      earliest + DOCK_BOUNCE_DELAY_MS - Date.now(),
+    )
     if (delay === 0) {
       activeBounceId = app.dock?.bounce("critical")
       return
@@ -115,7 +113,7 @@ export function registerDockAttention(
     for (const id of waitingSince.keys()) {
       if (!nextIds.has(id)) waitingSince.delete(id)
     }
-    const timestamp = now()
+    const timestamp = Date.now()
     for (const id of nextIds) {
       if (!waitingSince.has(id)) waitingSince.set(id, timestamp)
     }
@@ -128,7 +126,7 @@ export function registerDockAttention(
   }
 
   const onBlur = () => {
-    if (unfocusedSince === undefined) unfocusedSince = now()
+    if (unfocusedSince === undefined) unfocusedSince = Date.now()
     syncBounce()
   }
 

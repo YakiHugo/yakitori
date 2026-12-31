@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AssistantMessageCell } from "../../src/gui/components/cells/assistant-message-cell.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
-import type { ExecutionEntry } from "../../src/gui/execution-view.ts"
+import type { ExecutionEntry } from "../../src/shared/execution-view.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 
 const { openUrlTarget, openFileTarget } = vi.hoisted(() => ({

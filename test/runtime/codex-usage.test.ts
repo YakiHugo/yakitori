@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { LoginRequiredError } from "../../src/runtime/models/login-required.ts"
-import {
-  parseCodexUsage,
-  readCodexUsage,
-} from "../../src/runtime/providers/codex-usage.ts"
+import { readCodexUsage } from "../../src/runtime/providers/codex-usage.ts"
 
 describe("Codex subscription usage", () => {
   it("sends the active account identity without exposing credentials", async () => {
@@ -79,18 +76,25 @@ describe("Codex subscription usage", () => {
     ).rejects.toBeInstanceOf(LoginRequiredError)
   })
 
-  it("clamps overage and drops reset timestamps outside the Date range", () => {
-    expect(
-      parseCodexUsage({
-        rate_limit: {
-          primary_window: {
-            used_percent: 125,
-            limit_window_seconds: 18_000,
-            reset_at: 9_000_000_000_000,
-          },
-        },
+  it("clamps overage and drops reset timestamps outside the Date range", async () => {
+    await expect(
+      readCodexUsage({
+        fetchFn: async () =>
+          Response.json({
+            rate_limit: {
+              primary_window: {
+                used_percent: 125,
+                limit_window_seconds: 18_000,
+                reset_at: 9_000_000_000_000,
+              },
+            },
+          }),
+        resolveAccessToken: async () => ({
+          accessToken: "secret-token",
+          accountId: undefined,
+        }),
       }),
-    ).toEqual({
+    ).resolves.toEqual({
       buckets: [
         {
           name: "Codex · 5-hour limit",

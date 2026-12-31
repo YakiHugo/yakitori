@@ -12,10 +12,7 @@ import {
   modelContextAt,
   publishedVisualization,
 } from "../../src/core/thread-history.ts"
-import {
-  displayRecord,
-  selectDisplayWindow,
-} from "../../src/core/display-window.ts"
+import { displayRecord } from "../../src/core/display-window.ts"
 import type {
   RolloutItem,
   StoredRolloutItem,
@@ -465,22 +462,6 @@ export class MemoryThreadStore implements ThreadStore {
         }
   }
 
-  async readDisplayWindow(threadId: string, beforeSeqExclusive?: number) {
-    const thread = this.#threads.get(threadId)
-    if (thread === undefined) return undefined
-    const window = selectDisplayWindow(
-      thread.rollout.flatMap((record) => displayRecord(record) ?? []),
-      beforeSeqExclusive,
-    )
-    return {
-      metadata: structuredClone(thread.metadata),
-      records: window.records,
-      lookbehind: window.lookbehind,
-      hasEarlier: window.hasEarlier,
-      endSeq: thread.rollout.at(-1)?.seq ?? 0,
-    }
-  }
-
   async readDisplayActivity() {
     return undefined
   }
@@ -655,7 +636,8 @@ export class MemoryThreadStore implements ThreadStore {
           records.set(`${record.rolloutId}:${record.seq}`, record)
         }
       }
-      projection.rebuild({ ...stored, rollout: [...records.values()] })
+      projection.delete(stored.metadata.id)
+      projection.append(stored.metadata, [...records.values()])
     }
     return projection.readRawUsageRecords()
   }

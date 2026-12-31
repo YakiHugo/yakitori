@@ -1,6 +1,10 @@
 import { anthropicModel } from "../providers/anthropic-models.ts"
 import { resolveImagePreparation } from "../models/image-preparation-profiles.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
+import type {
+  MemoryCapabilities,
+  MemoryRuntimePort,
+} from "../extensions/memory.ts"
 import type { ModelTarget, ModelWireApi, ToolWireProtocol } from "../models/model.ts"
 import { catalogModelCapacity, type ResolvedModel } from "../models/model-catalog.ts"
 import type { ProviderToolCapabilities } from "../models/model-provider.ts"
@@ -14,10 +18,7 @@ import {
 } from "../models/native-pdf-capabilities.ts"
 import type { ImageTokenEstimator } from "../providers/openai-image-budget.ts"
 import type { DocumentReadingCapabilities } from "../models/prepare-model-document.ts"
-import {
-  type ResolvedStepConfiguration,
-  stepExecutionLimits,
-} from "../session-configuration.ts"
+import type { ResolvedStepConfiguration } from "../session-configuration.ts"
 import type { ToolRegistry, ToolRouter } from "./registry.ts"
 
 const FILE_EDITING_TOOLS = new Set(["apply_patch", "edit_file", "write_file"])
@@ -29,7 +30,6 @@ export type StepContext = Readonly<{
   configuration: ResolvedStepConfiguration
   target: ModelTarget
   modelInfo: ResolvedModel
-  executionPolicy: ReturnType<typeof stepExecutionLimits>
   toolRouter: ToolRouter
   toolWireProtocol: ToolWireProtocol
   imageTokenEstimator: ImageTokenEstimator | undefined
@@ -42,6 +42,8 @@ export function captureStepContext(
   input: Readonly<{
     skillTool?: import("./types.ts").RuntimeTool
     agentModelOverrides?: AgentModelOverrides
+    memoryCapabilities?: MemoryCapabilities
+    memoryPort?: MemoryRuntimePort
     registry: ToolRegistry
     configuration: ResolvedStepConfiguration
     serviceId?: string
@@ -180,7 +182,6 @@ export function captureStepContext(
     }),
     target,
     modelInfo: model,
-    executionPolicy: stepExecutionLimits(input.configuration),
     toolRouter: input.registry.finalize({
       ...(model.toolPolicy === undefined
         ? {}
@@ -197,6 +198,12 @@ export function captureStepContext(
       ...(input.agentModelOverrides === undefined
         ? {}
         : { agentModelOverrides: input.agentModelOverrides }),
+      ...(input.memoryCapabilities === undefined
+        ? {}
+        : { memoryCapabilities: input.memoryCapabilities }),
+      ...(input.memoryPort === undefined
+        ? {}
+        : { memoryPort: input.memoryPort }),
       customToolMode:
         model.supportsCustomTools && provider.supportsCustomTools
           ? "native"

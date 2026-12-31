@@ -2,7 +2,7 @@ import { useTranslation } from "../../i18n/use-translation.ts"
 import { useState } from "react"
 import type { ModelToolContentBlock } from "../../../protocol/conversation.ts"
 import { openUrlTarget } from "../../lib/open-resource.ts"
-import { rolloutAssetUrl } from "../../rollout-asset-url.ts"
+import { rolloutAssetUrl } from "../../../protocol/asset-url.ts"
 import { ImageOutputCell } from "./image-output-cell.tsx"
 
 export function ToolResultParts({

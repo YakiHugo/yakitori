@@ -4,7 +4,7 @@ import type {
   TurnOutcome,
 } from "./events.ts"
 import type { ModelOutputPresentation } from "./model-output.ts"
-import type { RuntimePermissionEvent } from "./permission-events.ts"
+import type { SessionPermissionEvent } from "./permissions.ts"
 
 export type LiveAssistantDelta = ModelOutputPresentation & {
   readonly type: "assistant.delta"
@@ -113,4 +113,4 @@ export type LiveSessionEvent =
   | LiveTurnFinished
   | LiveSessionError
   | LiveRuntimeWarning
-  | RuntimePermissionEvent
+  | SessionPermissionEvent

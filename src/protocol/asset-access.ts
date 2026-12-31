@@ -1,6 +1,6 @@
 export type AssetResource =
   | Readonly<{
-      kind: "workspace-image"
+      kind: "workspace-image" | "workspace-media" | "workspace-pdf"
       cwd: string
       path: string
     }>

@@ -1,6 +1,6 @@
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useState } from "react"
-import type { ActiveModelRetry, TurnTiming } from "../execution-view.ts"
+import type { ActiveModelRetry, TurnTiming } from "../../shared/execution-view.ts"
 import { formatElapsed } from "../lib/format.ts"
 import { sweepActivityLabel } from "./activity-motion.ts"
 

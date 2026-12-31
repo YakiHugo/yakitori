@@ -28,7 +28,7 @@ import { useId, useState } from "react"
 import { computerUseServerName } from "../../../protocol/connections.ts"
 import { parseUserQuestions } from "../../../protocol/user-interaction.ts"
 import type { ComputerAppContext } from "../../computer-activity.ts"
-import type { ExecutionEntry } from "../../execution-view.ts"
+import type { ExecutionEntry } from "../../../shared/execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   fileActionLabel,
@@ -47,7 +47,6 @@ import { spinActivityIcon, sweepActivityLabel } from "../activity-motion.ts"
 import { useComputerActivityContext } from "../computer-activity-context.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
-import { TranscriptPresenterSlot } from "../transcript-presenters.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { UserQuestionsCell } from "./session-progress-cell.tsx"
 import { ToolDetailView, ToolFileLocations } from "./tool-detail.tsx"
@@ -293,27 +292,21 @@ export function ToolCell({
             locations={entry.locations}
             workspaceRoot={workspaceRoot}
           />
-          <TranscriptPresenterSlot
-            name="tool_detail"
-            context={{ entry, presentation }}
-            fallback={
-              entry.resultContent?.some((part) => part.type !== "text") &&
-              resultParts !== undefined &&
-              resultParts.length > 0 ? (
-                <ToolResultParts
-                  parts={resultParts}
-                  toolCallId={entry.toolCallId}
-                  apiBase={apiBase}
-                />
-              ) : (
-                <ToolDetailView
-                  detail={presentation.detail}
-                  pending={active}
-                  workspaceRoot={workspaceRoot}
-                />
-              )
-            }
-          />
+          {entry.resultContent?.some((part) => part.type !== "text") &&
+          resultParts !== undefined &&
+          resultParts.length > 0 ? (
+            <ToolResultParts
+              parts={resultParts}
+              toolCallId={entry.toolCallId}
+              apiBase={apiBase}
+            />
+          ) : (
+            <ToolDetailView
+              detail={presentation.detail}
+              pending={active}
+              workspaceRoot={workspaceRoot}
+            />
+          )}
         </div>
       </TranscriptDisclosureContent>
     </Collapsible>

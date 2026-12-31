@@ -7,9 +7,10 @@ import {
 } from "./models/native-context-sections.ts"
 import {
   createProjectInstructionsLoader,
-  type loadProjectInstructions,
+  type ProjectInstructionsLoader,
 } from "./project-instructions.ts"
 import { createSkillsExtension } from "./extensions/skills-extension.ts"
+import { prepareMemoryStepContext } from "./extensions/memory.ts"
 import type {
   SkillConfiguration,
   SkillMcpServer,
@@ -37,7 +38,7 @@ export type TurnProcessorOptions = Omit<
         }>
       | undefined
     >
-    loadProjectInstructions?: typeof loadProjectInstructions
+    loadProjectInstructions?: ProjectInstructionsLoader
     prepareStepExtensions?: (signal: AbortSignal) => Promise<
       Readonly<{
         agents?: AgentConfiguration
@@ -75,6 +76,7 @@ export function createTurnProcessor(
     async prepareStepContext({
       workingDirectory,
       signal,
+      previousWorldState,
     }): Promise<PreparedStepContext> {
       const configuration = (await prepareStepExtensions?.(signal)) ?? {}
       const diagnostics: NonNullable<
@@ -105,6 +107,13 @@ export function createTurnProcessor(
         },
         signal,
       )
+      const preparedMemory =
+        loopOptions.memoryPort === undefined
+          ? undefined
+          : await prepareMemoryStepContext(
+              loopOptions.memoryPort,
+              previousWorldState,
+            )
       const goal = await loadSessionGoal?.()
       return {
         ...(preparedSkills.skillTool ? { skillTool: preparedSkills.skillTool } : {}),
@@ -114,13 +123,23 @@ export function createTurnProcessor(
         sections: [
           createProjectInstructionsSection(instructions),
           ...(preparedSkills.sections ?? []),
+          ...(preparedMemory === undefined ? [] : [preparedMemory.section]),
           createGoalSection(goal?.objective, goal?.status),
         ],
+        ...(preparedMemory === undefined
+          ? {}
+          : {
+              memoryCapabilities: preparedMemory.capabilities,
+              memoryAccess: preparedMemory.access,
+            }),
         compactionKey: [
           instructions === undefined
             ? null
             : { directory: instructions.directory, text: instructions.text },
           preparedSkills.compactionKey ?? null,
+          ...(preparedMemory === undefined
+            ? []
+            : [preparedMemory.compactionKey]),
         ] satisfies JsonValue,
         diagnostics: [...diagnostics, ...(preparedSkills.diagnostics ?? [])],
         ...(preparedSkills.prepareInput === undefined
