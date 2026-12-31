@@ -1,5 +1,5 @@
 import type { ModelImageBlock } from "../../../protocol/conversation.ts"
-import { rolloutAssetUrl } from "../../rollout-asset-url.ts"
+import { rolloutAssetUrl } from "../../../protocol/asset-url.ts"
 import { TranscriptImage } from "../transcript-image.tsx"
 
 export function ImageOutputCell({

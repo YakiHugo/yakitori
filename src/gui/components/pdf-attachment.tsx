@@ -4,7 +4,7 @@ import type { PdfAttachment } from "../../protocol/asset-types.ts"
 import { formatAttachmentBytes } from "../composer-attachments.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
-import { rolloutAssetUrl } from "../rollout-asset-url.ts"
+import { rolloutAssetUrl } from "../../protocol/asset-url.ts"
 
 export async function openPdfAttachment(
   attachment: PdfAttachment,
