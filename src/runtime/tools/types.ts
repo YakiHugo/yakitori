@@ -7,6 +7,7 @@ import type {
   ToolExecutionDescriptor,
 } from "../../kernel/index.ts"
 import type { BoundAgentControl } from "../agent-control.ts"
+import type { MemoryRuntimePort } from "../extensions/memory.ts"
 import type { ModelToolInputFormat } from "../models/model.ts"
 import type { BoundThreadCollaboration } from "../thread-collaboration.ts"
 import type { ToolName } from "./tool-name.ts"
@@ -32,6 +33,7 @@ export type ToolApprovalAction =
   | "send_message_to_thread"
   | "computer_control"
   | "mcp_tool"
+  | "memory_change"
 
 export type ToolApprovalRequirement =
   | Readonly<{ kind: "none" }>
@@ -58,6 +60,7 @@ export type ToolExecutionContext = Readonly<{
   visibleFileObservations?: VisibleFileObservations
   agentControl?: BoundAgentControl
   threadCollaboration?: BoundThreadCollaboration
+  memory?: MemoryRuntimePort
   documentReading?: Readonly<{ nativePdf: boolean; images: boolean }>
   toolCalls?: Readonly<{
     execute(

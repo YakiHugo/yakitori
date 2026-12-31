@@ -14,6 +14,8 @@ import {
   type WorldStateSection,
 } from "../world-state.ts"
 
+export { createMemorySection } from "../extensions/memory.ts"
+
 type ProjectInstructionsSnapshot = Readonly<{
   directory?: string
   text?: string

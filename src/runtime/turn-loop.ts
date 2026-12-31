@@ -52,6 +52,10 @@ import { observeEnvironment } from "./environment-context.ts"
 import { isAbortError } from "./errors.ts"
 import { HookEvent } from "./extensions/hooks.ts"
 import {
+  filterRevokedMemoryMessages,
+  prepareMemoryStepContext,
+} from "./extensions/memory.ts"
+import {
   createRunnerTimingPolicy,
   createSessionExecutionPolicy,
   type RunnerTimingPolicy,
@@ -756,11 +760,45 @@ async function executeTurnModelLoop(
         budget?.markDelivered(metadata.id, reminder)
       }
       pendingSteering.push(...input.control.takeSteering())
+      const initialStepSnapshot = input.session.executionSnapshot(
+        input.execution,
+      )
       const preparedContext =
         (await input.options.prepareStepContext?.({
           workingDirectory: turn.requestSettings.workspaceRoot,
           signal: input.signal,
+          ...(initialStepSnapshot.context.worldStateBaseline === undefined
+            ? {}
+            : {
+                previousWorldState:
+                  initialStepSnapshot.context.worldStateBaseline,
+              }),
         })) ?? {}
+      const fallbackMemory =
+        input.options.memoryPort !== undefined &&
+        preparedContext.memoryCapabilities === undefined
+          ? await prepareMemoryStepContext(
+              input.options.memoryPort,
+              initialStepSnapshot.context.worldStateBaseline,
+            )
+          : undefined
+      const memoryCapabilities =
+        preparedContext.memoryCapabilities ?? fallbackMemory?.capabilities
+      const memoryAccess = preparedContext.memoryAccess ?? fallbackMemory?.access
+      const extensionSections = [
+        ...(preparedContext.sections ?? []),
+        ...(fallbackMemory === undefined ? [] : [fallbackMemory.section]),
+      ]
+      const effectiveCompactionKey =
+        fallbackMemory === undefined
+          ? preparedContext.compactionKey
+          : [preparedContext.compactionKey ?? null, fallbackMemory.compactionKey]
+      const applyMemoryFilter = (
+        messages: readonly import("../kernel/index.ts").ModelMessage[],
+      ) =>
+        memoryAccess === undefined
+          ? messages
+          : filterRevokedMemoryMessages(messages, memoryAccess)
       const readModelCatalog = async (
         target: import("../kernel/events.ts").ModelSelection,
       ): Promise<AgentModelOverrides> => {
@@ -826,6 +864,12 @@ async function executeTurnModelLoop(
         ...(modelCatalog === undefined
           ? {}
           : { agentModelOverrides: modelCatalog }),
+        ...(memoryCapabilities === undefined
+          ? {}
+          : { memoryCapabilities }),
+        ...(input.options.memoryPort === undefined
+          ? {}
+          : { memoryPort: input.options.memoryPort }),
         registry: input.toolRegistry,
         configuration: settings,
         ...(wireApi === undefined ? {} : { wireApi }),
@@ -882,9 +926,11 @@ async function executeTurnModelLoop(
           sharedPdfLimit = true
         },
       }
-      const preflightSource = completeToolCallHistory(
-        compactionHistory.map(historyMessageForRequest),
-        toolPlan.exposes,
+      const preflightSource = applyMemoryFilter(
+        completeToolCallHistory(
+          compactionHistory.map(historyMessageForRequest),
+          toolPlan.exposes,
+        ),
       )
       const preparedMessages = await prepareModelMedia(
         preflightSource,
@@ -926,9 +972,9 @@ async function executeTurnModelLoop(
           ? {}
           : { previousModelId: priorModelId }),
         environment,
-        ...(preparedContext.sections === undefined
+        ...(extensionSections.length === 0
           ? {}
-          : { extensionSections: preparedContext.sections }),
+          : { extensionSections }),
         ...(multiAgent === undefined ? {} : { multiAgent }),
       })
       // Serializing every tool schema is only useful when a draft exists
@@ -938,7 +984,7 @@ async function executeTurnModelLoop(
           configuration,
           step.toolRouter.modelDefinitions,
           step.toolWireProtocol,
-          preparedContext.compactionKey,
+          effectiveCompactionKey,
           input.options.additionalInstructions,
         ])
       const job = background.current
@@ -1023,11 +1069,21 @@ async function executeTurnModelLoop(
             context,
           ),
         async sample(request, stream, wireApi, toolPolicy) {
+          const filteredRequest =
+            memoryAccess === undefined
+              ? request
+              : {
+                  ...request,
+                  messages: filterRevokedMemoryMessages(
+                    request.messages,
+                    memoryAccess,
+                  ),
+                }
           const modelStartedAt = Date.now()
           input.session.recordRequestStartedAt(input.execution, modelStartedAt)
           let firstTokenAt: number | undefined
           return consumeModelStream({
-            request,
+            request: filteredRequest,
             stream,
             wireApi,
             toolPolicy,
@@ -1213,9 +1269,11 @@ async function executeTurnModelLoop(
       // ID, so matching IDs alone would risk reusing stale observations.
       const messages = isDeepStrictEqual(stablePrefix, compactionHistory)
         ? preflightSource
-        : completeToolCallHistory(
-            stablePrefix.map(historyMessageForRequest),
-            toolPlan.exposes,
+        : applyMemoryFilter(
+            completeToolCallHistory(
+              stablePrefix.map(historyMessageForRequest),
+              toolPlan.exposes,
+            ),
           )
       let visibleFileObservations =
         createVisibleFileObservationsFromMessages(messages)
@@ -1244,9 +1302,11 @@ async function executeTurnModelLoop(
             input.execution,
           ).context.history
           requestHistoryAnchorItemId = currentHistory.at(-1)?.id
-          const history = completeToolCallHistory(
-            currentHistory.map(historyMessageForRequest),
-            toolPlan.exposes,
+          const history = applyMemoryFilter(
+            completeToolCallHistory(
+              currentHistory.map(historyMessageForRequest),
+              toolPlan.exposes,
+            ),
           )
           // The retry can now act on newly visible reads. Reads completed
           // during the previous attempt did not authorize that attempt's tools.
@@ -1568,9 +1628,11 @@ async function executeTurnModelLoop(
           history: afterResponse.history,
           messages: [
             ...rawRequest.messages,
-            ...afterResponse.history
-              .slice(stablePrefix.length)
-              .map(historyMessageForRequest),
+            ...applyMemoryFilter(
+              afterResponse.history
+                .slice(stablePrefix.length)
+                .map(historyMessageForRequest),
+            ),
           ],
           activeContextTokens:
             afterResponse.contextTokenHistoryAnchorTokens ??
