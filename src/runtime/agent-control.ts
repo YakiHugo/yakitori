@@ -212,7 +212,7 @@ export function createAgentControl(input: {
   const agents = new Map<string, AgentRecord>()
   const paths = new Map<string, string>()
   const reservedPaths = new Set<string>()
-  const executionSlots = new Map<string, Promise<void>>()
+  const executionSlots = new Set<string>()
   const pendingFollowups = new Map<string, number>()
   const updates = new Map<string, AgentUpdate[]>()
   // A notification is consumed by a successful wait, not by subscribing. The
@@ -692,39 +692,30 @@ export function createAgentControl(input: {
     requireLinkedAgent(agent)
   }
 
-  function reserveExecutionSlot(path: string): Promise<void> {
+  async function reserveExecutionSlot(path: string): Promise<void> {
     requireOpenPath(path)
-    const existing = executionSlots.get(path)
-    if (existing !== undefined) return existing
+    if (executionSlots.has(path)) return
     if (executionSlots.size >= maxConcurrentAgents - 1) {
       throw concurrencyLimitError(executionSlots.size)
     }
-    // Reserve before consulting Session statuses so concurrent spawns and idle
-    // follow-ups share one admission boundary, including asynchronous launch.
-    const reservation = Promise.all(
+    const statuses = await Promise.all(
       Array.from(agents.values())
-        .filter((agent) => agent.depth > 0)
+        .filter((agent) => agent.depth > 0 && agent.path !== path)
         .map(async (agent) => ({
           path: agent.path,
           status: await input.adapter.getStatus(agent.agentId),
         })),
     )
-      .then((statuses) => {
-        const unreservedRunning = statuses.filter(
-          (agent) => isRunning(agent.status) && !executionSlots.has(agent.path),
-        ).length
-        const running = executionSlots.size + unreservedRunning
-        if (running > maxConcurrentAgents - 1) {
-          throw concurrencyLimitError(running - 1)
-        }
-      })
-      .catch((error: unknown) => {
-        if (executionSlots.get(path) === reservation)
-          executionSlots.delete(path)
-        throw error
-      })
-    executionSlots.set(path, reservation)
-    return reservation
+    // Restored sessions may be running without a local slot. Count them and
+    // claim the slot synchronously so contenders never count each other twice.
+    requireOpenPath(path)
+    if (executionSlots.has(path)) return
+    const unreservedRunning = statuses.filter(
+      (agent) => isRunning(agent.status) && !executionSlots.has(agent.path),
+    ).length
+    const running = executionSlots.size + unreservedRunning
+    if (running >= maxConcurrentAgents - 1) throw concurrencyLimitError(running)
+    executionSlots.add(path)
   }
 
   function releaseIdleExecutionSlot(

@@ -692,9 +692,25 @@ describe("agent control", () => {
     ])
   })
 
-  it("reserves concurrency before asynchronous child creation", async () => {
-    const harness = createHarness({ maxConcurrentAgents: 2 })
+  it.each([
+    false,
+    true,
+  ])("admits exactly one child for the last slot (restored running child: %s)", async (restored) => {
+    const harness = createHarness({ maxConcurrentAgents: restored ? 3 : 2 })
+    if (restored) {
+      harness.control.registerAgent({
+        agentId: "restored",
+        rootSessionId: "root_session",
+        parentSessionId: "root_session",
+        taskName: "previous",
+        path: "/root/previous",
+        agentType: "general",
+        depth: 1,
+      })
+      harness.statuses.set("restored", "running")
+    }
     const root = harness.control.bind("root_session", TARGET)
+    const other = restored ? harness.control.bind("restored", TARGET) : root
     const results = await Promise.allSettled([
       root.spawn({
         taskName: "first",
@@ -702,7 +718,7 @@ describe("agent control", () => {
         agentType: "general",
         forkTurns: "none",
       }),
-      root.spawn({
+      other.spawn({
         taskName: "second",
         message: "second",
         agentType: "general",
@@ -717,6 +733,7 @@ describe("agent control", () => {
     expect(
       results.find((result) => result.status === "rejected")?.reason,
     ).toMatchObject({ code: "agent_concurrency_limit_reached" })
+    expect(harness.children).toHaveLength(1)
   })
 
   it("shares one execution limit across concurrent idle follow-ups and releases it on completion", async () => {
@@ -1300,6 +1317,7 @@ function createHarness(
   }
   return {
     adapter,
+    statuses,
     control: createAgentControl({
       rootSessionId: "root_session",
       adapter,
