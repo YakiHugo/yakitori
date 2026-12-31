@@ -11,21 +11,30 @@ const openUrlChannel = "yakitori:open-url"
 export function registerResourceOpener(
   workspace: string,
   trustedWindow: BrowserWindow,
+  origin: string,
 ): void {
-  ipcMain.handle(openFileChannel, async (event, input: unknown) => {
+  const trusted = (event: Electron.IpcMainInvokeEvent) => {
     requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
+    if (!event.senderFrame || new URL(event.senderFrame.url).origin !== origin)
+      throw new Error("Refusing a resource request from an untrusted origin.")
+  }
+  ipcMain.handle(openFileChannel, async (event, input: unknown) => {
+    trusted(event)
     const request = requireFileRequest(input)
+    // Absolute links open tabs rooted at their containing directory, which
+    // need not be a registered project or the startup workspace.
     const targetPath = await resolveOpenableWorkspaceFile(
       request.workspaceRoot ?? workspace,
       request.path,
     )
+    trusted(event)
     const error = await shell.openPath(targetPath)
     if (error !== "") throw new Error(error)
   })
 
   if (process.platform === "darwin") {
     ipcMain.handle(previewFileChannel, async (event, input: unknown) => {
-      requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
+      trusted(event)
       const { workspaceRoot, path } = requireFileRequest(input)
       if (workspaceRoot === undefined)
         throw new TypeError("File previews require a workspace root.")
@@ -33,13 +42,13 @@ export function registerResourceOpener(
         workspaceRoot,
         path,
       )
-      requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
+      trusted(event)
       trustedWindow.previewFile(targetPath)
     })
   }
 
   ipcMain.handle(openUrlChannel, async (event, input: unknown) => {
-    requireTrustedSender(event.sender, event.senderFrame, trustedWindow)
+    trusted(event)
     const url = requireHttpUrl(input)
     await shell.openExternal(url.href)
   })

@@ -17,12 +17,13 @@ import { registerResourceOpener } from "../../src/desktop/resource-opener.ts"
 type Sender = { sender: unknown; senderFrame: unknown }
 type Handler = (event: Sender, input: unknown) => Promise<void>
 const handlers = vi.hoisted(() => new Map<string, Handler>())
+const openPath = vi.hoisted(() => vi.fn(async (_path: string) => ""))
 vi.mock("electron", () => ({
   ipcMain: {
     handle: (channel: string, handler: Handler) =>
       handlers.set(channel, handler),
   },
-  shell: {},
+  shell: { openPath },
 }))
 
 const preload = readFileSync(
@@ -31,7 +32,8 @@ const preload = readFileSync(
 )
 
 function register(platform: NodeJS.Platform, workspace: string) {
-  const webContents = { mainFrame: {} }
+  const origin = "http://127.0.0.1:4142"
+  const webContents = { mainFrame: { url: `${origin}/` } }
   const event: Sender = {
     sender: webContents,
     senderFrame: webContents.mainFrame,
@@ -41,7 +43,11 @@ function register(platform: NodeJS.Platform, workspace: string) {
   const host = process.platform
   try {
     Object.defineProperty(process, "platform", { value: platform })
-    registerResourceOpener(workspace, window as unknown as BrowserWindow)
+    registerResourceOpener(
+      workspace,
+      window as unknown as BrowserWindow,
+      origin,
+    )
   } finally {
     Object.defineProperty(process, "platform", { value: host })
   }
@@ -74,6 +80,38 @@ it("omits Quick Look in both processes outside macOS", () => {
   const { bridge } = register("linux", tmpdir())
   expect(bridge.previewFile).toBeUndefined()
   expect(handlers.has("yakitori:preview-file")).toBe(false)
+})
+
+it("only hands local documents to the shell for the still-trusted app page", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-open-"))
+  try {
+    const workspaceRoot = join(root, "project")
+    await mkdir(workspaceRoot)
+    const document = join(workspaceRoot, "document.txt")
+    await writeFile(document, "document")
+    await writeFile(join(workspaceRoot, "profile.Terminal"), "profile")
+    await symlink("profile.Terminal", join(workspaceRoot, "alias.txt"))
+    await writeFile(join(workspaceRoot, "link.webloc"), "link")
+    const { bridge, webContents } = register("darwin", join(root, "startup"))
+    const input = { workspaceRoot, path: "document.txt" }
+    for (const path of ["alias.txt", "link.webloc"])
+      await expect(bridge.openFile({ workspaceRoot, path })).rejects.toThrow(
+        "cannot be opened externally",
+      )
+
+    const pending = bridge.openFile(input)
+    const trustedUrl = webContents.mainFrame.url
+    webContents.mainFrame.url = "https://example.org/"
+    await expect(pending).rejects.toThrow("untrusted origin")
+    await expect(bridge.openFile(input)).rejects.toThrow("untrusted origin")
+    expect(openPath).not.toHaveBeenCalled()
+
+    webContents.mainFrame.url = trustedUrl
+    await bridge.openFile(input)
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(await realpath(document))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 it("only previews an explicit workspace file for the still-trusted main frame", async () => {
@@ -118,7 +156,7 @@ it("only previews an explicit workspace file for the still-trusted main frame", 
       await expect(handler(sender, input)).rejects.toThrow("untrusted frame")
     }
     const pending = preview(input)
-    webContents.mainFrame = {}
+    webContents.mainFrame = { ...webContents.mainFrame }
     await expect(pending).rejects.toThrow("untrusted frame")
     expect(previewFile).not.toHaveBeenCalled()
 
