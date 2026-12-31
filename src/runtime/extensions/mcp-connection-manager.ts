@@ -53,9 +53,6 @@ export type McpConnectionManager = Readonly<{
   configured(name: string): McpServerConfig | undefined
   diagnostics(name: string): McpClient["diagnostics"] | undefined
   reconnect(name: string, replacement?: McpServerConfig | null): Promise<void>
-  subscribe(
-    listener: (serverName: string, tools: readonly RuntimeTool[]) => void,
-  ): () => void
   subscribeStatus(listener: () => void): () => void
   finishTurn(): Promise<void>
   close(): Promise<void>
@@ -130,9 +127,6 @@ export function createMcpConnectionManager(
   const refreshing = new Map<McpClient, boolean>()
   const refreshTasks = new Set<Promise<void>>()
   let updateQueue = Promise.resolve()
-  const listeners = new Set<
-    (serverName: string, tools: readonly RuntimeTool[]) => void
-  >()
   const statusListeners = new Set<() => void>()
   const restartDelayMs = options.restartDelayMs ?? 250
   const maxRestartDelayMs = options.maxRestartDelayMs ?? 30_000
@@ -184,13 +178,6 @@ export function createMcpConnectionManager(
     if (closed) return
     options.installTools?.(name, tools)
     commit()
-    for (const listener of listeners) {
-      try {
-        listener(name, tools)
-      } catch (error) {
-        reportBackgroundError(error)
-      }
-    }
     notifyStatus()
   }
 
@@ -823,10 +810,6 @@ export function createMcpConnectionManager(
         if (timer !== undefined) clearTimeout(timer)
       }
     },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
     subscribeStatus(listener) {
       statusListeners.add(listener)
       return () => statusListeners.delete(listener)
@@ -857,7 +840,6 @@ export function createMcpConnectionManager(
         generations.clear()
         failures.clear()
         clients.clear()
-        listeners.clear()
         statusListeners.clear()
         const errors = [...cleanup, ...clientResults].flatMap((result) =>
           result.status === "rejected" ? [result.reason] : [],

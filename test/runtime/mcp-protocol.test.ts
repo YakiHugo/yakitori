@@ -611,7 +611,7 @@ it("keeps an installed catalog usable when an observer throws", async () => {
     `if(m.method==='tools/list')reply({tools:[{name:'read',inputSchema:{type:'object'}}]});
 if(m.method==='tools/call')reply({content:[{type:'text',text:'still connected'}]});`,
     async ({ root, manager, config }) => {
-      manager.subscribe(() => {
+      manager.subscribeStatus(() => {
         throw observerError
       })
       await manager.update(config)
@@ -621,7 +621,8 @@ if(m.method==='tools/call')reply({content:[{type:'text',text:'still connected'}]
       expect(
         await manager.tools()[0]?.execute({}, { workspaceRoot: root }),
       ).toMatchObject({ ok: true, content: "still connected" })
-      expect(failures).toEqual([observerError])
+      expect(failures.length).toBeGreaterThan(0)
+      expect(failures.every((failure) => failure === observerError)).toBe(true)
     },
     {
       onBackgroundError: (error) => {
