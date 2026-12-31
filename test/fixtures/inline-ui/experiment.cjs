@@ -132,18 +132,6 @@ async function run() {
   const hostWC = win.webContents
   registerVisualizations(win, pathToFileURL(host).origin)
   const hostJs = (code) => hostWC.executeJavaScript(code)
-  async function activateHost() {
-    if (background) return
-    // showInactive allows pointer input before the renderer has keyboard
-    // focus. CDP clicks bypass the native activation that a user click gets.
-    win.show()
-    app.focus({ steal: true })
-    hostWC.focus()
-    await until(
-      () => win.isFocused() && hostJs("document.hasFocus()"),
-      "foreground host document before clicking the chart",
-    )
-  }
   const views = new Map()
   hostWC.on("console-message", (event) => {
     if (event.level === "error") console.error(event.message)
@@ -285,7 +273,17 @@ async function run() {
       () => hostJs('!!document.querySelector("#side .markdown")'),
       "conversation loaded",
     )
-    win.showInactive()
+    if (background) {
+      win.showInactive()
+    } else {
+      // Activate before attaching the guests. The first CDP click can give
+      // the side webview focus without activating its native window.
+      app.focus({ steal: true })
+      win.show()
+      win.focus()
+      await until(() => win.isFocused(), "foreground conversation window")
+      await until(() => hostJs("document.hasFocus()"), "initial host focus")
+    }
     win.setContentSize(1200, 800)
     await until(
       () => hostJs("innerWidth === 1200 && innerHeight === 800"),
@@ -355,7 +353,6 @@ async function run() {
     await capture("light")
     const original = await position("main")
     const before = (await main.bounds()).height
-    await activateHost()
     await press(main, "expand")
     await until(
       async () => (await main.bounds()).height > before,
@@ -435,7 +432,6 @@ async function run() {
       (await main.bounds()).top <
         (await paneJs("main", "return vp.getBoundingClientRect().top")),
     )
-    await activateHost()
     await press(main, "expand")
     await until(
       async () => (await main.bounds()).height > before,
