@@ -1047,6 +1047,19 @@ export class EngineRegistry {
     )
   }
 
+  sendToTurn(
+    input: Pick<
+      EngineRpcParams["engineSession/send"],
+      "sessionId" | "requestId" | "text" | "content"
+    >,
+    expectedTurnId?: string,
+  ) {
+    const { sessionId, ...prompt } = input
+    return this.#service(sessionId, true).send(sessionId, prompt, {
+      expectedTurnId,
+    })
+  }
+
   queue(input: EngineRpcParams["engineSession/queue"]) {
     return this.#service(input.sessionId, true).queue(input.sessionId, input)
   }
