@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import {
+  chmod,
   link,
   mkdir,
   mkdtemp,
@@ -7,6 +8,7 @@ import {
   readdir,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -284,6 +286,43 @@ it("identifies a later edit CAS failure and retains prior changes and the CAS di
     expect(await readdir(workspaceRoot)).toEqual(["a.txt", "b.txt"])
   })
 })
+
+it.skipIf(process.platform === "win32").each([0o700, 0o760])(
+  "publishes a moved script with its original mode (%i) and respects an existing destination's mode",
+  async (sourceMode) => {
+    await withWorkspace(async (workspaceRoot) => {
+      const script = join(workspaceRoot, "script")
+      const moved = join(workspaceRoot, "moved")
+      const existing = join(workspaceRoot, "existing")
+      await writeFile(script, "before\n")
+      await chmod(script, sourceMode)
+      await writeFile(existing, "old\n", { mode: 0o600 })
+      let modeAtPublish: number | undefined
+      vi.mocked(link).mockImplementationOnce(async (from, to) => {
+        modeAtPublish = (await stat(from)).mode & 0o777
+        await realFs.link(from, to)
+      })
+      const tool = createApplyPatchTool()
+      const result = await tool.execute(
+        "*** Begin Patch\n*** Update File: script\n*** Move to: moved\n@@\n-before\n+after\n*** End Patch",
+        { workspaceRoot },
+      )
+      expect(result.ok).toBe(true)
+      expect(modeAtPublish).toBe(sourceMode)
+      expect((await stat(moved)).mode & 0o777).toBe(sourceMode)
+      expect(await readFile(moved, "utf8")).toBe("after\n")
+
+      const overwrite = await tool.execute(
+        "*** Begin Patch\n*** Update File: moved\n*** Move to: existing\n*** End Patch",
+        { workspaceRoot },
+      )
+      expect(overwrite.ok).toBe(true)
+      expect((await stat(existing)).mode & 0o777).toBe(0o600)
+      expect(await readFile(existing, "utf8")).toBe("after\n")
+      expect(await readdir(workspaceRoot)).toEqual(["existing"])
+    })
+  },
+)
 
 it("keeps uncertainty from a partial patch move until the file is read again", async () => {
   await withWorkspace(async (workspaceRoot) => {

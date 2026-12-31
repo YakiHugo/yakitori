@@ -14,7 +14,9 @@ export async function readTextFileSnapshot(
   absolutePath: string,
   displayPath: string,
   maxBytes: number,
-): Promise<{ ok: true; content: string; sha256: string } | ToolFailure> {
+): Promise<
+  { ok: true; content: string; sha256: string; mode: number } | ToolFailure
+> {
   const snapshot = await readRegularFileSnapshot(
     absolutePath,
     displayPath,
@@ -28,14 +30,16 @@ export async function readTextFileSnapshot(
       `${displayPath} is not supported UTF-8 text.`,
     )
   }
-  return { ok: true, content, sha256: snapshot.sha256 }
+  return { ok: true, content, sha256: snapshot.sha256, mode: snapshot.mode }
 }
 
 export async function readRegularFileSnapshot(
   absolutePath: string,
   displayPath: string,
   maxBytes: number,
-): Promise<{ ok: true; bytes: Buffer; sha256: string } | ToolFailure> {
+): Promise<
+  { ok: true; bytes: Buffer; sha256: string; mode: number } | ToolFailure
+> {
   try {
     const handle = await open(absolutePath, regularFileReadFlags)
     try {
@@ -80,6 +84,7 @@ export async function readRegularFileSnapshot(
       return {
         ok: true,
         bytes: snapshot,
+        mode: Number(after.mode),
         sha256: createHash("sha256").update(snapshot).digest("hex"),
       }
     } finally {

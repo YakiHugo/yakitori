@@ -25,6 +25,7 @@ export type CompareAndWriteTextFileInput = Readonly<{
   content: string
   expectedSha256: string | null
   createParentDirectories?: boolean
+  createMode?: number
   maxBytes?: number
   preflightDiff?: BoundedUnifiedDiff
   // GUI writes enforce a narrower path boundary than agent file tools.
@@ -181,11 +182,22 @@ async function writeTextFile(
           }
         }
 
-        const handle = await open(tempPath, "wx", mode)
+        const createMode =
+          !target.exists && process.platform !== "win32"
+            ? input.createMode
+            : undefined
+        const handle = await open(
+          tempPath,
+          "wx",
+          createMode === undefined ? mode : 0,
+        )
         let committed = false
         try {
           try {
             await handle.writeFile(input.content, "utf8")
+            // New move targets start private. Restore rwx bits before publication,
+            // independent of umask, without copying setuid or setgid.
+            if (createMode !== undefined) await handle.chmod(createMode & 0o777)
             await handle.sync()
           } finally {
             await handle.close()
