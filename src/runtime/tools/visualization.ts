@@ -23,13 +23,18 @@ export function createVisualizationTool(): RuntimeTool {
           type: "string",
           minLength: 1,
           maxLength: visualizationTitleLength,
-          description: "Short single-line title for the visualization.",
+          description: "Short single-line caption above the visual in chat.",
         },
         html: {
           type: "string",
           minLength: 1,
-          description:
-            "A responsive body fragment up to 256 KiB UTF-8. Use visible HTML or SVG, inline CSS, system colors or html.dark and classic inline scripts after their controls. For charts use <canvas data-chartjs> to enable the offline Chart.js 4.5.1 global Chart. Give the canvas a dedicated, relatively positioned parent with a fixed height and set maintainAspectRatio: false. Give single selects, ranges, checkboxes, radios and details stable ids for restoration. Use distinct readable radio values. Mark scroll containers with an id and data-scroll. Add data-selection with a short label only to controls whose choices may help a follow-up question. Listen for change to redraw restored selections. No external libraries, URLs, filesystem access, network, navigation or parent access.",
+          description: [
+            "A responsive body fragment up to 256 KiB UTF-8. Use visible HTML or SVG, inline CSS and classic inline scripts after their controls.",
+            "Start with <main data-viz>…</main> for a padded, single-column grid with 12px gaps, themed typography, controls, tables and CSS variables --viz-bg, --viz-text, --viz-muted, --viz-line and --viz-accent. Customize for the subject. Avoid a second title, outer card, decorative banners or numbered panels. Reserve color for meaningful differences. Support narrow panes, accessible controls and both themes (html.dark).",
+            "For charts use <canvas data-chartjs> to enable the offline Chart.js 4.5.1 global Chart. Label datasets and choose series colors legible in both themes. Give the canvas a dedicated, relatively positioned parent with a fixed height and set maintainAspectRatio: false.",
+            "Give single selects, ranges, checkboxes, radios and details stable ids for restoration. Use distinct readable radio values. Mark scroll containers with an id and data-scroll. Add data-selection with a short label only to controls whose choices may help a follow-up question. Listen for change to redraw restored selections.",
+            "No external libraries, URLs, filesystem access, network, navigation or parent access.",
+          ].join(" "),
         },
       },
     },
