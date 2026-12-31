@@ -367,14 +367,11 @@ function turn(name: string, inputTokens: number): readonly RolloutItem[] {
 }
 
 async function pageSequences(store: ThreadStore, id: string) {
-  const pages: number[][] = []
-  let beforeSeqExclusive: number | undefined
-  while (true) {
-    const page = await store.readDisplayWindow(id, beforeSeqExclusive)
-    if (page === undefined) throw new Error("Missing display window.")
-    pages.unshift(page.records.map(({ seq }) => seq))
-    if (!page.hasEarlier) return pages
-    beforeSeqExclusive = page.records[0]?.seq
-    if (beforeSeqExclusive === undefined) throw new Error("Empty display page.")
-  }
+  const page = await store.readCompletedTurns(id, {
+    view: "summary",
+    limit: 10,
+  })
+  return (page?.turns ?? [])
+    .toReversed()
+    .map((entry) => entry.records?.map(({ seq }) => seq) ?? [])
 }

@@ -1,14 +1,8 @@
 import { ContextManager } from "./context-manager.ts"
-import {
-  displayRecord,
-  selectDisplayWindow,
-  type DisplayWindowRead,
-} from "./display-window.ts"
 import type {
   ResponseItemEnvelope,
   RolloutItem,
   StoredRolloutItem,
-  ThreadMetadata,
 } from "./rollout.ts"
 import { visualizationSource } from "./rollout-schema.ts"
 import type { PrepareForkInput } from "./thread-store.ts"
@@ -91,26 +85,4 @@ export function modelContextAt(
       ? {}
       : { metadata: { inheritedThroughSeq } }),
   }).snapshot().history
-}
-
-export function windowFromRecords(
-  metadata: ThreadMetadata,
-  records: readonly StoredRolloutItem[],
-  beforeSeqExclusive: number | undefined,
-  reachedRoot: boolean,
-): DisplayWindowRead {
-  const window = selectDisplayWindow(
-    records.flatMap((record) => {
-      const display = displayRecord(record)
-      return display === undefined ? [] : [display]
-    }),
-    beforeSeqExclusive,
-  )
-  return {
-    metadata,
-    records: window.records,
-    lookbehind: window.lookbehind,
-    hasEarlier: window.hasEarlier || !reachedRoot,
-    endSeq: records.at(-1)?.seq ?? 0,
-  }
 }

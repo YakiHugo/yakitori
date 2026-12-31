@@ -12,10 +12,7 @@ import {
   modelContextAt,
   publishedVisualization,
 } from "../../src/core/thread-history.ts"
-import {
-  displayRecord,
-  selectDisplayWindow,
-} from "../../src/core/display-window.ts"
+import { displayRecord } from "../../src/core/display-window.ts"
 import type {
   RolloutItem,
   StoredRolloutItem,
@@ -463,22 +460,6 @@ export class MemoryThreadStore implements ThreadStore {
           ...advanceThreadStatus({}, thread.rollout, thread.metadata),
           seq: Math.max(0, thread.rollout.length - 1),
         }
-  }
-
-  async readDisplayWindow(threadId: string, beforeSeqExclusive?: number) {
-    const thread = this.#threads.get(threadId)
-    if (thread === undefined) return undefined
-    const window = selectDisplayWindow(
-      thread.rollout.flatMap((record) => displayRecord(record) ?? []),
-      beforeSeqExclusive,
-    )
-    return {
-      metadata: structuredClone(thread.metadata),
-      records: window.records,
-      lookbehind: window.lookbehind,
-      hasEarlier: window.hasEarlier,
-      endSeq: thread.rollout.at(-1)?.seq ?? 0,
-    }
   }
 
   async readDisplayActivity() {
