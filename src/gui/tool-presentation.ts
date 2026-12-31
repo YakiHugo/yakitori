@@ -548,7 +548,7 @@ function presentWebSearch(
   execution: ExecutionOf<"web_search">,
   t: Translate,
 ): ToolPresentation {
-  const query = execution.query
+  const query = execution.query.trim()
   const links = execution.result?.links ?? []
   const xSearch = execution.name === "x_search"
   const summary = xSearch ? stringOf(recordOf(entry.output)?.summary) : undefined
@@ -556,20 +556,22 @@ function presentWebSearch(
     icon: "globe",
     verb: xSearch ? t("Search X") : t("Search web"),
     activeVerb: xSearch ? t("Searching X") : t("Searching web"),
-    subject: `“${truncateLine(query, 110)}”`,
+    subject: query === "" ? "" : `“${truncateLine(query, 110)}”`,
     subjectTone: "text",
     meta:
       links.length === 0
         ? []
         : [t(links.length === 1 ? "{0} result" : "{0} results", links.length)],
-    ...(entry.resultText === undefined
+    ...(entry.resultText === undefined && links.length === 0
       ? {}
       : {
           detail: {
             kind: "links" as const,
             links,
             ...(summary === undefined ? {} : { summary }),
-            ...(links.length === 0 ? { fallbackText: entry.resultText } : {}),
+            ...(links.length === 0 && entry.resultText !== undefined
+              ? { fallbackText: entry.resultText }
+              : {}),
           },
         }),
   }
