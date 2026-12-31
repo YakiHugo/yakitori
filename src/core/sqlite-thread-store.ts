@@ -316,13 +316,10 @@ export class SqliteThreadStore
   #writeStaged(stored: StoredThread) {
     this.#storage.createSegment(stored.metadata)
     this.#storage.append(stored.rollout.slice(1))
-    this.indexes.replace(
-      {
-        metadata: this.#storage.head(stored.metadata.id) ?? stored.metadata,
-        rollout: stored.rollout,
-      },
-      [],
-    )
+    this.indexes.create({
+      metadata: this.#storage.head(stored.metadata.id) ?? stored.metadata,
+      rollout: stored.rollout,
+    })
   }
 
   async persistThread(id: string, context: PersistContext) {
@@ -452,7 +449,7 @@ export class SqliteThreadStore
         )
         .run(metadata.rolloutId)
       const thread = this.#storage.read(metadata.rolloutId)
-      this.indexes.replace(thread, this.#storage.versions(id))
+      this.indexes.replaceCurrent(thread)
     })
   }
 
@@ -495,10 +492,8 @@ export class SqliteThreadStore
       if (publishParent) this.#writeStaged(publishParent)
       this.#storage.createSegment(metadata)
       const thread = this.#storage.read(metadata.rolloutId)
-      this.indexes.replace(
-        thread,
-        metadata.previousRolloutId ? this.#storage.versions(metadata.id) : [],
-      )
+      if (metadata.previousRolloutId) this.indexes.replaceCurrent(thread)
+      else this.indexes.create(thread)
       return thread
     })
     if (publishParent) this.staged.delete(publishParent.metadata.id)
