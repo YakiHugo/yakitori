@@ -132,6 +132,18 @@ async function run() {
   const hostWC = win.webContents
   registerVisualizations(win, pathToFileURL(host).origin)
   const hostJs = (code) => hostWC.executeJavaScript(code)
+  async function activateHost() {
+    if (background) return
+    // showInactive allows pointer input before the renderer has keyboard
+    // focus. CDP clicks bypass the native activation that a user click gets.
+    win.show()
+    app.focus({ steal: true })
+    hostWC.focus()
+    await until(
+      () => win.isFocused() && hostJs("document.hasFocus()"),
+      "foreground host document before clicking the chart",
+    )
+  }
   const views = new Map()
   hostWC.on("console-message", (event) => {
     if (event.level === "error") console.error(event.message)
@@ -343,13 +355,7 @@ async function run() {
     await capture("light")
     const original = await position("main")
     const before = (await main.bounds()).height
-    if (!background) {
-      // Activate only for keyboard and focus checks.
-      win.show()
-      app.focus({ steal: true })
-      win.focus()
-      await until(() => win.isFocused(), "window active before keyboard test")
-    }
+    await activateHost()
     await press(main, "expand")
     await until(
       async () => (await main.bounds()).height > before,
@@ -364,8 +370,11 @@ async function run() {
     } else {
       step("foreground button focus and Enter")
       await until(
-        async () =>
-          (await paneJs("main", "return document.activeElement === guest")) &&
+        () => paneJs("main", "return document.activeElement === guest"),
+        "host focus on the main webview",
+      )
+      await until(
+        () =>
           inside(
             main,
             'document.hasFocus() && document.activeElement.id==="expand"',
@@ -426,11 +435,7 @@ async function run() {
       (await main.bounds()).top <
         (await paneJs("main", "return vp.getBoundingClientRect().top")),
     )
-    if (!background && !win.isFocused()) {
-      app.focus({ steal: true })
-      win.focus()
-      await until(() => win.isFocused(), "window active before focus handoff")
-    }
+    await activateHost()
     await press(main, "expand")
     await until(
       async () => (await main.bounds()).height > before,
