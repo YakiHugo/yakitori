@@ -8,7 +8,6 @@ import type {
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
   WorkspaceReadHtmlResponse,
-  WorkspaceReadMediaResponse,
   WorkspaceReadResponse,
   WorkspaceWriteResponse,
 } from "../protocol/workspace.ts"
@@ -21,7 +20,6 @@ export type {
   WorkspaceGitStats,
   WorkspaceListResponse,
   WorkspaceReadForEditResponse,
-  WorkspaceReadMediaResponse,
   WorkspaceReadResponse,
   WorkspaceWriteResponse,
 } from "../protocol/workspace.ts"
@@ -41,6 +39,7 @@ import {
 } from "../runtime/tools/read-file-page.ts"
 import { runRipgrepRecords } from "../runtime/tools/ripgrep.ts"
 import { compareAndWriteTextFile } from "../runtime/tools/text-file-write.ts"
+import { workspaceImageMime } from "../shared/workspace-media.ts"
 import {
   OfficePreviewError,
   parseOfficePreview,
@@ -187,27 +186,6 @@ export async function readWorkspaceFile(input: {
   }
 }
 
-export async function readWorkspaceMediaFile(input: {
-  cwd: string
-  path: string
-}): Promise<WorkspaceReadMediaResponse> {
-  const cwd = await workspaceRoot(input.cwd)
-  const target = await workspacePath(cwd, input.path)
-  const mimeType = binaryPreviewMime(extname(target).toLowerCase())
-  if (
-    mimeType === undefined ||
-    binaryPreviewMime(extname(input.path).toLowerCase()) === undefined
-  )
-    throw new WorkspaceError(
-      "Only PNG, JPEG, WebP, GIF, SVG, and PDF files can be previewed.",
-    )
-  return withWorkspaceFileSnapshot(input, cwd, target, "media", (bytes) => ({
-    path: displayPath(cwd, target),
-    mimeType,
-    base64: bytes.toString("base64"),
-  }))
-}
-
 export async function readWorkspaceHtmlFile(input: {
   cwd: string
   path: string
@@ -235,8 +213,8 @@ function htmlAssetMime(tag: string, extension: string): string | undefined {
     return "text/javascript"
   if (tag === "link" && extension === ".css") return "text/css"
   if (tag !== "img") return
-  const mime = binaryPreviewMime(extension)
-  return mime?.startsWith("image/") ? mime : undefined
+  const mime = workspaceImageMime(extension)
+  return mime === "image/tiff" ? undefined : mime
 }
 
 const unavailableAssetErrors = new Set([
@@ -347,24 +325,6 @@ export async function readWorkspaceOfficeFile(input: {
   )
 }
 
-function binaryPreviewMime(extension: string): string | undefined {
-  switch (extension) {
-    case ".png":
-      return "image/png"
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg"
-    case ".webp":
-      return "image/webp"
-    case ".gif":
-      return "image/gif"
-    case ".svg":
-      return "image/svg+xml"
-    case ".pdf":
-      return "application/pdf"
-  }
-}
-
 export async function readWorkspaceFileForEdit(input: {
   cwd: string
   path: string
@@ -402,7 +362,7 @@ async function withWorkspaceFileSnapshot<T>(
   input: { cwd: string; path: string },
   cwd: string,
   target: string,
-  kind: "media" | "html" | "office" | "edit",
+  kind: "html" | "office" | "edit",
   read: (bytes: Buffer) => T | Promise<T>,
   maxBytes = kind === "edit" ? MAX_EDIT_FILE_BYTES : MAX_PREVIEW_INPUT_BYTES,
 ): Promise<T> {
@@ -426,9 +386,9 @@ async function withWorkspaceFileSnapshot<T>(
       )
     if (before.size > maxBytes)
       throw new WorkspaceError(
-        kind === "office" || kind === "html"
-          ? `${kind === "html" ? "HTML" : "Office"} file exceeds the 16 MiB input safety limit.`
-          : `File exceeds the ${maxBytes}-byte ${kind === "edit" ? "editor" : "binary preview"} safety limit.`,
+        kind === "edit"
+          ? `File exceeds the ${maxBytes}-byte editor safety limit.`
+          : `${kind === "html" ? "HTML" : "Office"} file exceeds the 16 MiB input safety limit.`,
       )
     // The extra byte detects growth without allocating an unbounded document.
     const buffer = Buffer.alloc(before.size + 1)

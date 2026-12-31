@@ -1,0 +1,74 @@
+.file-preview-pdf-find {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 320px;
+  min-height: 28px;
+  margin-inline: 6px;
+}
+
+.file-preview-pdf-find:where(:has([role="status"])) {
+  flex-basis: 265px;
+}
+
+.file-preview-pdf-find input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 6px;
+  text-align: start;
+}
+
+.file-preview-pdf-find [role="status"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (width < 620px) {
+  .file-preview-pdf-find {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+    margin-inline: 0;
+  }
+}
+
+.file-preview-pdf-message {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  flex: 1;
+  padding: 20px;
+  font-size: 13px;
+}
+
+.file-preview-pdf-message [role="alert"] {
+  color: var(--destructive);
+}
+
+.file-preview-pdf-message label {
+  display: grid;
+  gap: 6px;
+}
+
+.file-preview-pdf-message input {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+form.file-preview-pdf-message > div {
+  display: flex;
+  gap: 8px;
+}
+
+form.file-preview-pdf-message button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--muted);
+}
+
+form.file-preview-pdf-message button[type="submit"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
