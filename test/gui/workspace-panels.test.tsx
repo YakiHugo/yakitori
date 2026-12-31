@@ -138,6 +138,44 @@ it("ignores a previous directory response after collapsing it", async () => {
   expect(screen.getByRole("button", { name: "src" })).toBeDefined()
 })
 
+it("only invokes Quick Look on request and keeps the external fallback after a failed preview", async () => {
+  const path = "artwork.psd"
+  request.mockResolvedValue({
+    path,
+    offset: 1,
+    binary: true,
+    content: "",
+    truncated: false,
+  })
+  const previewFile = vi
+    .fn()
+    .mockRejectedValue(new Error("private IPC details"))
+  const openFile = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal("yakitoriDesktop", { previewFile, openFile })
+  try {
+    const user = userEvent.setup()
+    render(
+      <WorkspaceFilePreview
+        cwd="/repo"
+        path={path}
+        apiBase="http://localhost"
+      />,
+    )
+    await screen.findByText("No inline preview for this file type.")
+    expect(previewFile).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Quick Look" }))
+    expect(previewFile).toHaveBeenCalledWith({ workspaceRoot: "/repo", path })
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not open Quick Look.",
+    )
+    expect(openFile).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Open externally" }))
+    expect(openFile).toHaveBeenCalledWith({ workspaceRoot: "/repo", path })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it("keeps partial file status visible while appending Markdown pages", async () => {
   request.mockImplementation(async (_method, params) =>
     params.offset === 3

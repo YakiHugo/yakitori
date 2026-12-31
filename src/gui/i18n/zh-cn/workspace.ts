@@ -124,6 +124,8 @@ export const zhCNWorkspace = {
   "Copy image": "复制图片",
   "Copying image…": "正在复制图片…",
   "Could not copy image.": "无法复制图片。",
+  "Could not open Quick Look.": "无法启动快速查看。",
+  "Could not display this image.": "无法显示这张图片。",
   "Could not copy. Select the text and copy it manually.":
     "无法复制。请选中文本并手动复制。",
   "Could not find files.": "无法查找文件。",
@@ -324,6 +326,8 @@ export const zhCNWorkspace = {
   Preview: "预览",
   "Preview target": "预览目标",
   "Preview truncated.": "预览已截断。",
+  "Quick Look": "快速查看",
+  "No inline preview for this file type.": "暂不支持在面板中预览此类文件。",
   "Previous page": "上一页",
   "Previous slide": "上一张幻灯片",
   "Provider cache": "服务商缓存",
