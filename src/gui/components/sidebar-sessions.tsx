@@ -9,7 +9,7 @@ import {
   Pin,
   Trash2,
 } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { hasInputDraft } from "../input-draft.ts"
@@ -32,7 +32,7 @@ import {
 import { sweepActivityBar } from "./activity-motion.ts"
 import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SessionStatus } from "./session-status.tsx"
-import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
+import { InlineTitleInput } from "./inline-title-input.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 
@@ -107,7 +107,6 @@ export function SidebarSessionRow({
   onMoveDown,
   secondaryLabel,
   onSelect,
-  onRename,
   onDelete,
 }: Readonly<{
   session: WorkbenchSession
@@ -119,7 +118,6 @@ export function SidebarSessionRow({
   onMoveDown?: (() => void) | undefined
   secondaryLabel?: string | undefined
   onSelect?: (() => void) | undefined
-  onRename(session: WorkbenchSession): void
   onDelete(session: WorkbenchSession): void
 }>) {
   const { t } = useTranslation()
@@ -130,7 +128,10 @@ export function SidebarSessionRow({
   const selectSession = useSessionStore((state) => state.selectSession)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const sections = useSidebarStore((state) => state.sidebar.sections)
-  const title = session.title ?? t("Untitled session")
+  const [renaming, setRenaming] = useState(false)
+  const [pendingTitle, setPendingTitle] = useState<string>()
+  const renameSeq = useRef(0)
+  const title = pendingTitle ?? session.title ?? t("Untitled session")
   const engine = sessionEngineIdentity(session, engines)
   const tooltip = secondaryLabel ? `${title} · ${secondaryLabel}` : title
   const [archiving, setArchiving] = useState(false)
@@ -147,11 +148,12 @@ export function SidebarSessionRow({
     <div
       className="sidebar-session group"
       data-sidebar-layout={`session:${layoutKey}:${session.id}`}
-      data-sidebar-drop={draggable ? "session" : undefined}
+      data-sidebar-drop={draggable && !renaming ? "session" : undefined}
       data-drop-id={session.id}
       data-drop-section={sectionId}
       data-drop-label={title}
       data-selected={session.id === selectedId}
+      data-renaming={renaming || undefined}
     >
       <SidebarMenu
         label={t("Session actions for {0}", title)}
@@ -188,7 +190,7 @@ export function SidebarSessionRow({
           {
             label: t("Rename"),
             icon: <Pencil size={15} />,
-            action: () => onRename(session),
+            action: () => setRenaming(true),
           },
           {
             label: t("Move to section"),
@@ -264,44 +266,102 @@ export function SidebarSessionRow({
           },
         ]}
       >
-        <button
-          type="button"
-          data-sidebar-drag={draggable ? "session" : undefined}
-          data-drag-id={session.id}
-          data-drag-label={session.title ?? "Untitled session"}
-          data-drag-project={session.projectId}
-          aria-current={session.id === selectedId}
-          aria-label={title}
-          title={tooltip}
-          onClick={() => {
-            onSelect?.()
-            if ("engineId" in session) void selectEngineSession(session)
-            else void selectSession(session.id, session)
-          }}
-          className="sidebar-row min-w-0 flex-1"
-        >
-          <SessionStatus
-            session={session}
-            idleIcon={
-              session.sectionId === "pinned" ? (
-                <Pin
-                  size={12}
-                  className="text-muted-foreground/75"
-                  aria-hidden
-                />
-              ) : undefined
+        {renaming ? (
+          <div className="sidebar-row min-w-0 flex-1">
+            <SessionStatus
+              session={session}
+              idleIcon={
+                session.sectionId === "pinned" ? (
+                  <Pin
+                    size={12}
+                    className="text-muted-foreground/75"
+                    aria-hidden
+                  />
+                ) : undefined
+              }
+            />
+            <InlineTitleInput
+              initialValue={pendingTitle ?? session.title ?? ""}
+              ariaLabel={t("Rename conversation")}
+              className="sidebar-session-rename-input"
+              onCancel={() => setRenaming(false)}
+              onCommit={(nextTitle) => {
+                setRenaming(false)
+                setPendingTitle(nextTitle)
+                const seq = ++renameSeq.current
+                void changeSidebar({
+                  type: "session",
+                  sessionId: session.id,
+                  title: nextTitle,
+                }).finally(() => {
+                  if (renameSeq.current === seq) setPendingTitle(undefined)
+                })
+              }}
+            />
+            <EngineIcon
+              engine={engine}
+              title={engine.label}
+              className="sidebar-session-engine"
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-sidebar-drag={draggable ? "session" : undefined}
+            data-drag-id={session.id}
+            data-drag-label={
+              pendingTitle ?? session.title ?? "Untitled session"
             }
-          />
-          <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-          {secondaryLabel !== undefined && (
-            <span className="sidebar-session-meta">{secondaryLabel}</span>
-          )}
-          <EngineIcon
-            engine={engine}
-            title={engine.label}
-            className="sidebar-session-engine"
-          />
-        </button>
+            data-drag-project={session.projectId}
+            aria-current={session.id === selectedId}
+            aria-label={title}
+            title={tooltip}
+            onClick={(event) => {
+              if (!archived && event.detail > 1) return
+              onSelect?.()
+              if ("engineId" in session) void selectEngineSession(session)
+              else void selectSession(session.id, session)
+            }}
+            onDoubleClick={
+              archived
+                ? undefined
+                : (event) => {
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return
+                    event.preventDefault()
+                    setRenaming(true)
+                  }
+            }
+            className="sidebar-row min-w-0 flex-1"
+          >
+            <SessionStatus
+              session={session}
+              idleIcon={
+                session.sectionId === "pinned" ? (
+                  <Pin
+                    size={12}
+                    className="text-muted-foreground/75"
+                    aria-hidden
+                  />
+                ) : undefined
+              }
+            />
+            <span className="min-w-0 flex-1 truncate text-left">{title}</span>
+            {secondaryLabel !== undefined && (
+              <span className="sidebar-session-meta">{secondaryLabel}</span>
+            )}
+            <EngineIcon
+              engine={engine}
+              title={engine.label}
+              className="sidebar-session-engine"
+            />
+          </button>
+        )}
       </SidebarMenu>
       {archiving && !session.archived && (
         <SidebarDialog
@@ -328,34 +388,19 @@ export function SidebarSessionRow({
 }
 
 export function SidebarSessionDialogs({
-  renaming,
   pendingDelete,
-  onCloseRename,
   onCloseDelete,
 }: Readonly<{
-  renaming: WorkbenchSession | undefined
   pendingDelete: WorkbenchSession | undefined
-  onCloseRename(): void
   onCloseDelete(): void
 }>) {
   const { t } = useTranslation()
   const deletingSessionIds = useSidebarStore(
     (state) => state.deletingSessionIds,
   )
-  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
 
   return (
     <>
-      {renaming && (
-        <SidebarNameDialog
-          title={t("Rename conversation")}
-          initialName={renaming.title ?? ""}
-          onClose={onCloseRename}
-          onSave={(title) =>
-            changeSidebar({ type: "session", sessionId: renaming.id, title })
-          }
-        />
-      )}
       {pendingDelete && (
         <SidebarDialog
           title={t("Delete conversation?")}
@@ -423,7 +468,6 @@ export function SessionItems({
   )
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
-  const [renaming, setRenaming] = useState<WorkbenchSession>()
   const [pendingDelete, setPendingDelete] = useState<WorkbenchSession>()
   const sessions = (list?.sessions ?? []).filter(
     (session) => !deletingSessionIds.has(session.id),
@@ -475,7 +519,6 @@ export function SessionItems({
           onMoveUp={moveAction(index, -1)}
           onMoveDown={moveAction(index, 1)}
           onSelect={onSelect}
-          onRename={setRenaming}
           onDelete={setPendingDelete}
         />
       ))}
@@ -524,9 +567,7 @@ export function SessionItems({
         </button>
       )}
       <SidebarSessionDialogs
-        renaming={renaming}
         pendingDelete={pendingDelete}
-        onCloseRename={() => setRenaming(undefined)}
         onCloseDelete={() => setPendingDelete(undefined)}
       />
     </>

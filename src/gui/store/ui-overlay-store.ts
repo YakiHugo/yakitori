@@ -31,7 +31,7 @@ type UiOverlayData = {
   extensionsTab: ExtensionsTab
   providerSettingsPage: ProviderSettingsPage
   modelPickerRevision: number
-  renameDialogRevision: number
+  sessionRenameRevision: number
   commandPanel:
     | Readonly<{
         sessionId?: string
@@ -45,7 +45,7 @@ export type UiOverlayStore = UiOverlayData & {
   closeSettings(): void
   setProviderSettingsPage(page: ProviderSettingsPage): void
   openModelPicker(): void
-  openRenameDialog(): void
+  startSessionRename(): void
   openCommandPanel(kind: "status" | "mcp", sessionId?: string): void
   closeCommandPanel(): void
 }
@@ -55,7 +55,7 @@ export function createInitialUiOverlayState(): UiOverlayData {
     extensionsTab: "skills",
     providerSettingsPage: { kind: "accounts" },
     modelPickerRevision: 0,
-    renameDialogRevision: 0,
+    sessionRenameRevision: 0,
     commandPanel: undefined,
   }
 }
@@ -85,9 +85,9 @@ export function createUiOverlayStore(options: {
       set((state) => ({
         modelPickerRevision: state.modelPickerRevision + 1,
       })),
-    openRenameDialog: () =>
+    startSessionRename: () =>
       set((state) => ({
-        renameDialogRevision: state.renameDialogRevision + 1,
+        sessionRenameRevision: state.sessionRenameRevision + 1,
       })),
     openCommandPanel: (kind, ...rest) => {
       const sessionId =
