@@ -318,15 +318,12 @@ async function review(
           "Goal review did not return a complete text response.",
         )
     } finally {
-      if (!signal.aborted) {
-        try {
-          if (init.supportsSessionClose)
-            await connection.request("session/close", { sessionId }, 3_000)
-        } finally {
-          if (init.supportsSessionDelete)
-            await connection.request("session/delete", { sessionId }, 3_000)
-        }
-      }
+      if (!signal.aborted)
+        await connection.disposeRemoteSession(
+          sessionId,
+          init.supportsSessionClose,
+          init.supportsSessionDelete,
+        )
     }
     signal.throwIfAborted()
     return text

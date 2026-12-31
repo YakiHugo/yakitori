@@ -25,6 +25,24 @@ export class AcpStdioConnection extends EngineStdioConnection {
     this.#authenticationRequiredHint = handlers.authenticationRequiredHint
   }
 
+  async disposeRemoteSession(
+    sessionId: string,
+    close: boolean | undefined,
+    remove: boolean | undefined,
+  ) {
+    for (const method of [
+      ...(close ? ["session/close"] : []),
+      ...(remove ? ["session/delete"] : []),
+    ]) {
+      try {
+        await this.request(method, { sessionId }, 3_000)
+      } catch (error) {
+        // Cleanup RPCs must not mask the outcome or prevent the next attempt.
+        if (!(error instanceof Error)) throw error
+      }
+    }
+  }
+
   protected override rpcError(code: number, message: string) {
     const hint = code === -32000 && this.#authenticationRequiredHint
     return new AcpRpcError(code, hint ? `${message} ${hint}` : message)
