@@ -1,5 +1,6 @@
 import type { EngineConfigChoice } from "./acp-config.ts"
 import type { ModelSelection } from "./event-primitives.ts"
+import { isModelSelection } from "./event-validation.ts"
 import { isJsonObject } from "./json.ts"
 
 export type GoalReviewer =
@@ -37,13 +38,8 @@ export function isGoalReviewer(value: unknown): value is GoalReviewer {
       const { selection } = value
       return (
         Object.keys(value).length === 2 &&
-        isJsonObject(selection) &&
-        text(selection.provider) &&
-        text(selection.model) &&
-        (selection.effort === undefined || text(selection.effort)) &&
-        Object.keys(selection).every((key) =>
-          ["provider", "model", "effort"].includes(key),
-        )
+        isModelSelection(selection) &&
+        Object.values(selection).every(text)
       )
     }
     case "acp":

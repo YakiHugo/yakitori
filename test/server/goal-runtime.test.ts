@@ -111,6 +111,7 @@ async function app(
                       {
                         id: "review-model",
                         efforts: ["high", "medium"],
+                        speeds: ["standard", "fast"],
                         contextWindowTokens: 128_000,
                       },
                     ],
@@ -259,6 +260,7 @@ describe("goal runtime", () => {
         provider: "independent",
         model: "review-model",
         effort: "high",
+        speed: "fast",
       },
     } as const
     body(
@@ -279,7 +281,12 @@ describe("goal runtime", () => {
     })
     expect(provider.requests.map((r) => r.target)).toMatchObject([
       { provider: "faux", model: "scripted" },
-      { provider: "independent", model: "review-model", effort: "high" },
+      {
+        provider: "independent",
+        model: "review-model",
+        effort: "high",
+        speed: "fast",
+      },
     ])
     expect(
       (await application.threadStore.readRawUsageRecords()).turns

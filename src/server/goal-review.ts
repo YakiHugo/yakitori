@@ -72,6 +72,10 @@ export function createGoalReviewer(options: {
           model: model.model,
           instructionProfileId: model.instructionProfileId,
           ...(effort === undefined ? {} : { effort }),
+          // Only an explicit reviewer selection opts review into a paid speed tier.
+          ...(reviewer.kind === "native" && selection.speed !== undefined
+            ? { speed: selection.speed }
+            : {}),
         },
       }
     })()
