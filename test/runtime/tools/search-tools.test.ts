@@ -501,6 +501,32 @@ describe("workspace search tools", () => {
   })
 
   it.skipIf(process.platform === "win32")(
+    "keeps a literal backslash distinct from a directory separator in search results",
+    async () => {
+      await withWorkspace(async (workspaceRoot) => {
+        await mkdir(join(workspaceRoot, "src"))
+        await writeFile(join(workspaceRoot, "src", "file"), "other")
+        await writeFile(join(workspaceRoot, "src\\file"), "needle")
+        const grep = await createGrepTool().execute(
+          { pattern: "needle", output_mode: "content" },
+          { workspaceRoot },
+        )
+        const glob = await createGlobTool().execute(
+          { pattern: "**/*" },
+          { workspaceRoot },
+        )
+        expect({ grep, glob }).toMatchObject({
+          grep: {
+            ok: true,
+            output: { locations: [{ path: "src\\file", text: "needle" }] },
+          },
+          glob: { ok: true, output: { paths: ["src/file", "src\\file"] } },
+        })
+      })
+    },
+  )
+
+  it.skipIf(process.platform === "win32")(
     "preserves newline filenames in count results",
     async () => {
       await withWorkspace(async (workspace) => {
