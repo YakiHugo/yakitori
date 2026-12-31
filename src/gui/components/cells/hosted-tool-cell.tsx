@@ -9,7 +9,7 @@ import {
   Search,
   Wrench,
 } from "lucide-react"
-import { type ReactNode, useId } from "react"
+import { useId } from "react"
 import type { HostedToolBlock } from "../../../protocol/hosted-tool.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import type { Message } from "../../i18n/messages.ts"
@@ -18,6 +18,7 @@ import { openUrlTarget } from "../../lib/open-resource.ts"
 import { cn } from "../../lib/utils.ts"
 import { useActivityDetail } from "../activity-disclosure.ts"
 import { spinActivityIcon, sweepActivityLabel } from "../activity-motion.ts"
+import { SourceCode } from "../source-code.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import "../activity-timeline.css"
@@ -65,10 +66,8 @@ const toolPresentation: Record<
 
 export function HostedToolCell({
   entry,
-  code,
 }: Readonly<{
   entry: Extract<ExecutionEntry, { kind: "hosted_tool" }>
-  code?: ReactNode
 }>) {
   const { t } = useTranslation()
   const { tool } = entry
@@ -183,11 +182,13 @@ export function HostedToolCell({
         className="tool-details"
       >
         <div className="tool-detail-surface">
-          {tool.sourceCode === undefined
-            ? null
-            : (code ?? (
-                <pre className="tool-output max-h-64">{tool.sourceCode}</pre>
-              ))}
+          {tool.sourceCode === undefined ? null : (
+            <SourceCode
+              code={tool.sourceCode}
+              path="hosted.py"
+              className="mt-2 max-h-64 overflow-auto"
+            />
+          )}
           {resultLines.length > 0 ? (
             <ul
               className="max-h-64 space-y-1 overflow-auto text-detail"
