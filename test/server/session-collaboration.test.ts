@@ -211,6 +211,9 @@ it("the MCP caller is bound to the active ACP turn and can create, retry and fol
   } = await rpc.request("engineSession/create", {
     engineId: "fixture",
   })
+  await expect(
+    rpc.request("session/mateMode", { sessionId, mode: "super_agent" }),
+  ).rejects.toThrow("unavailable")
   const servers: AcpMcpServer[] = JSON.parse(
     await readFile(descriptors, "utf8"),
   )

@@ -69,9 +69,9 @@ function WeixinToolAccess({
 }>) {
   const { t } = useTranslation()
   const descriptionId = useId()
-  const [confirmSuperAgent, setConfirmSuperAgent] = useState(false)
+  const [confirmFullAccess, setConfirmFullAccess] = useState(false)
   const sessionNotice = t(
-    "After a mode change, your next message starts a new WeChat session.",
+    "After a tool access change, your next message starts a new WeChat session.",
   )
 
   return (
@@ -91,7 +91,7 @@ function WeixinToolAccess({
         onValueChange={(capabilityMode) => {
           if (capabilityMode === account.capabilityMode) return
           if (capabilityMode === "super_agent") {
-            setConfirmSuperAgent(true)
+            setConfirmFullAccess(true)
             return
           }
           void updateSettings({
@@ -108,13 +108,13 @@ function WeixinToolAccess({
           { value: "chat_only", label: t("Chat only") },
           { value: "read_only", label: t("Read-only workspace") },
           { value: "automation", label: t("Automation assistant") },
-          { value: "super_agent", label: t("Super Agent") },
+          { value: "super_agent", label: t("Full access") },
         ]}
       />
-      {confirmSuperAgent ? (
+      {confirmFullAccess ? (
         <SidebarDialog
-          title={t("Enable Super Agent for WeChat?")}
-          onClose={() => setConfirmSuperAgent(false)}
+          title={t("Grant WeChat full tool access?")}
+          onClose={() => setConfirmFullAccess(false)}
         >
           <p className="weixin-super-agent-warning">
             <TriangleAlert size={16} aria-hidden="true" />
@@ -136,7 +136,7 @@ function WeixinToolAccess({
               type="button"
               variant="ghost"
               data-autofocus
-              onClick={() => setConfirmSuperAgent(false)}
+              onClick={() => setConfirmFullAccess(false)}
             >
               {t("Cancel")}
             </Button>
@@ -144,7 +144,7 @@ function WeixinToolAccess({
               type="button"
               disabled={pending}
               onClick={() => {
-                setConfirmSuperAgent(false)
+                setConfirmFullAccess(false)
                 void updateSettings({
                   capabilityMode: "super_agent",
                   expectedAccountId: account.accountId,
@@ -152,7 +152,7 @@ function WeixinToolAccess({
                 })
               }}
             >
-              {t("Enable Super Agent")}
+              {t("Grant full access")}
             </Button>
           </div>
         </SidebarDialog>

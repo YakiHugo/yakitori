@@ -130,6 +130,9 @@ it("preserves skipped and caught-up occurrences across a restart without replayi
     ])
     expect(tools).toEqual([["read_file"]])
     const sessionId = app.handlers.automations?.read().runs[1]?.sessionId
+    expect(await app.handlers.mateMode({ sessionId })).toMatchObject({
+      value: { available: false, mode: "normal" },
+    })
     const human = await app.handlers.admitInput({
       sessionId,
       requestId: "request_followup",

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { expect, it } from "vitest"
 import { encodeQrMatrix } from "../../src/gui/lib/qr-encoder.ts"
-import type { StreamFn } from "../../src/runtime/index.ts"
+import type { ModelRequest, StreamFn } from "../../src/runtime/index.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 import {
   chunkWeixinText,
@@ -101,13 +101,14 @@ it("preserves lossless uint64 IDs, rejects untrusted hosts, formats markdown, an
   expect(qr.modules[7 * qr.size + 0]).toBe(false)
 })
 
-it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super Agent execution on owner approval", async () => {
+it("preserves WeChat ownership, approvals and Mate work mode across commands and restarts", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-weixin-"))
   const workspace = join(root, "workspace")
   await mkdir(workspace)
 
   const observedToolNames: string[][] = []
   const observedModels: string[] = []
+  let system: ModelRequest["system"] = []
   const steerText = "List only the tabs"
   const sampling = Promise.withResolvers<void>()
   const releaseSample = Promise.withResolvers<void>()
@@ -120,6 +121,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
   let proposalHour: number | undefined
   const mockStream: StreamFn = async function* (request) {
     streamCallCount += 1
+    system = request.system
     observedModels.push(request.target.model)
     observedToolNames.push((request.tools ?? []).map((t) => t.name))
     if (proposalHour !== undefined) {
@@ -592,7 +594,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
       ],
     })
     await waitForCondition(() => sentMessages.length >= 4)
-    expect(sentMessages[2]?.text).toContain("Mode: read_only")
+    expect(sentMessages[2]?.text).toContain("微信授权 · 只读")
     expect(sentMessages[3]?.text).not.toMatch(/\/model|gpt-6/)
     expect(streamCallCount).toBe(callsBeforeCommands)
 
@@ -635,7 +637,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     expect(streamCallCount).toBe(callsBeforeRestart)
 
     // 7. Elevation must confirm both identities of the currently linked account.
-    const { request } = restarted.rpc
+    let { request } = restarted.rpc
     const { account } = await request("weixin/read", {})
     if (!account) throw new Error("Missing linked WeChat account")
     const capabilityMode = "super_agent"
@@ -716,6 +718,11 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     await waitForMessage(sendText("old task", account.ownerUserId, 1), /未执行/)
     const menu = await waitForMessage(sendText("菜单"), /\/send/)
     expect(menu.text).not.toMatch(/\/model|\/engine|gpt-6|wx-fixture|额度/)
+    expect(menu.text).toContain("/mode super")
+    await waitForMessage(sendText("/mode super"), /请先发消息/)
+    expect(
+      (await request("weixin/read", {})).account?.boundSessionId,
+    ).toBeUndefined()
     await waitForMessage(sendText("/"), /\/status/)
     // The preference changed after startup. Both native admission paths must
     // use it instead of the stale model supplied at startup.
@@ -733,13 +740,14 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     const followUp = sendText(steerText)
     try {
       await waitForMessage(sendText("进度"), /任务进行中/)
+      await waitForMessage(sendText("/mode super"), /任务还在运行/)
       await waitForMessage(followUp, /已把补充要求/)
     } finally {
       releaseSample.resolve()
     }
     const finalReply = await waitForMessage(original)
     const sessionId = (await request("weixin/read", {})).account?.boundSessionId
-    if (!sessionId) throw new Error("Missing Super Agent session")
+    if (!sessionId) throw new Error("Missing native WeChat session")
     expect(
       (await request("session/read", { sessionId })).session.currentModel,
     ).toMatchObject(preferred)
@@ -759,6 +767,41 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     expect(start).toMatchObject({ tool_name: "browser_inspect" })
     expect(result).toMatchObject({ ...start, status: "completed" })
     expect(activity.some((m) => m.text.includes("浏览器"))).toBe(true)
+
+    // Full access alone must not activate coordination. Only direct owner
+    // text can change the mode and the next turn uses the same channel/tools.
+    const normalTools = observedToolNames.at(-1)
+    const normalCalls = streamCallCount
+    expect(system.map((s) => s.id)).toContain("mate-profile")
+    expect(system.map((s) => s.text).join("\n")).not.toContain("Super Agent")
+    sendText("/mode super", "stranger@im.wechat")
+    await waitForMessage(
+      sendItems([{ type: 3, voice_item: { text: "/mode super" } }]),
+      /纯文字/,
+    )
+    await waitForMessage(
+      sendItems([
+        {
+          type: 1,
+          text_item: { text: "/mode super" },
+          ref_msg: { title: "x" },
+        },
+      ]),
+      /纯文字/,
+    )
+    await waitForMessage(sendText("/mode super extra"), /\/mode normal/)
+    await waitForMessage(sendText("/mode"), /工作模式 · 普通/)
+    await waitForMessage(sendText("/mode super"), /下一轮/)
+    const enabledStatus = await waitForMessage(
+      sendText("/status"),
+      /工作模式 · Super Agent/,
+    )
+    expect(enabledStatus.text).toContain("微信授权 · 完整访问")
+    expect(streamCallCount).toBe(normalCalls)
+    expect((await request("weixin/read", {})).account).toMatchObject({
+      boundSessionId: sessionId,
+      capabilityMode: "super_agent",
+    })
 
     // A split photo + caption must survive dedup as one native input.
     const photo = {
@@ -786,6 +829,14 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     })
     await waitForMessage("ctx-caption")
     expect(sawImage).toBe(true)
+    expect(system.map((s) => s.id)).toEqual(
+      expect.arrayContaining([
+        "weixin-full-access",
+        "mate-profile",
+        "mate-super-agent",
+      ]),
+    )
+    expect(observedToolNames.at(-1)).toEqual(normalTools)
     const afterImage = streamCallCount
     await waitForMessage(
       sendItems([
@@ -801,8 +852,13 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     expect(streamCallCount).toBe(afterImage)
 
     // 9. A stranger using the real ID cannot consume the pending desktop approval.
+    await restarted.close()
+    restarted = await startApp("auto_file_tools")
+    request = restarted.rpc.request
+    await waitForMessage(sendText("/mode"), /工作模式 · Super Agent/)
     const marker = join(workspace, "weixin-command.txt")
     const denied = await waitForApproval()
+    expect(system.map((s) => s.id)).toContain("mate-super-agent")
     expect(observedToolNames.at(-1)).toContain("exec_command")
     expect(
       sentMessages.filter(
@@ -823,7 +879,9 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" })
 
     // 10. A late approval for a cancelled task cannot approve its successor.
+    await waitForMessage(sendText("/mode normal"), /工作模式 · 普通/)
     const cancelled = await waitForApproval()
+    expect(system.map((s) => s.id)).not.toContain("mate-super-agent")
     await waitForMessage(sendText("取消任务"), /已请求取消/)
     await waitForMessage(cancelled.token, /已中断/)
     const allowed = await waitForApproval()
@@ -884,6 +942,14 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     const readOnlySession = (await request("weixin/read", {})).account
       ?.boundSessionId
     if (!readOnlySession) throw new Error("Missing read-only session")
+    await waitForMessage(sendText("/mode super"), /需要先在桌面端/)
+    await expect(
+      request("session/mateMode", {
+        sessionId: readOnlySession,
+        mode: "super_agent",
+      }),
+    ).rejects.toThrow("unavailable")
+    expect(system.map((s) => s.id)).not.toContain("mate-profile")
     const stored = await restarted.app.threadStore.readThread(readOnlySession)
     const pdf = stored?.rollout.flatMap(({ item }) =>
       item.type === "response_item" && item.item.item.role === "user"
@@ -949,6 +1015,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     )
     expect(sentMessages.at(-1)?.text).toContain("晨报")
     expect(observedToolNames.at(-1)).toEqual([])
+    expect(system.map((s) => s.id)).not.toContain("mate-profile")
     await request("weixin/updateSettings", elevation)
     expect((await request("automation/list", {})).plans[0]?.enabled).toBe(false)
 
@@ -1007,6 +1074,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     const externalId = (await request("weixin/read", {})).account
       ?.boundSessionId
     if (!externalId) throw new Error("Missing external WeChat session")
+    await waitForMessage(sendText("/mode super"), /外部引擎/)
     expect(
       (await request("engineSession/read", { sessionId: externalId })).session,
     ).toMatchObject({
@@ -1102,6 +1170,12 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     })
     await waitForMessage(sendText("/project Site"), /Private desktop work/)
     await waitForMessage(sendText("继续「Private desktop work」"))
+    await waitForMessage(sendText("/mode super"), /共享桌面会话/)
+    expect(
+      await resumed("session/mateMode", { sessionId: desktop.id }),
+    ).toMatchObject({
+      mode: "normal",
+    })
     const continued = await resumed("session/read", { sessionId: desktop.id })
     expect(continued.session.counts.turns).toBe(2)
     expect(continued.session.currentModel).toMatchObject(preferred)

@@ -541,6 +541,7 @@ export class Automations {
       const created = await this.deps.handlers.createSession(
         {
           title: p.name,
+          metadata: { automationId: p.id },
           ...(project
             ? { projectId: project.id, workingDirectory: project.roots[0] }
             : {}),

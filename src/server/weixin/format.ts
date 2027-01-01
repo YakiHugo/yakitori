@@ -13,7 +13,7 @@ export function weixinPermissionPrompt(
   request: RuntimePermissionRequest | ExternalPermission,
 ): Readonly<{ text: string; canApprove: boolean }> {
   const details = [
-    `Super Agent 需要确认 · ${request.action}`,
+    `微信任务需要确认 · ${request.action}`,
     request.workingDirectory,
     request.subject,
     request.reason,

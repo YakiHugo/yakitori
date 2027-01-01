@@ -644,6 +644,9 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     sessionSharedReadScope,
     (handlers, params) => handlers.readSessionSummary(params),
   ),
+  handlerEntry("session/mateMode", sessionScope, (handlers, params) =>
+    handlers.mateMode(params),
+  ),
   handlerEntry<SessionInputStatusResponse>(
     "session/input/status",
     // Recovery reads may catch up the selected projection. They must not hold

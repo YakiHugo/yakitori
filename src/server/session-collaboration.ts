@@ -47,6 +47,19 @@ import type { ThreadDefaultsConfiguration } from "./user-config.ts"
 
 type ModelRouter = ReturnType<typeof createModelRouter>
 
+// Native delegates are independent roots. Their reservation predates even
+// the first turn processor, when target_id may not have been filled yet.
+export function isDelegatedSession(
+  database: DatabaseSync,
+  sessionId: string,
+): boolean {
+  return (
+    database
+      .prepare("SELECT 1 FROM thread_creation_requests WHERE reserved_id=?")
+      .get(sessionId) !== undefined
+  )
+}
+
 function configuredDefaultEffort(
   defaults: ThreadDefaultsConfiguration | undefined,
   engineId: string,
@@ -215,7 +228,9 @@ export function createSessionCollaboration(
   database.exec(`CREATE TABLE IF NOT EXISTS thread_creation_requests (
     key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
     reserved_id TEXT NOT NULL, target_id TEXT
-  ) STRICT`)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS thread_creation_reserved
+    ON thread_creation_requests(reserved_id)`)
   const pending = new Map<string, Promise<JsonValue>>()
 
   async function readSourceWorkspace(source: string) {
@@ -312,8 +327,8 @@ export function createSessionCollaboration(
   }
 
   return {
-    bind(source, turnId) {
-      const local = native.bind(source)
+    bind(source, turnId, waitPolicy) {
+      const local = native.bind(source, turnId, waitPolicy)
       const scope = () => input.collaborationScope?.(source, turnId)
       const forbidden = () =>
         new ThreadCollaborationError(

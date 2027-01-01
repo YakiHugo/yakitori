@@ -84,6 +84,7 @@ import { MessageProcessor } from "./rpc/message-processor.ts"
 import { createUsageService } from "./usage/usage-service.ts"
 import type { RequestGate } from "./request-gate.ts"
 import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
+import { createSessionMateMode } from "./session-mate-mode.ts"
 import { isUserSession } from "./session-navigation.ts"
 import { createSessionNotifications } from "./session-notifications.ts"
 import {
@@ -751,7 +752,19 @@ export async function createYakitoriApplication(
               broadcastNotification(sidebarChangedMethod, {}),
           })
         : undefined
+    const { resolveMateWork, mateMode } = createSessionMateMode({
+      database,
+      store: threadStore,
+      mateKernel,
+      isRestricted(id) {
+        const policy = resolveWeixinCapabilityPolicy?.(id)
+        return policy !== undefined && policy !== "super_agent"
+      },
+      isBusy: (id) => threadManager.getThread(id)?.activeTurnId !== undefined,
+      withLock: (id, run) => coordinator.queuedItems.withLock(id, run),
+    })
     const createSessionProcessor = createSessionTurnFactory({
+      resolveMateWork,
       automationManager: (id) => {
         const owner = weixinServiceForCleanup?.automationOwner(id)
         return owner && automations ? { owner, plans: automations } : undefined
@@ -867,6 +880,7 @@ export async function createYakitoriApplication(
       workbenchDatabase: database,
       sidebar,
       manager: threadManager,
+      mateMode,
       goals: goalRuntime,
       listAgents: (stored) => agentRuntime.listAgents(stored),
       discardThread: async (threadId) => {
@@ -951,6 +965,7 @@ export async function createYakitoriApplication(
     )
     const weixin = createWeixinService({
       directory: join(rootDir, "weixin"),
+      mateMode,
       engines: engineRegistry,
       projectStore,
       workspace,

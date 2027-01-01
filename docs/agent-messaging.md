@@ -103,8 +103,8 @@ Example (using IDs from the local test engine):
    `read_thread({thread_id:r.threadId,item_id:answerItemIds[0]})` for an
    answer. `send_message_to_thread` follows up in the same conversation.
 
-`wait_threads` defaults to 30 seconds; zero polls once. A native call can
-wait the full 300 seconds. On the ACP relay, long waits return after at most
+In normal mode `wait_threads` defaults to 30 seconds. Zero polls once.
+A native call can wait up to 300 seconds. On the ACP relay, long waits return after at most
 45 seconds of waiting to leave room under common MCP client deadlines
 ([T3 Code's wait policy](https://github.com/pingdotgg/t3code/blob/d0ef07d09/apps/server/src/mcp/threadAccess.ts#L381-L405)).
 For example, if a 50-second wait is still running, `reason:"continue"` and
@@ -155,3 +155,27 @@ model content, including those messages, but excludes opaque provider replay
 state. Its snapshot metadata explicitly reports when newer items are available;
 restart reading without a cursor to include them. Raw runtime-event analytics
 and cross-machine discovery are separate future boundaries.
+
+### Mate work mode
+
+`session/mateMode` reads a conversation's mode when given only `sessionId`.
+On an idle native main chat with a matching Mate and revision, set `mode` to
+`super_agent` or `normal` (the default). The choice survives restart locally
+and applies only to that conversation. ACP sessions, side chats, subagents
+and independent workers created by `create_thread` cannot enable it.
+WeChat users with full access can use `/mode`, `/mode super` and `/mode normal`
+in eligible chats created through WeChat. Switching modes leaves engine choice,
+tool approvals, channel permissions and session bindings unchanged.
+
+For example, a user asks their Mate in Super Agent mode to investigate a
+failing test. The Mate can use `create_thread` to ask a worker for the failing
+command and a minimal reproduction. It saves `threadId`, `turnId` and `requestId`
+from the receipt and reports that the task was accepted. The worker runs
+independently. Completion never starts a callback turn in the foreground chat.
+
+When the user asks for progress, the Mate checks that receipt with `wait_threads`.
+During foreground Super Agent turns the host checks once, even if the caller
+requests a longer timeout. If work is ongoing, the Mate can report that and
+return control. On completion it checks `completionReason`, reads the reported
+`answerItemIds` with `read_thread` and verifies the reproduction before reporting
+success. Agent-delivered tasks run without foreground coordination instructions.

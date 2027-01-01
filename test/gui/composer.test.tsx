@@ -1303,6 +1303,46 @@ describe("model selector", () => {
   const combinedSelector = () =>
     screen.getByRole("button", { name: "Select model and effort" })
 
+  it("keeps a late Mate mode change in its original conversation", async () => {
+    const user = userEvent.setup()
+    setTestRendererState(selectModelState())
+    const pending = Promise.withResolvers<unknown>()
+    const fallback = fakeRef.current.respond
+    fakeRef.current.respond = (method, params) => {
+      if (method !== "session/mateMode") return fallback(method, params)
+      const { sessionId, mode } = params as { sessionId: string; mode?: string }
+      if (mode) return pending.promise
+      return {
+        available: true,
+        mode: "normal",
+        mateName: sessionId === "session_1" ? "Maple" : "Pine",
+      }
+    }
+    render(<Composer />)
+    await user.click(combinedSelector())
+    await user.click(await screen.findByRole("button", { name: "Super Agent" }))
+    expect(screen.getByRole("group", { name: /Maple/ })).toHaveProperty(
+      "disabled",
+      true,
+    )
+    act(() =>
+      useSessionStore.setState({ selection: { sessionId: "session_2" } }),
+    )
+    await screen.findByRole("group", { name: /Pine/ })
+    await act(async () => {
+      pending.resolve({
+        available: true,
+        mode: "super_agent",
+        mateName: "Maple",
+      })
+    })
+    expect(
+      screen
+        .getByRole("button", { name: "Normal" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true")
+  })
+
   it.each([
     "preference",
     "session",

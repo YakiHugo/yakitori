@@ -330,6 +330,26 @@ export function createThreadServerHandlers(
       }
     },
 
+    async mateMode(input) {
+      try {
+        const params = requireRecord(input, "Expected a Mate mode request.")
+        const sessionId = requireSessionId(params.sessionId, "sessionId")
+        const { mode } = params
+        if (mode !== undefined && mode !== "normal" && mode !== "super_agent")
+          throw invalidInput('mode must be "normal" or "super_agent".')
+        if (
+          Object.keys(params).some(
+            (key) => key !== "sessionId" && key !== "mode",
+          )
+        )
+          throw invalidInput("Unexpected Mate mode field.")
+        if (!options.mateMode) throw conflict("Mate mode is unavailable.")
+        return ok(await options.mateMode(sessionId, mode))
+      } catch (error) {
+        return fail(error, reporter, "mate-mode")
+      }
+    },
+
     async readSession(input) {
       try {
         const { sessionId } = requireReadSessionRequest(input)

@@ -60,6 +60,7 @@ import {
 import {
   type ModelRequest,
   ModelStopReason,
+  type ModelSystemSection,
   type ModelToolCallBlock,
   type ModelUsage,
   type StreamFn,
@@ -118,6 +119,18 @@ const MAX_LENGTH_TOOL_STREAK = 5
 const MAX_SERVER_TOOL_PAUSES = 8
 const LENGTH_CONTINUE_REMINDER =
   "Your previous answer was cut off by a generation limit. Continue exactly where it stopped, without repeating it. If a newer user message follows this reminder, answer that message instead."
+
+const superAgentInstructions: ModelSystemSection = {
+  id: "mate-super-agent",
+  revision: "1",
+  text: [
+    "Super Agent work mode is active for this foreground conversation. Keep it responsive. Clarify the goal, discuss decisions and handle quick requests directly.",
+    "For time-consuming work, prefer delegating a bounded task with acceptance criteria to an independent session via create_thread or send_message_to_thread when permitted. Respect the user's delegation choices. This mode grants no tools, permissions or approvals. If delegation is unavailable, explain the constraint and agree on a manageable next step.",
+    "Track each receipt (threadId, turnId, requestId). Acceptance only confirms dispatch. Report what is underway and return control promptly. Independent sessions do not automatically start a callback turn here. Tell the user how to follow up.",
+    "On follow-up, check receipts with wait_threads using timeout_ms: 0. In this mode it always returns the current status immediately. If still running, leave it for a later turn. Do not poll or block the foreground with long waits.",
+    "Inspect completionReason and read the result via read_thread using answerItemIds. Verify the outcome against the request before reporting success. Follow up on gaps or report blockers.",
+  ].join("\n"),
+}
 
 export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
   if (options.modelClient === undefined && options.stream === undefined) {
@@ -527,6 +540,20 @@ async function executeTurnModelLoop(
   const wireApi = modelSession?.wireApi
   const nativePdf = modelSession?.nativePdf === true
   const metadata = input.session.executionMetadata(input.execution)
+  // Resolve once per turn, outside history and the persisted session defaults.
+  // Retries, steering and subsequent steps keep the same instructions.
+  const { additionalInstructions, loadMateContext } = input.options
+  const mate = loadMateContext
+    ? await waitForTurnReadiness(loadMateContext(metadata), input.signal)
+    : undefined
+  // An independent task must not turn its recipient into another coordinator.
+  const superAgent =
+    mate?.mode === "super_agent" && inputSource(input.input) === "human"
+  const hostInstructions = [
+    ...(additionalInstructions ? [additionalInstructions] : []),
+    ...(mate ? [mate.profile] : []),
+    ...(superAgent ? [superAgentInstructions] : []),
+  ]
   const latency: { -readonly [K in keyof TurnLatency]: TurnLatency[K] } = {
     setupMs: Math.max(0, Date.now() - timing.startedAt),
     compactionWaitMs: 0,
@@ -979,7 +1006,7 @@ async function executeTurnModelLoop(
           step.toolRouter.modelDefinitions,
           step.toolWireProtocol,
           effectiveCompactionKey,
-          input.options.additionalInstructions,
+          hostInstructions,
         ])
       const job = background.current
       const due = admission.shouldCompact || continuationNeedsCompaction
@@ -1310,12 +1337,7 @@ async function executeTurnModelLoop(
         },
         target: step.target,
         cacheKey: configuration.promptCacheKey,
-        system: [
-          configuration.baseInstructions,
-          ...(input.options.additionalInstructions === undefined
-            ? []
-            : [input.options.additionalInstructions]),
-        ],
+        system: [configuration.baseInstructions, ...hostInstructions],
         messages: messages === preflightSource
           ? preparedMessages
           : await prepareModelMedia(messages, mediaOptions),
@@ -1454,6 +1476,7 @@ async function executeTurnModelLoop(
                 threadCollaboration: input.options.threadCollaboration.bind(
                   metadata.id,
                   input.input.submissionId,
+                  superAgent ? "observe" : undefined,
                 ),
               }),
         }))

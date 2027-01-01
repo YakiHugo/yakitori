@@ -9,6 +9,7 @@ import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import type { StoredEventEnvelope } from "../kernel/index.ts"
+import type { MateModeState, MateWorkMode } from "../protocol/mate-mode.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
@@ -69,6 +70,7 @@ export type SessionCreateDefaults = Readonly<{
 export type ThreadServerHandlerOptions = Readonly<{
   usage?: UsageService
   goals?: GoalRuntime
+  mateMode?: (sessionId: string, mode?: MateWorkMode) => Promise<MateModeState>
   manager: ThreadManager
   discardThread?: (threadId: string) => Promise<void>
   workbenchDatabase?: DatabaseSync
@@ -179,6 +181,7 @@ export type ServerHandlers = {
   readSessionSummary(
     input: unknown,
   ): Promise<ApplicationResult<ApiSessionSummary>>
+  mateMode(input: unknown): Promise<ApplicationResult<MateModeState>>
   listSkills(input: unknown): Promise<ApplicationResult<ApiListSkillsResponse>>
   deleteSession(
     input: unknown,

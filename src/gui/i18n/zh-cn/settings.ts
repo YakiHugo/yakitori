@@ -975,17 +975,17 @@ export const zhCNSettings = {
     "微信会话只能读取和搜索工作区文件（read_file、grep、glob）。",
   "Each engine controls its own tools and approvals. Some actions may run automatically.":
     "工具和审批策略由各引擎控制，部分操作可能自动执行。",
-  "After a mode change, your next message starts a new WeChat session.":
-    "切换模式后，下一条消息会开启新的微信会话。",
+  "After a tool access change, your next message starts a new WeChat session.":
+    "调整工具权限后，下一条消息会开启新的微信会话。",
   "Chat only": "仅对话",
   "Read-only workspace": "工作区只读",
-  "Super Agent": "Super Agent",
-  "Enable Super Agent for WeChat?": "为微信启用 Super Agent？",
+  "Full access": "完整访问",
+  "Grant WeChat full tool access?": "允许微信完整访问工具？",
   "Yakitori may act on messages from {0} without asking first. It can edit files, run shell commands, control your browser and computer, and use MCP tools.":
     "收到 {0} 的微信消息后，Yakitori 可能不经确认就修改文件、执行 Shell 命令、操作浏览器和电脑，或调用 MCP 工具。",
   "Each engine controls its own tools and approvals. Check its settings before giving WeChat access.":
     "各引擎自行控制工具和审批策略。开放给微信前，请检查对应引擎的设置。",
-  "Enable Super Agent": "启用 Super Agent",
+  "Grant full access": "允许完整访问",
   "Main agent": "主 Agent",
   "Use main agent": "跟随主 Agent",
   "Additional engines and models": "额外授权的引擎和模型",
