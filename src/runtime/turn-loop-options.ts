@@ -1,4 +1,4 @@
-import type { ResponseItemEnvelope } from "../core/rollout.ts"
+import type { ResponseItemEnvelope, ThreadMetadata } from "../core/rollout.ts"
 import type { TurnInput } from "../core/session-io.ts"
 import type {
   JsonObject,
@@ -8,6 +8,7 @@ import type {
 } from "../kernel/index.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { AgentConfiguration } from "../protocol/configuration.ts"
+import type { MateWorkMode } from "../protocol/mate-mode.ts"
 import type { AgentControl } from "./agent-control.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
 import type { HookRunner } from "./extensions/hooks.ts"
@@ -20,7 +21,7 @@ import type {
   RunnerTimingPolicy,
   SessionExecutionPolicy,
 } from "./limits.ts"
-import type { StreamFn } from "./models/model.ts"
+import type { ModelSystemSection, StreamFn } from "./models/model.ts"
 import type { ModelClient } from "./models/model-provider.ts"
 import type { PermissionGate } from "./permission-gate.ts"
 import type { ApprovalPolicy } from "./session-configuration.ts"
@@ -70,7 +71,12 @@ export type TurnLoopOptions = Readonly<{
   baseInstructions?: string
   // Host-scoped constraints are reattached after compaction and never inherited
   // from another Session's conversation history.
-  additionalInstructions?: import("./models/model.ts").ModelSystemSection
+  additionalInstructions?: ModelSystemSection
+  loadMateContext?: (
+    metadata: ThreadMetadata,
+  ) => Promise<
+    Readonly<{ profile: ModelSystemSection; mode: MateWorkMode }> | undefined
+  >
   modelContextWindowTokens?: number
   modelAutoCompactTokenLimit?: number
   modelAutoCompactTokenLimitScope?: import("../kernel/index.ts").AutoCompactTokenLimitScope

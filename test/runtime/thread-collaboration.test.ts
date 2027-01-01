@@ -19,17 +19,33 @@ import {
   type FauxScriptedResponse,
 } from "../support/faux-provider.ts"
 
-async function fixture(script: readonly FauxScriptedResponse[]) {
+async function fixture(
+  script: readonly FauxScriptedResponse[],
+  mode?: "super_agent",
+) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-thread-collaboration-"))
   const provider = createFauxProvider(script)
   const start = async () => {
     const store = await createTestSessionStorage({ root })
-    const manager = new ThreadManager({
+    const manager: ThreadManager = new ThreadManager({
       store,
       createTurnProcessor: () =>
         createTurnProcessor({
           stream: provider.stream,
-          toolRegistry: createToolRegistry([]),
+          toolRegistry: createToolRegistry(
+            mode ? createThreadCollaborationTools() : [],
+          ),
+          ...(mode && {
+            threadCollaboration: service,
+            loadMateContext: async () => ({
+              profile: {
+                id: "mate-profile",
+                revision: "revision",
+                text: "Mate",
+              },
+              mode,
+            }),
+          }),
           loadProjectInstructions: async () => undefined,
         }),
     })
@@ -735,6 +751,75 @@ describe("independent session collaboration", () => {
       ).rejects.toMatchObject({ code: "request_conflict" })
       expect(f.provider.callCount).toBe(1)
     } finally {
+      await f.cleanup()
+    }
+  })
+
+  it("keeps the foreground available while an independent recipient is still running", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const script: FauxScriptedResponse[] = [
+      {
+        assertRequest: async () => {
+          entered.resolve()
+          await release.promise
+        },
+        content: [{ type: "text", text: "reviewed" }],
+      },
+    ]
+    const f = await fixture(script, "super_agent")
+    try {
+      const control = f.service.bind(f.source.id)
+      const receipt = await control.send({
+        threadId: f.target.id,
+        requestId: "review",
+        message: "Review the patch",
+      })
+      await entered.promise
+      const requests = [
+        {
+          thread_id: receipt.threadId,
+          turn_id: receipt.turnId,
+          request_id: receipt.requestId,
+        },
+      ]
+      script.push(
+        {
+          stopReason: "tool_use",
+          content: [
+            {
+              type: "tool_call",
+              id: "check",
+              name: "wait_threads",
+              input: { requests },
+            },
+          ],
+        },
+        { content: [{ type: "text", text: "Still running" }] },
+        { content: [{ type: "text", text: "Yes, we can chat" }] },
+      )
+      await f.source.startIfIdle({ content: createUserInput("Any news?") })
+      await expect.poll(() => f.source.status).toBe("idle")
+      const result = f.provider.requests
+        .at(-1)
+        ?.messages.find(
+          (message) =>
+            message.role === "tool" && message.toolCallId === "check",
+        )
+      expect(JSON.stringify(result)).toContain("running")
+      await f.source.startIfIdle({ content: createUserInput("Can we chat?") })
+      await expect.poll(() => f.source.status).toBe("idle")
+      expect(JSON.stringify(f.provider.requests.at(-1)?.messages)).toContain(
+        "Can we chat?",
+      )
+      expect(f.target.status).toBe("active")
+      release.resolve()
+      expect(await control.wait([receipt], 5_000)).toMatchObject({
+        reason: "completed",
+        results: [{ status: "completed", consumed: true }],
+      })
+    } finally {
+      release.resolve()
       await f.cleanup()
     }
   })

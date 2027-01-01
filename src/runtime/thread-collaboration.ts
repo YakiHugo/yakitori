@@ -71,7 +71,11 @@ export type BoundThreadCollaboration = {
   ): Promise<JsonValue>
 }
 export type ThreadCollaboration = {
-  bind(sourceThreadId: string, turnId?: string): BoundThreadCollaboration
+  bind(
+    sourceThreadId: string,
+    turnId?: string,
+    waitPolicy?: "observe",
+  ): BoundThreadCollaboration
 }
 
 export function validateThreadMessage(request: {
@@ -110,7 +114,7 @@ export function createThreadCollaboration(input: {
 }) {
   const reader = createThreadReader(input)
   return {
-    bind(sourceThreadId: string) {
+    bind(sourceThreadId: string, _turnId?: string, waitPolicy?: "observe") {
       return {
         list: reader.list,
         read: reader.read,
@@ -271,6 +275,9 @@ export function createThreadCollaboration(input: {
               "invalid_input",
               `Wait requires 1 to 100 requests and timeout_ms between 0 and ${MAX_THREAD_WAIT_MS}.`,
             )
+          // Foreground coordination can observe receipts, never park the
+          // conversation waiting for a worker. Still reject invalid timeouts.
+          if (waitPolicy === "observe") timeoutMs = 0
           const manager = input.getThreadManager()
           let generation = 0
           let notify = () => {}
