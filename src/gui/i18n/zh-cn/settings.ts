@@ -994,8 +994,8 @@ export const zhCNSettings = {
   "Allowed engine {0}": "已授权引擎 {0}",
   "Check this engine’s connection in Settings.": "请在设置中检查此引擎的连接。",
   "WeChat projects": "微信可访问的项目",
-  "After saving, WeChat starts in the first project. You can set a main agent per project.":
-    "保存后默认进入第一个项目。每个项目都可以单独指定主 Agent。",
+  "When you save, WeChat stays in the current project if it’s still listed. Otherwise, it switches to the first project.":
+    "保存后，若当前项目仍在列表中，微信会继续使用该项目，否则切换到第一个项目。",
   "WeChat uses the default workspace until you add a project.":
     "未添加项目时，微信使用默认工作区。",
   "Resume desktop conversations": "续聊桌面会话",
@@ -1004,8 +1004,8 @@ export const zhCNSettings = {
   "Cross-engine delegation": "跨引擎委派",
   "Let Yakitori share tasks with other allowed engines. Each engine’s own tools are managed separately.":
     "允许 Yakitori 将任务交给其他已授权引擎。各引擎自身的工具仍由其独立管理。",
-  "Saving unlinks the current conversation. Your next message starts a new one.":
-    "保存后将解除当前会话绑定，下一条微信消息会开启新会话。",
+  "WeChat continues the current conversation if the new settings allow it. Otherwise, your next message starts a new one.":
+    "若新设置仍允许访问当前会话，微信会继续该会话。否则，下一条微信消息会开启新会话。",
   "WeChat conversation": "微信当前会话",
   "Open the conversation currently linked to WeChat.": "查看微信当前关联的会话。",
   "Could not open this conversation.": "无法打开此会话。",
