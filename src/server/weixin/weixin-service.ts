@@ -7,6 +7,7 @@ import { isKernelEvent } from "../../kernel/events.ts"
 import { createSessionId, EventType } from "../../kernel/index.ts"
 import { ATTACHMENT_FILE_SAFETY_BYTES } from "../../protocol/attachment-upload.ts"
 import type { ModelSelection } from "../../protocol/event-primitives.ts"
+import type { MateModeState, MateWorkMode } from "../../protocol/mate-mode.ts"
 import type { RuntimePermissionRequest } from "../../protocol/permissions.ts"
 import type {
   WeixinCapabilityMode,
@@ -22,7 +23,9 @@ import type {
   SessionEventHub,
   SessionEventSubscription,
 } from "../event-hub.ts"
+import { ApiErrorCode } from "../protocol.ts"
 import type { ServerHandlers } from "../session-handler-contract.ts"
+import { ApiBoundaryError } from "../thread-handler-errors.ts"
 import { prepareWeixinInput } from "./attachments.ts"
 import {
   confirmationPattern,
@@ -74,11 +77,21 @@ const POLL_BACKOFF_DELAY_MS = 30_000
 const TYPING_KEEPALIVE_MS = 5_000
 const MAX_OUTBOX_ATTEMPTS = 3
 
+const accessLabels: Record<WeixinCapabilityMode, string> = {
+  chat_only: "仅聊天（无本地工具）",
+  read_only: "只读（查看和搜索工作区）",
+  automation: "自动化（需本人确认）",
+  super_agent: "完整访问",
+}
+const modeHelp =
+  "/mode 查看工作模式，/mode super 开启 Super Agent，/mode normal 恢复普通模式。"
+
 export type WeixinServiceOptions = WorkspaceOptions &
   Readonly<{
     directory: string
     internalRoots: readonly string[]
     rolloutAssets: RolloutAssets
+    mateMode: (sessionId: string, mode?: MateWorkMode) => Promise<MateModeState>
     handlers: Pick<
       ServerHandlers,
       | "createSession"
@@ -547,7 +560,7 @@ export class WeixinService {
     if (patch.policy) {
       if ((patch.capabilityMode ?? previous.capabilityMode) !== "super_agent")
         throw new ConfigurationError(
-          "Enable Super Agent before saving its settings.",
+          "Grant WeChat full access before saving its settings.",
         )
       if (!isDeepStrictEqual(patch.policy, this.store.workspace().policy)) {
         if (this.activeTurn)
@@ -1319,7 +1332,7 @@ export class WeixinService {
         this.enqueueFinalReply(
           record,
           creds.ownerUserId,
-          `附件读取失败，本条消息未执行。请重新发送，总大小不超过 ${limit} MB。${interactive ? "" : "当前模式仅接收图片和 PDF，其他文件和视频需要 Super Agent。"}`,
+          `附件读取失败，本条消息未执行。请重新发送，总大小不超过 ${limit} MB。${interactive ? "" : "当前微信授权仅接收图片和 PDF，其他文件和视频需要完整访问权限。"}`,
         )
         this.scheduleOutboxDrain(creds)
         return
@@ -1792,7 +1805,7 @@ export class WeixinService {
   ): Promise<void> {
     const command = commandText.split(/\s+/)[0]?.toLowerCase() ?? ""
     const state = this.store.readState()
-    const superAgent = state.capabilityMode === "super_agent"
+    const fullAccess = state.capabilityMode === "super_agent"
     const active = this.activeTurn
     if (
       command === "/before-grant" ||
@@ -1812,7 +1825,7 @@ export class WeixinService {
       this.scheduleOutboxDrain(creds)
       return
     }
-    if (superAgent && (command === "/project" || command === "/session")) {
+    if (fullAccess && (command === "/project" || command === "/session")) {
       const arg = commandText.slice(command.length).trim()
       if (arg && active)
         return this.commandReply(
@@ -1831,7 +1844,7 @@ export class WeixinService {
     }
     if (command === "/send") {
       const path = commandText.slice(command.length).trim()
-      if (superAgent && path && state.boundSessionId) {
+      if (fullAccess && path && state.boundSessionId) {
         // Do not retry an upload across a crash or an ambiguous send result.
         this.store.updateInbox(record.dedupKey, { status: "dispatching" })
         const metadata = await this.workspace.current(state.boundSessionId)
@@ -1874,8 +1887,8 @@ export class WeixinService {
       this.enqueueFinalReply(
         record,
         creds.ownerUserId,
-        !superAgent
-          ? "回传工作区文件需要启用 Super Agent。"
+        !fullAccess
+          ? "回传工作区文件需要启用微信完整访问权限。"
           : !state.boundSessionId
             ? "请先发送任务或用 /new 创建会话。"
             : !path
@@ -1892,7 +1905,7 @@ export class WeixinService {
       const behavior = command === "/allow" ? "allow" : "deny"
       let message = "没有匹配的授权请求。请发送 /status 查看当前任务。"
       if (
-        superAgent &&
+        fullAccess &&
         active &&
         active.sessionId === state.boundSessionId &&
         permission &&
@@ -1924,74 +1937,111 @@ export class WeixinService {
       return
     }
 
+    const access = `微信授权 · ${accessLabels[state.capabilityMode]}`
     if (command === "/help") {
-      const modeLabel =
-        state.capabilityMode === "automation"
-          ? "automation (schedules with owner confirmation)"
-          : state.capabilityMode === "read_only"
-            ? "read_only (workspace read/search)"
-            : "chat_only (no local tools)"
-      this.store.updateInbox(record.dedupKey, { status: "completed" })
-      this.enqueueFinalReply(
-        record,
-        creds.ownerUserId,
-        superAgent
-          ? [
-              "Super Agent",
-              "可发文字、图片、文件或视频，任务进行中可以补充要求。",
-              "进度 /status 查看当前任务和待确认的操作",
-              "取消任务 /cancel 停止当前任务",
-              "新会话 /new 重新开始",
-              "项目 /project 查看可用项目，/project 名称 选择",
-              "会话 /session 查看可用会话，/session 编号 继续",
-              "也可以直接说「继续昨天的任务」，有多个匹配时会请你选择。",
-              "发送文件 报告.pdf 或 /send 报告.pdf 回传工作区文件",
-              "菜单 /help 查看这些命令",
-              "收到确认请求后，回复 /allow 编号 或 /deny 编号，仅对该次操作生效。",
-            ].join("\n")
-          : [
-              "Yakitori WeChat commands:",
-              "/status - show current session & mode",
-              "/cancel - cancel the running WeChat task",
-              "/new - start a fresh WeChat session",
-              "/help - show this message",
-              "",
-              `Current mode: ${modeLabel}`,
-            ].join("\n"),
-      )
-      this.scheduleOutboxDrain(creds)
-      return
+      const lines = [
+        access,
+        "进度 /status 查看当前会话和任务",
+        "取消任务 /cancel 停止当前任务",
+        "新会话 /new 重新开始",
+        "菜单 /help 查看这些命令",
+      ]
+      if (fullAccess) {
+        lines.push(
+          "可发文字、图片、文件或视频，任务进行中可以补充要求。",
+          "项目 /project 查看可用项目，/project 名称 选择",
+          "会话 /session 查看可用会话，/session 编号 继续",
+          "也可以直接说「继续昨天的任务」，有多个匹配时会请你选择。",
+          "发送文件 报告.pdf 或 /send 报告.pdf 回传工作区文件",
+          "收到确认请求后，回复 /allow 编号 或 /deny 编号，仅对该次操作生效。",
+          modeHelp,
+          "仅限微信创建的原生 Mate 会话。Super Agent 优先委派耗时任务，不改变微信授权或操作审批。",
+        )
+      } else {
+        lines.push("工作模式不可用。微信授权需在桌面端更改。")
+      }
+      return this.commandReply(record, creds, lines.join("\n"))
     }
 
-    if (command === "/status") {
-      const project = superAgent
+    if (command === "/mode" || command === "/status") {
+      const arg =
+        command === "/mode" ? commandText.slice(command.length).trim() : ""
+      if (arg && arg !== "super" && arg !== "normal")
+        return this.commandReply(record, creds, modeHelp, "rejected")
+      if (arg && active)
+        return this.commandReply(
+          record,
+          creds,
+          "当前任务还在运行，结束后才能切换工作模式。",
+          "rejected",
+        )
+      const id = state.boundSessionId
+      const current =
+        fullAccess && id
+          ? await this.workspace.current(id).catch(() => undefined)
+          : undefined
+      let work: MateModeState | undefined
+      let unavailable = "当前会话不支持切换 Mate 工作模式。"
+      if (!fullAccess) unavailable = "需要先在桌面端授予微信完整访问权限。"
+      else if (!id) unavailable = "请先发消息建立会话，或用 /session 选择会话。"
+      else if (current?.external)
+        unavailable = "外部引擎会话不支持切换工作模式。"
+      else if (this.store.readBoundSessionCapabilityMode(id) !== "super_agent")
+        unavailable = "共享桌面会话的工作模式请在桌面端管理。"
+      else if (current) {
+        try {
+          work = await this.options.mateMode(
+            id,
+            arg === "super"
+              ? "super_agent"
+              : arg === "normal"
+                ? arg
+                : undefined,
+          )
+        } catch (error) {
+          if (
+            !(error instanceof ApiBoundaryError) ||
+            error.code !== ApiErrorCode.Conflict
+          )
+            throw error
+          unavailable = "会话正在运行或当前不可用，请稍后再试。"
+        }
+      }
+      const modeLine = work?.available
+        ? `工作模式 · ${work.mode === "super_agent" ? "Super Agent" : "普通"}`
+        : `工作模式 · 不可用。${unavailable}`
+      const lines = [access, modeLine]
+      if (work?.available && work.mateName)
+        lines.push(`Mate · ${work.mateName.replace(/\s+/g, " ").trim()}`)
+      if (command === "/mode") {
+        if (work?.available)
+          lines.push(
+            arg
+              ? "仅对当前会话生效，从下一轮开始。微信授权和操作审批不变。"
+              : modeHelp,
+          )
+        return this.commandReply(
+          record,
+          creds,
+          lines.join("\n"),
+          work?.available ? "completed" : "rejected",
+        )
+      }
+      const project = fullAccess
         ? await this.workspace.project().catch(() => undefined)
         : undefined
-      const current =
-        superAgent && state.boundSessionId
-          ? await this.workspace
-              .current(state.boundSessionId)
-              .catch(() => undefined)
-          : undefined
-      const lines = superAgent
-        ? [
-            `Super Agent · ${active ? "任务进行中" : "空闲"}`,
-            ...(project ? [`项目 · ${project.name}`] : []),
-            ...(current ? [`会话 · ${current.title}`] : []),
-            ...(active?.permissions.size
-              ? [`有 ${active.permissions.size} 项操作等你确认。`]
-              : []),
-            ...(active ? ["可直接补充要求，或发送 /cancel 取消任务。"] : []),
-          ]
-        : [
-            `Mode: ${state.capabilityMode}`,
-            `Session: ${state.boundSessionId ?? "(not created yet)"}`,
-            `Task: ${active ? `running (${active.turnId})` : "idle"}`,
-          ]
-      this.store.updateInbox(record.dedupKey, { status: "completed" })
-      this.enqueueFinalReply(record, creds.ownerUserId, lines.join("\n"))
-      this.scheduleOutboxDrain(creds)
-      if (active && superAgent) {
+      if (project) lines.push(`项目 · ${project.name}`)
+      if (!id) lines.push("会话 · 尚未创建")
+      else if (fullAccess) lines.push(`会话 · ${current?.title ?? "不可用"}`)
+      else lines.push("会话 · 已建立")
+      lines.push(active ? "任务进行中" : "当前空闲")
+      if (active && fullAccess) {
+        if (active.permissions.size)
+          lines.push(`有 ${active.permissions.size} 项操作等你确认。`)
+        lines.push("可直接补充要求，或发送 /cancel 取消任务。")
+      }
+      this.commandReply(record, creds, lines.join("\n"))
+      if (active && fullAccess) {
         for (const permission of active.permissions.values()) {
           this.relayPermission(active, permission, creds)
         }
@@ -2005,7 +2055,7 @@ export class WeixinService {
         this.enqueueFinalReply(
           record,
           creds.ownerUserId,
-          superAgent
+          fullAccess
             ? "当前没有正在运行的微信任务。"
             : "No WeChat task is currently running.",
         )
@@ -2030,7 +2080,7 @@ export class WeixinService {
         record,
         creds.ownerUserId,
         cancelled
-          ? superAgent
+          ? fullAccess
             ? "已请求取消当前任务。"
             : "Cancellation requested for the current WeChat task."
           : "未能确认任务已取消，请检查任务状态。",
@@ -2045,14 +2095,14 @@ export class WeixinService {
         this.enqueueFinalReply(
           record,
           creds.ownerUserId,
-          superAgent
+          fullAccess
             ? "当前任务还在运行，请等待任务结束或发送 /cancel。"
             : "Wait for the current task to finish or send /cancel before starting a new session.",
         )
         this.scheduleOutboxDrain(creds)
         return
       }
-      if (superAgent) {
+      if (fullAccess) {
         // Delay the choice until we have the actual input and attachments.
         this.store.updateSettings({ boundSessionId: null })
         this.emitChanged()
@@ -2076,7 +2126,7 @@ export class WeixinService {
     this.enqueueFinalReply(
       record,
       creds.ownerUserId,
-      superAgent
+      fullAccess
         ? "未识别的命令。发送「菜单」查看可用操作。"
         : `Unknown command: ${command}. Send /help for available commands.`,
     )

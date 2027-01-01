@@ -28,6 +28,7 @@ import {
 import { listCatalogModels } from "../../src/runtime/models/model-catalog.ts"
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
+import { createThreadCollaboration } from "../../src/runtime/thread-collaboration.ts"
 import codexRelease from "../../src/runtime/providers/codex-client-version.json" with {
   type: "json",
 }
@@ -1286,6 +1287,13 @@ describe("application composition", () => {
           const target = JSON.parse(receipts[0] ?? "")
           expect(target).toMatchObject({ accepted: true, delivery: "started" })
           await waitForThreadIdle(app, target.threadId)
+          expectError(
+            await app.handlers.mateMode({
+              sessionId: target.threadId,
+              mode: "super_agent",
+            }),
+            ApiErrorCode.Conflict,
+          )
           expect(nested).toEqual([expect.stringContaining("invalid_source")])
           if (attempt === 2)
             expect(JSON.parse(receipts[1] ?? "")).toEqual({
@@ -1554,6 +1562,13 @@ describe("application composition", () => {
         )
         const childTools = childRequest?.tools.map(({ name }) => name)
         expect(childTools).toContain("spawn_agent")
+        expectError(
+          await application.handlers.mateMode({
+            sessionId: childThreadId,
+            mode: "super_agent",
+          }),
+          ApiErrorCode.Conflict,
+        )
         for (const tool of [
           "request_user_input_async",
           "configure_model_sources",
@@ -2268,6 +2283,133 @@ describe("application composition", () => {
         expect(listed.mates[0]?.id).toBe(firstMateId)
       } finally {
         await second.close()
+      }
+    })
+  })
+
+  it("keeps an explicit Mate mode and its owner across restart, applying it only to foreground turns", async () => {
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const options = testApplicationOptions({ rootDir, workspace })
+      const first = await createYakitoriApplication(options)
+      const server = first.createHttpServer()
+      const owner = first.activeMate
+      let sessionId: string
+      let activeMateId: string
+      try {
+        const url = await listen(server)
+        const created = await first.handlers.createSession({
+          metadata: { mateMode: "super_agent" },
+        })
+        expectOk(created)
+        sessionId = created.value.session.id
+        expect(
+          await rpcRequest(url, "session/mateMode", { sessionId }),
+        ).toEqual({
+          available: true,
+          mode: "normal",
+          mateName: owner.name,
+        })
+        await expect(
+          rpcRequest(url, "session/mateMode", { sessionId, mode: "admin" }),
+        ).rejects.toThrow("mode")
+        expect(await first.threadStore.listThreadIds()).toEqual([])
+        await rpcRequest(url, "session/mateMode", {
+          sessionId,
+          mode: "super_agent",
+        })
+        const { mate } = await first.mateKernel.createMate({
+          name: "Another Mate",
+          role: "Builder",
+          instructions: "Unrelated instructions",
+        })
+        activeMateId = mate.id
+        const mismatch = await first.threadManager.createThread({
+          mateId: owner.mateId,
+          mateRevisionId: mate.currentRevision.id,
+        })
+        const unowned = await first.threadManager.createThread()
+        expect(
+          await first.handlers.mateMode({ sessionId: unowned.id }),
+        ).toMatchObject({ value: { available: false, mode: "normal" } })
+        expectError(
+          await first.handlers.mateMode({
+            sessionId: mismatch.id,
+            mode: "super_agent",
+          }),
+          ApiErrorCode.Conflict,
+        )
+      } finally {
+        await closeServer(server)
+        await first.close()
+      }
+
+      const finish = deferred<void>()
+      const faux = createFauxProvider([
+        { assertRequest: () => finish.promise },
+        {},
+        {},
+      ])
+      const app = await createYakitoriApplication({
+        ...options,
+        activeMateId,
+        stream: faux.stream,
+      })
+      try {
+        const restored = await app.handlers.mateMode({ sessionId })
+        expectOk(restored)
+        expect(restored.value).toEqual({
+          available: true,
+          mode: "super_agent",
+          mateName: owner.name,
+        })
+        const other = await app.handlers.createSession()
+        expectOk(other)
+        const sender = other.value.session.id
+        expect(
+          await app.handlers.mateMode({ sessionId: sender }),
+        ).toMatchObject({
+          value: { mode: "normal", mateName: "Another Mate" },
+        })
+        const ask = (requestId: string) =>
+          app.handlers.admitInput({
+            sessionId,
+            requestId,
+            content: inputFixture([{ type: "text", text: "review" }]),
+          })
+        expectOk(await ask("foreground"))
+        await vi.waitFor(() => expect(faux.requests).toHaveLength(1))
+        expectError(
+          await app.handlers.mateMode({ sessionId, mode: "normal" }),
+          ApiErrorCode.Conflict,
+        )
+        finish.resolve()
+        await waitForThreadIdle(app, sessionId)
+        await createThreadCollaboration({
+          navigation: app.sidebar,
+          store: app.threadStore,
+          getThreadManager: () => app.threadManager,
+        })
+          .bind(sender)
+          .send({ threadId: sessionId, requestId: "task", message: "check" })
+        await waitForThreadIdle(app, sessionId)
+        expectOk(await app.handlers.mateMode({ sessionId, mode: "normal" }))
+        expectOk(await ask("ordinary"))
+        await waitForThreadIdle(app, sessionId)
+        const systems = faux.requests.map(({ system }) => system)
+        expect(
+          systems.map((system) =>
+            system.some(({ id }) => id === "mate-super-agent"),
+          ),
+        ).toEqual([true, false, false])
+        for (const system of systems) {
+          expect(system.find(({ id }) => id === "mate-profile")).toMatchObject({
+            revision: owner.mateRevisionId,
+            text: expect.stringContaining(owner.mateId),
+          })
+        }
+      } finally {
+        finish.resolve()
+        await app.close()
       }
     })
   })

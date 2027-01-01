@@ -149,6 +149,7 @@ export function createFakeHandlers(
     forkSide: async () => okResult({ sessionId: "session_1" }),
     listSideChats: async () => okResult({ sideChats: [] }),
     promoteSession: async () => okResult({ sessionId: "session_1" }),
+    mateMode: async () => okResult({ available: false, mode: "normal" }),
     resumeTurn: async () =>
       okResult({ requestId: "request_resume", turnId: "turn_resume" }),
     readSidebar: async () => okResult({ sections: [], entries: {} }),

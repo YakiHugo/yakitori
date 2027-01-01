@@ -71,6 +71,7 @@ import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
 import type { AppSessionEventEnvelope, TurnCompletion } from "./events.ts"
 import type { ThreadGoal } from "./goal.ts"
 import type { QueuedInput } from "./input-queue.ts"
+import type { MateModeState, MateWorkMode } from "./mate-mode.ts"
 import type {
   ModelRoutePreview,
   ModelRoutePreviewRequest,
@@ -354,6 +355,7 @@ export type RpcMethodParams = Readonly<
       "session/create": ApiCreateSessionRequest
       "session/read": ApiReadSessionRequest
       "session/summary": ApiReadSessionRequest
+      "session/mateMode": Readonly<{ sessionId: string; mode?: MateWorkMode }>
       "session/skills": Readonly<{ sessionId?: string; projectId?: string }>
       "session/skill/read": Readonly<{
         sessionId?: string
@@ -460,6 +462,7 @@ export type RpcMethodResponses = Readonly<
       "session/create": ApiCreateSessionResponse
       "session/read": ApiReadSessionResponse
       "session/summary": ApiSessionSummary
+      "session/mateMode": MateModeState
       "session/skills": ApiListSkillsResponse
       "session/skill/read": WorkspaceReadResponse
       "session/sideAnchor": SideChatAnchor

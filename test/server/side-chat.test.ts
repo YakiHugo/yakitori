@@ -39,6 +39,9 @@ it("reopens a side chat after restart and preserves inherited attachments after 
   let app = await createYakitoriApplication(options)
   try {
     const parent = value(await app.handlers.createSession()).session.id
+    value(
+      await app.handlers.mateMode({ sessionId: parent, mode: "super_agent" }),
+    )
     const pdf = pdfFixture(["Frozen parent document"])
     const [document] = await app.rolloutAssets.importAttachmentBytes(
       parent,
@@ -82,6 +85,9 @@ it("reopens a side chat after restart and preserves inherited attachments after 
     ).toMatchObject({ inputs: 0, turns: 0 })
     expect(
       await app.goals.set({ sessionId, objective: "start a goal" }),
+    ).toMatchObject({ ok: false, error: { code: "conflict" } })
+    expect(
+      await app.handlers.mateMode({ sessionId, mode: "super_agent" }),
     ).toMatchObject({ ok: false, error: { code: "conflict" } })
     value(
       await app.handlers.admitInput({
@@ -130,6 +136,10 @@ it("reopens a side chat after restart and preserves inherited attachments after 
       }),
     ).toMatchObject({ ok: false })
     value(await app.handlers.promoteSession({ sessionId }))
+    expect(value(await app.handlers.mateMode({ sessionId }))).toMatchObject({
+      available: true,
+      mode: "normal",
+    })
     expect((await findAnswers()).map((hit) => hit.turnId)).toEqual([
       "parent",
       "question",

@@ -24,6 +24,7 @@ export const PersistContext = {
   Standard: "standard",
   TurnStart: "turn_start",
   GoalSet: "goal_set",
+  MateModeSet: "mate_mode_set",
 } as const
 
 export type PersistContext =
