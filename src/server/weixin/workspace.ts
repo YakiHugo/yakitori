@@ -95,13 +95,16 @@ export class WeixinWorkspace {
     return policy?.allowDelegation ? candidates(policy, projectId) : []
   }
 
-  async validate(policy: WeixinPolicy) {
+  async setPolicy(policy: WeixinPolicy, boundId: string | undefined) {
+    const { projectId: currentProjectId } = this.store.workspace()
+    let selected: Project | undefined
     for (const { projectId } of policy.projects) {
       const project = await this.options.projectStore.readProject(projectId)
       if (!project?.roots.length)
         throw new ConfigurationError(
           "Choose an existing project with a working directory.",
         )
+      if (!selected || projectId === currentProjectId) selected = project
     }
     const engines = this.options.engines.engines()
     for (const target of [
@@ -115,6 +118,13 @@ export class WeixinWorkspace {
       )
         throw new ConfigurationError("Unknown WeChat engine.")
     }
+    const retainedId =
+      boundId &&
+      selected?.id === currentProjectId &&
+      (await this.eligibleSession(boundId, policy, selected))
+        ? boundId
+        : undefined
+    this.store.setPolicy(policy, selected?.id, retainedId)
   }
 
   async project() {
@@ -154,6 +164,7 @@ export class WeixinWorkspace {
 
   private async conversations() {
     const project = await this.project()
+    const { policy } = this.store.workspace()
     const items: { id: string; name: string; updatedAt: Date }[] = []
     let cursor: string | undefined
     do {
@@ -168,7 +179,7 @@ export class WeixinWorkspace {
       for (const session of result.value.sessions) {
         if (session.placement === "side" || session.archived) continue
         const engineId = "engineId" in session ? session.engineId : "yakitori"
-        if (!this.allowed(session.id, engineId, project?.id)) continue
+        if (!this.allowed(session.id, engineId, project?.id, policy)) continue
         if (project && !(await contains(project, session.workingDirectory)))
           continue
         items.push({
@@ -215,8 +226,12 @@ export class WeixinWorkspace {
     return `已回到「${item.name}」。`
   }
 
-  private allowed(id: string, engineId: string, projectId?: string) {
-    const { policy } = this.store.workspace()
+  private allowed(
+    id: string,
+    engineId: string,
+    projectId: string | undefined,
+    policy: WeixinPolicy | undefined,
+  ) {
     const own = this.store.sessionTarget(id, projectId)
     if (own && own.engineId !== engineId) return false
     if (
@@ -240,6 +255,17 @@ export class WeixinWorkspace {
 
   async current(id: string) {
     const project = await this.project()
+    const { policy } = this.store.workspace()
+    const session = await this.eligibleSession(id, policy, project)
+    if (!session) throw new ConfigurationError("WeChat session unavailable.")
+    return session
+  }
+
+  private async eligibleSession(
+    id: string,
+    policy: WeixinPolicy | undefined,
+    project: Project | undefined,
+  ) {
     const external = this.options.engines.sessionSummary(id)
     const metadata = external
       ? undefined
@@ -247,19 +273,30 @@ export class WeixinWorkspace {
     const sidebar = await this.options.handlers.readSidebar()
     const entry = sidebar.ok ? sidebar.value.entries[id] : undefined
     const cwd = external?.cwd ?? metadata?.workingDirectory
+    const engineId = external?.engineId ?? "yakitori"
+    // The first policy save may precede the first message after an upgrade.
+    // Only the pairing's current dedicated session belongs to it, never the
+    // entire historical fence table.
+    if (
+      metadata &&
+      !this.store.workspace().policy &&
+      this.store.readState().boundSessionId === id &&
+      this.store.readBoundSessionCapabilityMode(id) === "super_agent"
+    )
+      this.store.rememberSession(id, undefined, native)
     if (
       !sidebar.ok ||
       entry?.archived ||
       external?.archivePending ||
       (!external && !metadata) ||
       (external ?? metadata)?.placement === "side" ||
-      !this.allowed(id, external?.engineId ?? "yakitori", project?.id) ||
+      !this.allowed(id, engineId, project?.id, policy) ||
       (project &&
         (!(await contains(project, cwd)) ||
           ((external?.projectId ?? metadata?.projectId) &&
             (external?.projectId ?? metadata?.projectId) !== project.id)))
     ) {
-      throw new ConfigurationError("WeChat session unavailable.")
+      return undefined
     }
     return {
       external,

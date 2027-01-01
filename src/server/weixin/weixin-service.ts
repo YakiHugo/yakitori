@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { answerText, type StoredThread } from "../../core/index.ts"
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
 import { createUserInput, type InputContent } from "../../core/user-input.ts"
@@ -548,15 +549,19 @@ export class WeixinService {
         throw new ConfigurationError(
           "Enable Super Agent before saving its settings.",
         )
-      if (this.activeTurn)
-        throw new ConfigurationError(
-          "Wait for the current WeChat task to finish before changing its settings.",
+      if (!isDeepStrictEqual(patch.policy, this.store.workspace().policy)) {
+        if (this.activeTurn)
+          throw new ConfigurationError(
+            "Wait for the current WeChat task to finish before changing its settings.",
+          )
+        await this.workspace.setPolicy(
+          patch.policy,
+          capabilityChanged ? undefined : previous.boundSessionId,
         )
-      await this.workspace.validate(patch.policy)
+      }
     }
     if (capabilityChanged || patch.enabled === false) this.revokeAutomation()
-    if (patch.policy) this.store.setPolicy(patch.policy)
-    this.store.updateSettings({
+    const current = this.store.updateSettings({
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
       ...(patch.capabilityMode === undefined
         ? {}
@@ -568,8 +573,9 @@ export class WeixinService {
     })
 
     if (
-      (capabilityChanged || patch.policy || patch.enabled === false) &&
-      previous.boundSessionId !== undefined
+      previous.boundSessionId !== undefined &&
+      (current.boundSessionId !== previous.boundSessionId ||
+        patch.enabled === false)
     ) {
       await this.retireSession(previous.boundSessionId)
     }
@@ -2082,13 +2088,6 @@ export class WeixinService {
     if (persisted.capabilityMode === "super_agent") {
       if (persisted.boundSessionId) {
         const id = persisted.boundSessionId
-        // A pairing created before the workspace selector owns only its
-        // current dedicated session, never the entire historical fence table.
-        if (
-          !this.store.workspace().policy &&
-          this.store.readBoundSessionCapabilityMode(id) === "super_agent"
-        )
-          this.store.rememberSession(id, undefined, { engineId: "yakitori" })
         await this.workspace.current(id)
         return id
       }
