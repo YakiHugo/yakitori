@@ -28,6 +28,7 @@ import {
   useUiOverlayStore,
 } from "../store/renderer-stores.ts"
 import { resolveEffectiveModel } from "../store/session-state.ts"
+import { MateModeOptions } from "./mate-mode-options.tsx"
 import { ProviderLogo } from "./provider-logo.tsx"
 import { Select } from "./ui/select.tsx"
 
@@ -89,6 +90,7 @@ function NativeModelSelector({
 }: NativeModelSelectorProps) {
   const { t } = useTranslation()
   const sessionId = useSessionStore((state) => state.selection.sessionId)
+  const apiBase = useSessionStore((state) => state.apiBase)
   const providers = useProvidersStore((state) => state.providers)
   const defaultProvider = useProvidersStore((state) => state.defaultProvider)
   const defaultModel = useProvidersStore((state) => state.defaultModel)
@@ -164,6 +166,16 @@ function NativeModelSelector({
   const fast = effectiveEntry !== undefined && effective?.speed === "fast"
   const effortMenuAvailable =
     fast || (efforts?.length ?? 0) > 0 || (speeds?.length ?? 0) > 0
+  // Side chats own their model selection. Only the main picker uses the
+  // selected native session, and the server decides whether it has a Mate.
+  const mateOptions =
+    onChange === undefined && sessionId && menu !== undefined ? (
+      <MateModeOptions
+        key={`${apiBase}:${sessionId}`}
+        apiBase={apiBase}
+        sessionId={sessionId}
+      />
+    ) : null
   // An unpinned effort runs at the model's catalog default; show that stop
   // instead of an empty slider.
   const defaultEffort =
@@ -295,18 +307,22 @@ function NativeModelSelector({
           ) : undefined
         }
         settings={
-          effective === undefined ? undefined : efforts !== undefined &&
-            efforts.length > 0 ? (
-            <EffortSlider
-              efforts={efforts}
-              current={currentEffort}
-              fast={fast}
-              onChange={selectEffort}
-            />
-          ) : (
-            <p className="px-2 pt-4 pb-2 text-center text-xs text-muted-foreground">
-              {t("This model has no reasoning effort levels.")}
-            </p>
+          effective === undefined ? undefined : (
+            <>
+              {efforts?.length ? (
+                <EffortSlider
+                  efforts={efforts}
+                  current={currentEffort}
+                  fast={fast}
+                  onChange={selectEffort}
+                />
+              ) : (
+                <p className="px-2 pt-4 pb-2 text-center text-xs text-muted-foreground">
+                  {t("This model has no reasoning effort levels.")}
+                </p>
+              )}
+              {mateOptions}
+            </>
           )
         }
         models={
@@ -372,6 +388,7 @@ function NativeModelSelector({
                   {t("Some accounts need attention")}
                 </button>
               ) : null}
+              {!effortMenuAvailable && mateOptions}
             </>
           )
         }
@@ -764,7 +781,7 @@ function ModelPicker({
               className={
                 keepTriggerLabel
                   ? "max-h-[min(27rem,50vh)] overflow-y-auto p-3.5"
-                  : "p-3.5"
+                  : "max-h-[65vh] overflow-y-auto p-3.5"
               }
             >
               <div className="grid grid-cols-[2.25rem_1fr_2.25rem] items-start">

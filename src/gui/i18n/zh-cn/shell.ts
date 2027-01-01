@@ -415,6 +415,16 @@ export const zhCNShell = {
   "Select effort": "选择推理强度",
   "Select model": "选择模型",
   "Select model and effort": "选择模型和推理强度",
+  "Mate work mode": "Mate 工作模式",
+  Normal: "普通",
+  "Super Agent": "Super Agent",
+  "Super Agent prioritizes delegating longer tasks so you can keep chatting. Tool permissions stay the same.":
+    "Super Agent 优先委派耗时任务，前台可继续对话。工具权限不变。",
+  "Wait for the current turn to finish before switching.":
+    "请等当前轮次结束后再切换。",
+  "Could not load the Mate work mode.": "无法加载 Mate 工作模式。",
+  "Could not confirm the change. Reopen to check the current mode.":
+    "无法确认切换结果，请重新打开菜单查看当前模式。",
   Send: "发送",
   "Send message": "发送消息",
   Sending: "正在发送",

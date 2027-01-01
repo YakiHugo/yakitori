@@ -228,7 +228,7 @@ export function WeixinPolicySettings({
 
   return (
     <section>
-      <h3 className="settings-section-heading">{t("Super Agent")}</h3>
+      <h3 className="settings-section-heading">{t("Full access")}</h3>
       <fieldset className="settings-group weixin-policy" disabled={pending}>
         <div className="settings-row weixin-policy-block">
           <h4>{t("Main agent")}</h4>
