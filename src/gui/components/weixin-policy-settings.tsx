@@ -320,7 +320,7 @@ export function WeixinPolicySettings({
           <p>
             {projects.length
               ? t(
-                  "After saving, WeChat starts in the first project. You can set a main agent per project.",
+                  "When you save, WeChat stays in the current project if it’s still listed. Otherwise, it switches to the first project.",
                 )
               : t("WeChat uses the default workspace until you add a project.")}
           </p>
@@ -402,7 +402,7 @@ export function WeixinPolicySettings({
         <div className="settings-row">
           <p>
             {t(
-              "Saving unlinks the current conversation. Your next message starts a new one.",
+              "WeChat continues the current conversation if the new settings allow it. Otherwise, your next message starts a new one.",
             )}
           </p>
           <div className="weixin-actions">

@@ -452,14 +452,22 @@ export class WeixinStore {
     }
   }
 
-  setPolicy(policy: WeixinPolicy): void {
+  setPolicy(
+    policy: WeixinPolicy,
+    projectId: string | undefined,
+    boundSessionId: string | undefined,
+  ): void {
     this.db.exec("BEGIN IMMEDIATE")
     try {
       this.db
         .prepare("UPDATE weixin_workspace SET policy = ?, project_id = ?")
-        .run(JSON.stringify(policy), policy.projects[0]?.projectId ?? null)
-      this.db.exec(`UPDATE weixin_state SET bound_session_id = NULL;
-        DELETE FROM weixin_recipients;
+        .run(JSON.stringify(policy), projectId ?? null)
+      this.db
+        .prepare("UPDATE weixin_state SET bound_session_id = ? WHERE id = 1")
+        .run(boundSessionId ?? null)
+      // Keeping a conversation must not carry over old delegation grants or
+      // let messages received before the change use newly granted permissions.
+      this.db.exec(`DELETE FROM weixin_recipients;
         INSERT OR REPLACE INTO weixin_policy_change VALUES (1, CAST(unixepoch('subsec') * 1000 AS INTEGER));
         UPDATE weixin_inbox SET status = 'interrupted' WHERE status = 'received';
         COMMIT`)

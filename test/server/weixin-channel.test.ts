@@ -1020,9 +1020,17 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     const prompt = await waitForMessage(approval, /\/allow /)
     const command = prompt.text.match(/\/allow [a-f0-9]+/)?.[0]
     if (!command) throw new Error("Missing external approval command")
+    // A repeated save must not revoke an outstanding approval.
+    await request("weixin/updateSettings", { ...elevation, policy })
     sendText(command)
     await waitForMessage(approval, /opaque:allow\/once/)
 
+    // Changing the default for other projects must keep Site and its history.
+    const historyPolicy = { ...policy, primary: { engineId: "wx-history" } }
+    await request("weixin/updateSettings", {
+      ...elevation,
+      policy: historyPolicy,
+    })
     await restarted.close()
     restarted = await startApp("auto_file_tools")
     const resumed = restarted.rpc.request
@@ -1073,16 +1081,15 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
       externalId,
     )
 
-    // The primary can resume history but explicitly rejects session/new.
-    // Auto may try the next target before any prompt has been submitted.
-    await resumed("weixin/updateSettings", {
+    const expanded = await resumed("weixin/updateSettings", {
       ...elevation,
-      policy: {
-        ...policy,
-        primary: { engineId: "wx-history" },
-        allowDesktopSessions: true,
-      },
+      policy: { ...historyPolicy, allowDesktopSessions: true },
     })
+    expect(expanded.account?.boundSessionId).toBe(externalId)
+
+    // The first project's primary can resume history but rejects session/new.
+    // Auto may try the next target before any prompt has been submitted.
+    await waitForMessage(sendText(`/project ${main.project.name}`), /./)
     await waitForMessage(sendText("Investigate the broken build"))
     expect(observedModels.at(-1)).toBe("gpt-6-sol")
 
@@ -1130,6 +1137,16 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     await waitForCondition(
       () => restarted.app.weixin.readState().account?.status === "connected",
     )
+    const revoked = await last("weixin/updateSettings", {
+      ...elevation,
+      policy: historyPolicy,
+    })
+    expect(revoked.account?.boundSessionId).toBeUndefined()
+    const remaining = await waitForMessage(sendText("/session"), /./)
+    expect(remaining.text).toContain(key)
+    expect(remaining.text).not.toContain("Desktop review")
+    await waitForMessage(sendText(`/project ${main.project.name}`), /./)
+    const nativeIds = new Set<string>()
     for (const allowDelegation of [false, true]) {
       await last("weixin/updateSettings", {
         ...elevation,
@@ -1141,11 +1158,30 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
       })
       nextTool = "create_thread"
       await waitForMessage(sendText("Ask for an independent review"))
+      const id = (await last("weixin/read", {})).account?.boundSessionId
+      if (!id) throw new Error("Missing native WeChat session")
+      nativeIds.add(id)
       const reviews = (await last("engineSession/list", {})).sessions.filter(
         (s) => s.title === "Delegated review",
       )
       expect(reviews).toHaveLength(allowDelegation ? 1 : 0)
     }
+    expect(nativeIds.size).toBe(1)
+
+    // Removing the active project must not forward the next task to it.
+    const siteOnly = await last("weixin/updateSettings", {
+      ...elevation,
+      policy: {
+        ...policy,
+        projects: [{ projectId: project.id, primary: external }],
+      },
+    })
+    expect(siteOnly.account?.boundSessionId).toBeUndefined()
+    await waitForMessage(sendText("structured"), /The ACP fixture is ready/)
+    const siteId = (await last("weixin/read", {})).account?.boundSessionId
+    if (!siteId) throw new Error("Missing replacement WeChat session")
+    const siteSession = await last("engineSession/read", { sessionId: siteId })
+    expect(siteSession.session.projectId).toBe(project.id)
     await last("weixin/disconnect", {})
     const disconnected = new WeixinStore(join(storeDir, "weixin"))
     try {
