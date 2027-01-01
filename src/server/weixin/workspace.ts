@@ -73,10 +73,13 @@ function targetKey(target: WeixinTarget) {
 }
 
 export class WeixinWorkspace {
-  constructor(
-    private readonly store: WeixinStore,
-    private readonly options: WorkspaceOptions,
-  ) {}
+  private readonly store: WeixinStore
+  private readonly options: WorkspaceOptions
+
+  constructor(store: WeixinStore, options: WorkspaceOptions) {
+    this.store = store
+    this.options = options
+  }
 
   accountSettings(boundId?: string) {
     const { policy } = this.store.workspace()
