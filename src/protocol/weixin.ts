@@ -11,6 +11,22 @@ export type WeixinConnectionStatus =
   | "paused"
   | "error"
 
+export type WeixinTarget = Readonly<{
+  engineId: string
+  /** Omitted uses this engine's default. Native ids include the provider. */
+  model?: string
+  reasoningEffort?: string
+}>
+
+export type WeixinPolicy = Readonly<{
+  primary: WeixinTarget
+  /** Additional grants. Their order has no effect on routing. */
+  allowedTargets: readonly WeixinTarget[]
+  projects: readonly Readonly<{ projectId: string; primary?: WeixinTarget }>[]
+  allowDesktopSessions: boolean
+  allowDelegation: boolean
+}>
+
 export type WeixinLoginAttemptState =
   | "starting"
   | "qr_ready"
@@ -37,7 +53,9 @@ export type WeixinAccountState = Readonly<{
   enabled: boolean
   status: WeixinConnectionStatus
   capabilityMode: WeixinCapabilityMode
+  policy?: WeixinPolicy
   boundSessionId?: string
+  boundEngineId?: string
   connectedAt?: string
   lastInboundAt?: string
   lastOutboundAt?: string
@@ -58,6 +76,7 @@ export type WeixinRpcParams = Readonly<{
   "weixin/updateSettings": Readonly<{
     enabled?: boolean
     capabilityMode?: WeixinCapabilityMode
+    policy?: WeixinPolicy
     expectedAccountId?: string
     expectedOwnerUserId?: string
   }>

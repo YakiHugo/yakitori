@@ -751,6 +751,33 @@ describe("external app session persistence", () => {
     }
   })
 
+  it("never sends a guarded prompt into a desktop turn or after its steering target ends", async () => {
+    const { engine, emit, sends } = testEngine()
+    engine.canSteer = () => true
+    const service = createExternalSessionService({ engine, database: ":memory:" })
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      const turnId = "desktop"
+      emit({ type: "turn.status", turnId, status: "running" })
+      const input = { requestId: "channel", text: "Continue" }
+      await expect(
+        service.send(id, input, { expectedTurnId: undefined }),
+      ).resolves.toMatchObject({ status: "rejected", reason: "session_busy" })
+      const dispatch = engine.send
+      engine.send = async (binding, prompt, beforeDispatch) => {
+        emit({ type: "turn.status", turnId, status: "completed" })
+        return beforeDispatch?.() ?? dispatch(binding, prompt)
+      }
+      await expect(
+        service.send(id, input, { expectedTurnId: turnId }),
+      ).resolves.toMatchObject({ status: "rejected", reason: "session_busy" })
+      expect(service.summary(id).activity?.status).toBe("idle")
+      expect(sends).toEqual([])
+    } finally {
+      await service.close()
+    }
+  })
+
   it("publishes and replays only queue edits after an older snapshot, including a restart pause", async () => {
     const database = await databasePath()
     const external = testEngine()

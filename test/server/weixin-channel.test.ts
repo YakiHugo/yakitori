@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { expect, it } from "vitest"
 import { encodeQrMatrix } from "../../src/gui/lib/qr-encoder.ts"
 import type { StreamFn } from "../../src/runtime/index.ts"
@@ -27,6 +27,7 @@ import {
   WeixinMessageType,
 } from "../../src/server/weixin/ilink-client.ts"
 import { WeixinStore } from "../../src/server/weixin/weixin-store.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
 import { createRpcTestClient } from "../support/rpc-test-client.ts"
 import { waitForValue } from "../support/wait-for-value.ts"
@@ -106,6 +107,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
   await mkdir(workspace)
 
   const observedToolNames: string[][] = []
+  const observedModels: string[] = []
   const steerText = "List only the tabs"
   const sampling = Promise.withResolvers<void>()
   const releaseSample = Promise.withResolvers<void>()
@@ -114,10 +116,11 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
   let sawImage = false
   let tabListSessionId: string | undefined
   let streamCallCount = 0
-  let nextTool: "exec_command" | "browser_inspect" | undefined
+  let nextTool: "exec_command" | "browser_inspect" | "create_thread" | undefined
   let proposalHour: number | undefined
   const mockStream: StreamFn = async function* (request) {
     streamCallCount += 1
+    observedModels.push(request.target.model)
     observedToolNames.push((request.tools ?? []).map((t) => t.name))
     if (proposalHour !== undefined) {
       const hour = proposalHour
@@ -183,9 +186,17 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
               id: `${name}_${streamCallCount}`,
               name,
               input:
-                name === "browser_inspect"
-                  ? { action: "tabs" }
-                  : { cmd: "printf ran >> weixin-command.txt" },
+                name === "create_thread"
+                  ? {
+                      engine: "wx-fixture",
+                      model: "fixture-model",
+                      title: "Delegated review",
+                      message: "Review this change",
+                      request_id: `review-${streamCallCount}`,
+                    }
+                  : name === "browser_inspect"
+                    ? { action: "tabs" }
+                    : { cmd: "printf ran >> weixin-command.txt" },
             },
           ],
         },
@@ -394,6 +405,20 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
       provider: "openai",
       model: "gpt-6-sol",
       stream: mockStream,
+      acpEngines: [
+        {
+          id: "wx-fixture",
+          label: "WeChat fixture",
+          command: process.execPath,
+          args: [resolve("test/fixtures/acp/agent.mjs"), "agy-permissions"],
+        },
+        {
+          id: "wx-history",
+          label: "History only",
+          command: process.execPath,
+          args: [resolve("test/fixtures/acp/agent.mjs"), "history"],
+        },
+      ],
       desktopBrowser: {
         async request(input, owner) {
           if (input.action === "list") tabListSessionId = owner.sessionId
@@ -540,7 +565,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
       "read_file",
     ])
 
-    // 4. Slash commands (/status and /new) work without invoking the model.
+    // 4. Slash commands must work without invoking the model.
     const callsBeforeCommands = streamCallCount
     nextUpdateBatches.push({
       buf: "cursor-3",
@@ -557,10 +582,18 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
             },
           ],
         },
+        {
+          message_id: "hidden-menu",
+          from_user_id: "owner_001@im.wechat",
+          message_type: WeixinMessageType.USER,
+          context_token: "ctx-menu",
+          item_list: [{ type: 1, text_item: { text: "/help" } }],
+        },
       ],
     })
-    await waitForCondition(() => sentMessages.length >= 3)
+    await waitForCondition(() => sentMessages.length >= 4)
     expect(sentMessages[2]?.text).toContain("Mode: read_only")
+    expect(sentMessages[3]?.text).not.toMatch(/\/model|gpt-6/)
     expect(streamCallCount).toBe(callsBeforeCommands)
 
     // 5. Stale token (-14) pauses the channel.
@@ -593,7 +626,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
   store.close()
 
   const callsBeforeRestart = streamCallCount
-  const restarted = await startApp("auto_file_tools")
+  let restarted = await startApp("auto_file_tools")
   try {
     await waitForCondition(
       () => restarted.app.weixin.readState().account?.status === "connected",
@@ -681,8 +714,15 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
 
     // A message held by the transport before the grant must not inherit it.
     await waitForMessage(sendText("old task", account.ownerUserId, 1), /未执行/)
-    await waitForMessage(sendText("菜单"), /\/send/)
+    const menu = await waitForMessage(sendText("菜单"), /\/send/)
+    expect(menu.text).not.toMatch(/\/model|\/engine|gpt-6|wx-fixture|额度/)
     await waitForMessage(sendText("/"), /\/status/)
+    // The preference changed after startup. Both native admission paths must
+    // use it instead of the stale model supplied at startup.
+    const preferred = { provider: "openai", model: "gpt-6.1-sol" }
+    await request("userPreference/write", preferred)
+    const unavailable = await waitForMessage(sendText("/model"), /./)
+    expect(unavailable.text).not.toMatch(/openai|gpt-6|wx-fixture/)
     expect(streamCallCount).toBe(callsBeforeRestart)
 
     // 8. A second phone message steers the running turn and gets an acknowledgement.
@@ -700,6 +740,12 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     const finalReply = await waitForMessage(original)
     const sessionId = (await request("weixin/read", {})).account?.boundSessionId
     if (!sessionId) throw new Error("Missing Super Agent session")
+    expect(
+      (await request("session/read", { sessionId })).session.currentModel,
+    ).toMatchObject(preferred)
+    expect((await request("provider/list", {})).userPreference).toEqual(
+      preferred,
+    )
     expect(sawSteer).toBe(true)
     expect(tabListSessionId).toBe(sessionId)
     const activity = sentMessages.filter((m) => m.contextToken === original)
@@ -834,6 +880,7 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     // round-tripped PDF must stay readable once the temporary draft is gone.
     if (!file.item) throw new Error("Missing uploaded PDF")
     await waitForMessage(sendItems([file.item]))
+    expect(observedModels.at(-1)).toBe(preferred.model)
     const readOnlySession = (await request("weixin/read", {})).account
       ?.boundSessionId
     if (!readOnlySession) throw new Error("Missing read-only session")
@@ -904,9 +951,242 @@ it("handles QR+PIN login, dedup, commands and restart recovery, and gates Super 
     expect(observedToolNames.at(-1)).toEqual([])
     await request("weixin/updateSettings", elevation)
     expect((await request("automation/list", {})).plans[0]?.enabled).toBe(false)
-    await request("weixin/disconnect", {})
+
+    // A project-specific external agent owns the conversation. The project
+    // grant alone must not expose existing desktop sessions in that project.
+    const site = join(root, "site")
+    await mkdir(site)
+    const main = await request("project/create", { roots: [workspace] })
+    const { project } = await request("project/create", {
+      name: "Site",
+      roots: [site],
+    })
+    const { session: desktop } = await request("session/create", {
+      projectId: project.id,
+      workingDirectory: site,
+      title: "Private desktop work",
+    })
+    await request("session/input", {
+      sessionId: desktop.id,
+      requestId: "prior-desktop-task",
+      content: inputFixture([{ type: "text", text: "Inspect site" }]),
+      modelSelection: preferred,
+    })
+    await expect
+      .poll(
+        () =>
+          restarted.app.threadManager.getThread(desktop.id)?.snapshot()
+            .activeTurnId,
+      )
+      .toBeUndefined()
+    const external = { engineId: "wx-fixture", model: "fixture-model" }
+    const policy = {
+      primary: { engineId: "yakitori" },
+      allowedTargets: [
+        external,
+        { engineId: "yakitori", model: "openai/gpt-6-sol" },
+      ],
+      projects: [
+        { projectId: main.project.id },
+        { projectId: project.id, primary: external },
+      ],
+      allowDesktopSessions: false,
+      allowDelegation: false,
+    }
+    await expect(
+      request("weixin/updateSettings", {
+        expectedAccountId: account.accountId,
+        expectedOwnerUserId: "stranger@im.wechat",
+        policy,
+      }),
+    ).rejects.toThrow()
+    await request("weixin/updateSettings", { ...elevation, policy })
+    await waitForMessage(sendText("/project Site"), /Site/)
+    const beforeExternal = streamCallCount
+    await waitForMessage(sendText("structured"), /The ACP fixture is ready/)
+    const externalId = (await request("weixin/read", {})).account
+      ?.boundSessionId
+    if (!externalId) throw new Error("Missing external WeChat session")
+    expect(
+      (await request("engineSession/read", { sessionId: externalId })).session,
+    ).toMatchObject({
+      projectId: project.id,
+      engineId: external.engineId,
+      selectedModel: external.model,
+    })
+
+    // A reusable approval is also offered. Only allow_once can leave WeChat.
+    const approval = sendText("permission")
+    const prompt = await waitForMessage(approval, /\/allow /)
+    const command = prompt.text.match(/\/allow [a-f0-9]+/)?.[0]
+    if (!command) throw new Error("Missing external approval command")
+    // A repeated save must not revoke an outstanding approval.
+    await request("weixin/updateSettings", { ...elevation, policy })
+    sendText(command)
+    await waitForMessage(approval, /opaque:allow\/once/)
+
+    // Changing the default for other projects must keep Site and its history.
+    const historyPolicy = { ...policy, primary: { engineId: "wx-history" } }
+    await request("weixin/updateSettings", {
+      ...elevation,
+      policy: historyPolicy,
+    })
+    await restarted.close()
+    restarted = await startApp("auto_file_tools")
+    const resumed = restarted.rpc.request
+    await waitForCondition(
+      () => restarted.app.weixin.readState().account?.status === "connected",
+    )
+    // The fixture only answers this if ACP resumed its original conversation.
+    await waitForMessage(
+      sendText("continue history"),
+      /Continued original history/,
+    )
+    expect((await resumed("weixin/read", {})).account?.boundSessionId).toBe(
+      externalId,
+    )
+    const status = await waitForMessage(sendText("/status"), /./)
+    expect(status.text).not.toMatch(/fixture-model|wx-fixture|gpt-6|额度/)
+    const sessions = await waitForMessage(sendText("/session"), /./)
+    expect(sessions.text).not.toContain("Private desktop work")
+    const key = sessions.text.match(/\b[a-f0-9]{8}\b/)?.[0]
+    if (!key) throw new Error("Missing WeChat conversation key")
+
+    const stopped = sendText("cancel-permission")
+    await waitForMessage(stopped, /\/allow /)
+    await waitForMessage(sendText("/cancel"), /已请求取消/)
+    await waitForMessage(stopped, /已中断/)
+
+    // Only a fresh conversation may skip ACP for self-contained text, even
+    // though the external engine appears first in the grants.
+    const simple = "翻译：hello"
+    await waitForMessage(sendText(simple), /./)
+    const snapshot = await resumed("engineSession/read", {
+      sessionId: externalId,
+    })
+    expect(snapshot.requests.at(-1)).toMatchObject({
+      status: "terminal",
+      input: { text: simple },
+    })
+    expect(streamCallCount).toBe(beforeExternal)
+    await waitForMessage(sendText("/new"), /./)
+    await waitForMessage(sendText(simple))
+    expect(observedModels.at(-1)).toBe("gpt-6-sol")
+    expect((await resumed("weixin/read", {})).account?.boundSessionId).not.toBe(
+      externalId,
+    )
+    // The key still selects the original external conversation after reorder.
+    await waitForMessage(sendText(`/session ${key}`), /./)
+    expect((await resumed("weixin/read", {})).account?.boundSessionId).toBe(
+      externalId,
+    )
+
+    const expanded = await resumed("weixin/updateSettings", {
+      ...elevation,
+      policy: { ...historyPolicy, allowDesktopSessions: true },
+    })
+    expect(expanded.account?.boundSessionId).toBe(externalId)
+
+    // The first project's primary can resume history but rejects session/new.
+    // Auto may try the next target before any prompt has been submitted.
+    await waitForMessage(sendText(`/project ${main.project.name}`), /./)
+    await waitForMessage(sendText("Investigate the broken build"))
+    expect(observedModels.at(-1)).toBe("gpt-6-sol")
+
+    // Opting in grants access to the original conversations. Their ownership
+    // and model choices must survive switching to them from the phone.
+    const { session: remote } = await resumed("engineSession/create", {
+      projectId: project.id,
+      engineId: external.engineId,
+      title: "Desktop review",
+    })
+    await waitForMessage(sendText("/project Site"), /Private desktop work/)
+    await waitForMessage(sendText("继续「Private desktop work」"))
+    const continued = await resumed("session/read", { sessionId: desktop.id })
+    expect(continued.session.counts.turns).toBe(2)
+    expect(continued.session.currentModel).toMatchObject(preferred)
+    expect(
+      restarted.app.weixin.resolveSessionCapabilityPolicy(desktop.id),
+    ).toBeUndefined()
+    await waitForMessage(sendText("/session Desktop review"), /./)
+    await waitForMessage(sendText("structured"), /The ACP fixture is ready/)
+    const review = await resumed("engineSession/read", { sessionId: remote.id })
+    expect(review.requests.at(-1)?.input.text).toBe("structured")
+    expect(
+      restarted.app.weixin.resolveSessionCapabilityPolicy(remote.id),
+    ).toBeUndefined()
+    await resumed("engineSession/create", {
+      projectId: project.id,
+      engineId: external.engineId,
+      title: "Private desktop work",
+    })
+    const ambiguous = await waitForMessage(
+      sendText("继续「Private desktop work」"),
+      /./,
+    )
+    expect(ambiguous.text).toContain("未找到唯一")
+    expect((await resumed("weixin/read", {})).account?.boundSessionId).toBe(
+      remote.id,
+    )
+
+    // Even an automatically approved native call cannot delegate unless the
+    // desktop owner opted in and allowed the specific recipient engine.
+    await restarted.close()
+    restarted = await startApp("always_approve")
+    const last = restarted.rpc.request
+    await waitForCondition(
+      () => restarted.app.weixin.readState().account?.status === "connected",
+    )
+    const revoked = await last("weixin/updateSettings", {
+      ...elevation,
+      policy: historyPolicy,
+    })
+    expect(revoked.account?.boundSessionId).toBeUndefined()
+    const remaining = await waitForMessage(sendText("/session"), /./)
+    expect(remaining.text).toContain(key)
+    expect(remaining.text).not.toContain("Desktop review")
+    await waitForMessage(sendText(`/project ${main.project.name}`), /./)
+    const nativeIds = new Set<string>()
+    for (const allowDelegation of [false, true]) {
+      await last("weixin/updateSettings", {
+        ...elevation,
+        policy: {
+          ...policy,
+          allowedTargets: [external],
+          allowDelegation,
+        },
+      })
+      nextTool = "create_thread"
+      await waitForMessage(sendText("Ask for an independent review"))
+      const id = (await last("weixin/read", {})).account?.boundSessionId
+      if (!id) throw new Error("Missing native WeChat session")
+      nativeIds.add(id)
+      const reviews = (await last("engineSession/list", {})).sessions.filter(
+        (s) => s.title === "Delegated review",
+      )
+      expect(reviews).toHaveLength(allowDelegation ? 1 : 0)
+    }
+    expect(nativeIds.size).toBe(1)
+
+    // Removing the active project must not forward the next task to it.
+    const siteOnly = await last("weixin/updateSettings", {
+      ...elevation,
+      policy: {
+        ...policy,
+        projects: [{ projectId: project.id, primary: external }],
+      },
+    })
+    expect(siteOnly.account?.boundSessionId).toBeUndefined()
+    await waitForMessage(sendText("structured"), /The ACP fixture is ready/)
+    const siteId = (await last("weixin/read", {})).account?.boundSessionId
+    if (!siteId) throw new Error("Missing replacement WeChat session")
+    const siteSession = await last("engineSession/read", { sessionId: siteId })
+    expect(siteSession.session.projectId).toBe(project.id)
+    await last("weixin/disconnect", {})
     const disconnected = new WeixinStore(join(storeDir, "weixin"))
     try {
+      expect(disconnected.workspace().policy).toBeUndefined()
+      expect(disconnected.sessionTarget(externalId, project.id)).toBeUndefined()
       expect(disconnected.readState()).toMatchObject({
         capabilityMode: "chat_only",
         boundSessionId: undefined,

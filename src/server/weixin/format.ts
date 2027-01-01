@@ -1,15 +1,16 @@
 import type { RuntimePermissionRequest } from "../../protocol/permissions.ts"
+import type { ExternalPermission } from "./external-turn.ts"
 import {
-  WeixinMessageItemType,
   type WeixinMessage,
   type WeixinMessageItem,
+  WeixinMessageItemType,
 } from "./ilink-client.ts"
 
 export const WEIXIN_TEXT_CHUNK_LIMIT = 4000
 
 export function weixinPermissionPrompt(
   code: string,
-  request: RuntimePermissionRequest,
+  request: RuntimePermissionRequest | ExternalPermission,
 ): Readonly<{ text: string; canApprove: boolean }> {
   const details = [
     `Super Agent 需要确认 · ${request.action}`,
@@ -19,13 +20,19 @@ export function weixinPermissionPrompt(
   ]
     .filter(Boolean)
     .join("\n")
-  const text = `${details}\n\n仅本次允许 /allow ${code}\n拒绝 /deny ${code}`
+  const external = "external" in request ? request : undefined
+  const deny = !external || external.denyOptionId ? `\n拒绝 /deny ${code}` : ""
+  const text = `${details}\n\n仅本次允许 /allow ${code}${deny}`
   // Never ask someone to approve a truncated command or relay a likely secret.
   const sensitive =
     /(?:bearer\s+\S+|(?:password|token|api[_-]?key|secret)["']?\s*[:=]|-----BEGIN .*PRIVATE KEY|(?:sk-|gh[pousr]_)[\w-]{16,})/i
-  if (text.length > WEIXIN_TEXT_CHUNK_LIMIT || sensitive.test(details)) {
+  if (
+    (external && !external.allowOptionId) ||
+    text.length > WEIXIN_TEXT_CHUNK_LIMIT ||
+    sensitive.test(details)
+  ) {
     return {
-      text: `请在桌面端查看并确认 ${request.action}，或回复 /deny ${code} 拒绝。`,
+      text: `请在桌面端查看并确认 ${request.action}。${deny}`,
       canApprove: false,
     }
   }
@@ -50,6 +57,13 @@ export function weixinCommand(text: string): string | undefined {
     return "/status"
   if (/^(?:\/stop|停止任务|取消任务)$/i.test(text)) return "/cancel"
   if (/^(?:新会话|新建会话|新开会话)$/.test(text)) return "/new"
+  if (/^(?:项目|项目列表|查看项目)$/.test(text)) return "/project"
+  if (/^(?:会话|会话列表|查看会话)$/.test(text)) return "/session"
+  if (/^继续(?:昨天的任务|「[^」\n]+」)[。！!？?]?$/.test(text))
+    return "/resume"
+  if (/^切换项目\s/.test(text)) return text.replace(/^切换项目/, "/project")
+  if (/^(?:切换会话|继续会话)\s/.test(text))
+    return text.replace(/^(?:切换会话|继续会话)/, "/session")
   if (/^发送文件(?:\s|$)/.test(text)) return text.replace(/^发送文件/, "/send")
   return /^\/[\w-]+(?:\s|$)/.test(text) ? text : undefined
 }

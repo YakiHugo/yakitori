@@ -14,6 +14,7 @@ import type {
   WeixinConnectionStatus,
   WeixinRpcParams,
 } from "../../protocol/weixin.ts"
+import { openCompletion } from "../completion-navigation.ts"
 import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
@@ -24,6 +25,7 @@ import { Button } from "./ui/button.tsx"
 import { Input } from "./ui/field.tsx"
 import { Select } from "./ui/select.tsx"
 import { useWeixinChannel } from "./use-weixin-channel.ts"
+import { WeixinPolicySettings } from "./weixin-policy-settings.tsx"
 import "./weixin-settings.css"
 
 const statusLabels: Record<WeixinConnectionStatus, Message> = {
@@ -41,7 +43,7 @@ const modeDescriptions: Record<WeixinCapabilityMode, Message> = {
   automation:
     "Propose schedules in WeChat. Only your confirmation can enable a plan. Local tools stay disabled.",
   super_agent:
-    "WeChat uses the same tools and approval policy as the desktop app. Some actions may run automatically.",
+    "Each engine controls its own tools and approvals. Some actions may run automatically.",
 }
 
 function maskIdentity(value: string): string {
@@ -124,7 +126,7 @@ function WeixinToolAccess({
           <div className="mt-3 space-y-2 text-sm text-muted-foreground">
             <p>
               {t(
-                "WeChat uses the desktop app’s tools and approval policy. Browser control needs the desktop app. Computer control needs a connected Mac and system permissions.",
+                "Each engine controls its own tools and approvals. Check its settings before giving WeChat access.",
               )}
             </p>
             <p>{sessionNotice}</p>
@@ -179,6 +181,7 @@ function WeixinSettingsContent({ apiBase }: Readonly<{ apiBase: string }>) {
   const [pin, setPin] = useState("")
   const [verifyPin, setVerifyPin] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
+  const [openError, setOpenError] = useState(false)
 
   const account = state?.account
   const login = state?.login
@@ -203,8 +206,20 @@ function WeixinSettingsContent({ apiBase }: Readonly<{ apiBase: string }>) {
   }
 
   const openBoundSession = async (sessionId: string) => {
-    await useSessionStore.getState().selectSession(sessionId)
-    useUiOverlayStore.getState().closeSettings()
+    setOpenError(false)
+    try {
+      await openCompletion({
+        apiBase,
+        sessionId,
+        ...(account?.boundEngineId && account.boundEngineId !== "yakitori"
+          ? { engineId: account.boundEngineId }
+          : {}),
+      })
+      if (useSessionStore.getState().apiBase === apiBase)
+        useUiOverlayStore.getState().closeSettings()
+    } catch {
+      setOpenError(true)
+    }
   }
 
   return (
@@ -428,10 +443,11 @@ function WeixinSettingsContent({ apiBase }: Readonly<{ apiBase: string }>) {
                 <div>
                   <h4>{t("WeChat conversation")}</h4>
                   <p>
-                    {t(
-                      "Inspect replies and full history in Yakitori's dedicated WeChat session.",
-                    )}
+                    {t("Open the conversation currently linked to WeChat.")}
                   </p>
+                  {openError ? (
+                    <p role="alert">{t("Could not open this conversation.")}</p>
+                  ) : null}
                 </div>
                 <Button
                   type="button"
@@ -496,10 +512,35 @@ function WeixinSettingsContent({ apiBase }: Readonly<{ apiBase: string }>) {
         )}
       </div>
 
+      {account?.capabilityMode === "super_agent" ? (
+        <WeixinPolicySettings
+          key={JSON.stringify([
+            account.accountId,
+            account.ownerUserId,
+            account.policy,
+          ])}
+          account={account}
+          pending={pending}
+          updateSettings={updateSettings}
+        />
+      ) : null}
+
       <div>
         <h3 className="settings-section-heading">{t("WeChat commands")}</h3>
         <div className="settings-group">
           <div className="weixin-commands-list">
+            {account?.capabilityMode === "super_agent" ? (
+              <>
+                <div className="weixin-command-item">
+                  <code>/project</code>
+                  <span>{t("List or switch WeChat projects")}</span>
+                </div>
+                <div className="weixin-command-item">
+                  <code>/session</code>
+                  <span>{t("Find or resume a conversation")}</span>
+                </div>
+              </>
+            ) : null}
             <div className="weixin-command-item">
               <code>/status</code>
               <span>{t("Check current session, mode, and running task")}</span>

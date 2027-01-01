@@ -117,6 +117,10 @@ export type ExternalRequest = Readonly<{
 // original admission owns retry identity, and it stays out of the public view.
 type StoredRequest = ExternalRequest & Readonly<{ originalInput?: EngineInput }>
 type PendingRequest = StoredRequest & Readonly<{ status: "pending" }>
+type AdmissionMode =
+  | "auto"
+  | "queue"
+  | Readonly<{ expectedTurnId: string | undefined }>
 
 function publicReceipt(request: StoredRequest): ExternalRequest {
   if (!request.originalInput) return request
@@ -1022,7 +1026,7 @@ export class ExternalSessionService {
   send(
     id: string,
     input: EngineInput,
-    mode: "auto" | "queue" = "auto",
+    mode: AdmissionMode = "auto",
     creationRequestId?: string,
   ): Promise<EngineSendResult> {
     return this.#run(async () => {
@@ -1078,7 +1082,7 @@ export class ExternalSessionService {
   async #admit(
     id: string,
     input: EngineInput,
-    mode: "auto" | "queue",
+    mode: AdmissionMode,
     firstInput: boolean,
   ): Promise<EngineSendResult> {
     const session = this.#require(id)
@@ -1126,15 +1130,39 @@ export class ExternalSessionService {
     if (firstInput && (running || requests.length))
       return { status: "rejected", reason: "first_input_conflict" }
     const starting = requests.some(({ status }) => status === "pending")
-    if (
-      mode === "queue" ||
-      starting ||
-      (running &&
-        !(
-          this.#engine.canSteer?.(session.binding) ??
-          this.#engine.capabilities.steer
-        ))
-    )
+    const canSteer = () =>
+      this.#engine.canSteer?.(session.binding) ??
+      this.#engine.capabilities.steer
+    let guard: Parameters<EngineAdapter["send"]>[2]
+    if (typeof mode === "object") {
+      // Guarded sends can't queue behind or steer another client's work.
+      if (
+        starting ||
+        requests.some(
+          (request) =>
+            request.status === "queued" ||
+            (request.status === "unknown" && !request.acknowledged) ||
+            (request.status === "accepted" &&
+              request.turnId !== mode.expectedTurnId),
+        )
+      )
+        return { status: "rejected", reason: "session_busy" }
+      // Binding and attachment preparation can outlive the targeted turn.
+      guard = () => {
+        const activity = externalSessionActivity(this.#database, id)
+        if (
+          activity.activeTurnId !== mode.expectedTurnId ||
+          (mode.expectedTurnId === undefined &&
+            (activity.status !== "idle" ||
+              this.#engine.hasPendingInteractions?.(session.binding)))
+        )
+          return { status: "rejected", reason: "session_busy" }
+        if (mode.expectedTurnId !== undefined && !canSteer())
+          return { status: "rejected", reason: "cannot_steer" }
+      }
+      const rejection = guard()
+      if (rejection) return rejection
+    } else if (mode === "queue" || starting || (running && !canSteer()))
       return this.#enqueue(id, input, running || starting)
     // Persist the intent before crossing the process boundary. Any exception
     // after this fence leaves an unknown outcome which cannot be blindly sent.
@@ -1149,7 +1177,7 @@ export class ExternalSessionService {
         reason: "Restore this conversation before sending a message.",
       }
     this.#queueReady.delete(id)
-    return this.#send(id, pending)
+    return this.#send(id, pending, undefined, guard)
   }
 
   #readQueue(id: string): EngineSessionQueue | undefined {
@@ -1484,6 +1512,7 @@ export class ExternalSessionService {
       index: number
       paused: boolean
     },
+    guard?: Parameters<EngineAdapter["send"]>[2],
   ): Promise<EngineSendResult> {
     const { input } = pending
     let prepared: PreparedAttachments | undefined
@@ -1571,7 +1600,7 @@ export class ExternalSessionService {
               // prompt so an interrupted dispatch can wait for the interaction.
               this.#queueReady.delete(id)
             }
-          : undefined,
+          : guard,
       )
       if (result.status === "rejected") {
         await prepared?.rollback()

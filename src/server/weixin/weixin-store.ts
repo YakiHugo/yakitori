@@ -14,7 +14,11 @@ import {
 } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { WeixinCapabilityMode } from "../../protocol/weixin.ts"
+import type {
+  WeixinCapabilityMode,
+  WeixinPolicy,
+  WeixinTarget,
+} from "../../protocol/weixin.ts"
 import type { WeixinMessageItem } from "./ilink-client.ts"
 
 export type WeixinCredentials = Readonly<{
@@ -171,6 +175,25 @@ export class WeixinStore {
 
       INSERT OR IGNORE INTO weixin_state (id, enabled, capability_mode, get_updates_buf)
       VALUES (1, 1, 'chat_only', '');
+
+      CREATE TABLE IF NOT EXISTS weixin_workspace (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        policy TEXT,
+        project_id TEXT
+      );
+      INSERT OR IGNORE INTO weixin_workspace (id) VALUES (1);
+
+      -- Only the current pairing may browse its own sessions. Keep the
+      -- separate execution fences below even after unpairing.
+      CREATE TABLE IF NOT EXISTS weixin_sessions (
+        session_id TEXT PRIMARY KEY,
+        project_id TEXT,
+        target TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS weixin_recipients (
+        source TEXT NOT NULL,
+        recipient TEXT PRIMARY KEY
+      );
 
       CREATE TABLE IF NOT EXISTS weixin_bound_sessions (
         session_id TEXT PRIMARY KEY,
@@ -373,6 +396,9 @@ export class WeixinStore {
            WHERE id = 1`,
         )
         .run()
+      this.db.exec(
+        "DELETE FROM weixin_sessions; DELETE FROM weixin_recipients; UPDATE weixin_workspace SET policy = NULL, project_id = NULL",
+      )
       this.db
         .prepare(
           `UPDATE weixin_inbox SET status = 'interrupted', updated_at = ?
@@ -391,6 +417,101 @@ export class WeixinStore {
       this.db.exec("ROLLBACK")
       throw error
     }
+  }
+
+  rememberRecipient(source: string, recipient: string) {
+    this.db
+      .prepare("INSERT OR IGNORE INTO weixin_recipients VALUES (?,?)")
+      .run(source, recipient)
+  }
+
+  ownsRecipient(source: string, recipient: string) {
+    return !!this.db
+      .prepare("SELECT 1 FROM weixin_recipients WHERE source=? AND recipient=?")
+      .get(source, recipient)
+  }
+
+  workspace() {
+    const row = this.db
+      .prepare("SELECT policy, project_id FROM weixin_workspace WHERE id = 1")
+      .get()
+    const saved =
+      typeof row?.policy === "string"
+        ? (JSON.parse(row.policy) as WeixinPolicy)
+        : undefined
+    return {
+      policy: saved && {
+        primary: saved.primary,
+        allowedTargets: saved.allowedTargets ?? [],
+        projects: saved.projects,
+        allowDesktopSessions: saved.allowDesktopSessions,
+        allowDelegation: saved.allowDelegation,
+      },
+      projectId:
+        typeof row?.project_id === "string" ? row.project_id : undefined,
+    }
+  }
+
+  setPolicy(
+    policy: WeixinPolicy,
+    projectId: string | undefined,
+    boundSessionId: string | undefined,
+  ): void {
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      this.db
+        .prepare("UPDATE weixin_workspace SET policy = ?, project_id = ?")
+        .run(JSON.stringify(policy), projectId ?? null)
+      this.db
+        .prepare("UPDATE weixin_state SET bound_session_id = ? WHERE id = 1")
+        .run(boundSessionId ?? null)
+      // Keeping a conversation must not carry over old delegation grants or
+      // let messages received before the change use newly granted permissions.
+      this.db.exec(`DELETE FROM weixin_recipients;
+        INSERT OR REPLACE INTO weixin_policy_change VALUES (1, CAST(unixepoch('subsec') * 1000 AS INTEGER));
+        UPDATE weixin_inbox SET status = 'interrupted' WHERE status = 'received';
+        COMMIT`)
+    } catch (error) {
+      this.db.exec("ROLLBACK")
+      throw error
+    }
+  }
+
+  selectProject(projectId: string): void {
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      this.db
+        .prepare("UPDATE weixin_workspace SET project_id = ?")
+        .run(projectId)
+      this.db.exec("UPDATE weixin_state SET bound_session_id = NULL; COMMIT")
+    } catch (error) {
+      this.db.exec("ROLLBACK")
+      throw error
+    }
+  }
+
+  rememberSession(
+    id: string,
+    projectId: string | undefined,
+    target: WeixinTarget,
+  ) {
+    this.db
+      .prepare("INSERT OR IGNORE INTO weixin_sessions VALUES (?, ?, ?)")
+      .run(id, projectId ?? null, JSON.stringify(target))
+  }
+
+  sessionTarget(
+    id: string,
+    projectId: string | undefined,
+  ): WeixinTarget | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT target FROM weixin_sessions WHERE session_id = ? AND project_id IS ?",
+      )
+      .get(id, projectId ?? null)
+    return typeof row?.target === "string"
+      ? (JSON.parse(row.target) as WeixinTarget)
+      : undefined
   }
 
   readState(): WeixinPersistedState {
@@ -483,9 +604,6 @@ export class WeixinStore {
         nextOutboundAt ?? null,
         nextLastError ?? null,
       )
-    if (nextSessionId) {
-      this.recordBoundSession(nextSessionId, nextCapability)
-    }
     return this.readState()
   }
 
