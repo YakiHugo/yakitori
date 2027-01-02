@@ -754,6 +754,17 @@ describe("finalized tool router", () => {
       subject: "git status",
       workingDirectory: process.cwd(),
     })
+    await expect(
+      router.approvalRequirement(
+        "write_stdin",
+        { session_id: 42, chars: "\n" },
+        { workspaceRoot: process.cwd() },
+      ),
+    ).resolves.toMatchObject({
+      kind: "approval",
+      action: "command_execution",
+      subject: 'write_stdin(42, "\\n")',
+    })
 
     const requirements = await Promise.all(
       router.modelDefinitions.map(async (definition) => {
@@ -895,6 +906,7 @@ function approvalInput(name: string) {
   if (name === "web_search") return { query: "release notes" }
   if (name === "web_fetch") return { url: "https://example.com/" }
   if (name === "exec_command") return { cmd: "git status" }
+  if (name === "write_stdin") return { session_id: 42 }
   if (name === "write_file") return { path: "a.txt", content: "value" }
   if (name === "edit_file") {
     return { path: "a.txt", oldString: "old", newString: "new" }
