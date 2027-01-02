@@ -71,7 +71,12 @@ import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
 import type { AppSessionEventEnvelope, TurnCompletion } from "./events.ts"
 import type { ThreadGoal } from "./goal.ts"
 import type { QueuedInput } from "./input-queue.ts"
-import type { MateModeState, MateWorkMode } from "./mate-mode.ts"
+import type {
+  MateDirectory,
+  MateModeState,
+  MateTaskPage,
+  MateWorkMode,
+} from "./mate-mode.ts"
 import type {
   ModelRoutePreview,
   ModelRoutePreviewRequest,
@@ -321,6 +326,14 @@ export type RpcMethodParams = Readonly<
     MemoryRpcParams &
     ExtensionsRpcParams & {
       "automation/list": Record<string, never>
+      "mate/list": Record<string, never>
+      "mate/create": Readonly<{
+        name: string
+        role: string
+        instructions: string
+      }>
+      "mate/open": Readonly<{ mateId: string }>
+      "mate/tasks": Readonly<{ sessionId: string; before?: number }>
       "automation/change": AutomationCommand
       "computer/status": Readonly<Record<string, never>>
       "computer/connect": Readonly<Record<string, never>>
@@ -433,6 +446,10 @@ export type RpcMethodResponses = Readonly<
     MemoryRpcResponses &
     ExtensionsRpcResponses & {
       "automation/list": AutomationState
+      "mate/list": MateDirectory
+      "mate/create": Readonly<{ mateId: string }>
+      "mate/open": Readonly<{ sessionId: string }>
+      "mate/tasks": MateTaskPage
       "automation/change": AutomationState
       "computer/status": ComputerUseStatus
       "computer/connect": ComputerUseStatus

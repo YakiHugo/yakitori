@@ -836,7 +836,10 @@ it("preserves WeChat ownership, approvals and Mate work mode across commands and
         "mate-super-agent",
       ]),
     )
-    expect(observedToolNames.at(-1)).toEqual(normalTools)
+    expect(normalTools).not.toContain("manage_task")
+    const foregroundTools = observedToolNames.at(-1)
+    expect(foregroundTools).toContain("manage_task")
+    expect(foregroundTools?.filter((name) => name !== "manage_task")).toEqual(normalTools)
     const afterImage = streamCallCount
     await waitForMessage(
       sendItems([
@@ -868,14 +871,19 @@ it("preserves WeChat ownership, approvals and Mate work mode across commands and
       ),
     ).toEqual([finalReply])
     sendText(`/allow ${denied.id}`, "stranger@im.wechat")
+    const separate = sendText("Check the architecture independently")
     // The owner's status reply is a dispatch barrier for the preceding batch.
     await waitForMessage(sendText("/status"), /./)
+    expect(sentMessages.some((message) => message.contextToken === separate)).toBe(false)
     const { session } = await request("session/read", { sessionId })
     expect(session.pendingPermissions).toContainEqual(
       expect.objectContaining({ action: "command_execution" }),
     )
     sendText(`/deny ${denied.id}`)
-    await waitForMessage(denied.token)
+    const previous = await waitForMessage(denied.token)
+    const independent = await waitForMessage(separate)
+    expect(independent.runId).toBeTruthy()
+    expect(independent.runId).not.toBe(previous.runId)
     await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" })
 
     // 10. A late approval for a cancelled task cannot approve its successor.
@@ -1230,8 +1238,13 @@ it("preserves WeChat ownership, approvals and Mate work mode across commands and
           allowDelegation,
         },
       })
+      if (allowDelegation)
+        await waitForMessage(sendText("/mode super"), /下一轮/)
       nextTool = "create_thread"
-      await waitForMessage(sendText("Ask for an independent review"))
+      const delegation = sendText("Ask for an independent review")
+      await waitForMessage(delegation)
+      if (allowDelegation)
+        await waitForMessage(delegation, /后台任务 T\d+ 已完成，待验收/)
       const id = (await last("weixin/read", {})).account?.boundSessionId
       if (!id) throw new Error("Missing native WeChat session")
       nativeIds.add(id)

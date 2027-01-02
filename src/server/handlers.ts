@@ -111,11 +111,14 @@ export function createThreadServerHandlers(
   const handlers: ThreadServerHandlers = {
     close: coordinator.close,
     ...createSideSessionHandlers(options, coordinator),
-    async createSession(input = {}, reservedThreadId) {
+    async createSession(input = {}, reservedThreadId, owner) {
       try {
+        // Only internal callers can select a different, server-resolved profile.
         const request = await applySessionCreateDefaults(
           requireCreateSessionRequest(input),
-          options.sessionDefaults,
+          owner && options.sessionDefaults
+            ? { ...options.sessionDefaults, ...owner }
+            : options.sessionDefaults,
         )
         let resolvedProjectId = request.projectId
         if (resolvedProjectId !== undefined) {

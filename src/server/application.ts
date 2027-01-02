@@ -37,6 +37,7 @@ import {
   sessionsActivityMethod,
   sidebarChangedMethod,
   weixinChangedMethod,
+  mateChangedMethod,
 } from "../protocol/rpc-wire.ts"
 import type { WeixinCapabilityMode } from "../protocol/weixin.ts"
 import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
@@ -56,6 +57,7 @@ import { McpCatalog } from "../runtime/extensions/mcp-catalog.ts"
 import { bundledComputerTools, enabledNativeComputer } from "./computer-use.ts"
 import type { AcpComputerOptions } from "./engines/acp/computer.ts"
 import { createSessionCollaboration } from "./session-collaboration.ts"
+import { createMateDirectory, desktopDefaultMate } from "./mate-directory.ts"
 import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createAssetAccess } from "./asset-access.ts"
@@ -601,7 +603,12 @@ export async function createYakitoriApplication(
       userConfiguration.mcpServers?.[computerUseServerName]?.enabled === false
     )
       computerControl.disconnect()
-    const activeMate = await resolveMate(mateKernel, activeMateId)
+    const desktopMateId = desktopDefaultMate(database)
+    const activeMate = await resolveMate(
+      mateKernel,
+      activeMateId ?? desktopMateId,
+    )
+    const onMateChange = () => broadcastNotification(mateChangedMethod, {})
     const memoryService = new MemoryService({
       database,
       rootDir,
@@ -695,6 +702,16 @@ export async function createYakitoriApplication(
         weixinServiceForCleanup?.collaborationScope(id, turnId),
       approvalPolicy,
       getHandlers: () => handlers,
+      notifyTask: (notice) => {
+        weixinServiceForCleanup?.notifyTask(notice)
+        notifySession({
+          sessionId: notice.source,
+          turnId: notice.sourceTurn,
+          preview: notice.text,
+        })
+      },
+      onTaskError: (error) => log(`[mate-tasks] ${String(error)}`),
+      onMateChange,
       notifyCreated: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, { sessionId }),
       readThreadDefaults: async ({ cwd, projectId }) => {
@@ -756,6 +773,7 @@ export async function createYakitoriApplication(
       database,
       store: threadStore,
       mateKernel,
+      changed: onMateChange,
       isRestricted(id) {
         const policy = resolveWeixinCapabilityPolicy?.(id)
         return policy !== undefined && policy !== "super_agent"
@@ -956,6 +974,19 @@ export async function createYakitoriApplication(
     }
     const coordinator = createSessionEventCoordinator(handlerOptions)
     const handlers = createThreadServerHandlers(handlerOptions, coordinator)
+    handlers.mates = createMateDirectory({
+      database,
+      kernel: mateKernel,
+      defaultMateId: activeMate.id,
+      createSession: handlers.createSession,
+      resolveMateWork,
+      store: threadStore,
+      sidebar,
+      tasks: threadCollaboration.mateTasks,
+      changed: onMateChange,
+      created: (sessionId) =>
+        broadcastNotification(sidebarChangedMethod, { sessionId }),
+    })
     const sessionGoals = createSessionGoalService(handlerOptions, coordinator)
     closeHandlersForCleanup = handlers.close
     const interactions = createSessionInteractions(
@@ -965,6 +996,7 @@ export async function createYakitoriApplication(
     )
     const weixin = createWeixinService({
       directory: join(rootDir, "weixin"),
+      getThread: (id) => threadManager.getThread(id),
       mateMode,
       engines: engineRegistry,
       projectStore,
@@ -978,7 +1010,10 @@ export async function createYakitoriApplication(
       listPendingPermissions: (sessionId) => permissionGate.list(sessionId),
       threadStore,
       eventHub,
-      onCapabilityPolicyChanged: (sessionId) => agentRuntime.closeTree(sessionId),
+      onCapabilityPolicyChanged: (sessionId) => {
+        onMateChange()
+        return agentRuntime.closeTree(sessionId)
+      },
       notifyChanged: () => broadcastNotification(weixinChangedMethod, {}),
       log,
       botAgent: serverUserAgent,
@@ -1151,9 +1186,11 @@ export async function createYakitoriApplication(
 
     let closePromise: Promise<void> | undefined
     automations.start()
+    threadCollaboration.recover()
     return {
       desktopActivity: readActivity,
       async beginDesktopShutdown() {
+        await threadCollaboration.close()
         await automations?.close()
         weixin.beginShutdown()
         threadManager.beginShutdown()
@@ -1275,6 +1312,7 @@ export async function createYakitoriApplication(
       },
       async close() {
         assetAccess.revokeAll()
+        await threadCollaboration.close()
         await automations?.close()
         providerRuntime?.stopTimers()
         closePromise ??= closeApplicationResources(

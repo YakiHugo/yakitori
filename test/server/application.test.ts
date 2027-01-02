@@ -2422,6 +2422,66 @@ describe("application composition", () => {
     })
   })
 
+  it("keeps the coding default and the selected Mate chat separate across restart", async () => {
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const options = testApplicationOptions({ rootDir, workspace })
+      const app = await createYakitoriApplication(options)
+      const server = app.createHttpServer()
+      const owner = app.activeMate.mateId
+      let mateId: string
+      let sessionId: string
+      try {
+        const rpc = await createRpcTestClient(await listen(server))
+        try {
+          const profile = await rpc.request("mate/create", {
+            name: "Second",
+            role: "Reviewer",
+            instructions: "Review only.",
+          })
+          mateId = profile.mateId
+          const [one, two] = await Promise.all([
+            rpc.request("mate/open", { mateId }),
+            rpc.request("mate/open", { mateId }),
+          ])
+          sessionId = one.sessionId
+          expect(two.sessionId).toBe(sessionId)
+          expect(
+            (await app.threadStore.readThreadMetadata(sessionId))?.mateId,
+          ).toBe(mateId)
+          await rpc.request("session/mateMode", {
+            sessionId,
+            mode: "super_agent",
+          })
+        } finally {
+          rpc.close()
+        }
+      } finally {
+        await closeServer(server)
+        await app.close()
+      }
+      const restored = await createYakitoriApplication(options)
+      try {
+        expect(await restored.handlers.mates?.list()).toMatchObject({
+          defaultMateId: owner,
+          conversations: [{ sessionId, mateId, mode: "super_agent" }],
+        })
+        const normal = await restored.handlers.createSession()
+        expectOk(normal)
+        expect(normal.value.session.mateId).toBe(owner)
+        expect(
+          await restored.handlers.mateMode({
+            sessionId: normal.value.session.id,
+          }),
+        ).toMatchObject({ value: { mode: "normal" } })
+        await expect(
+          restored.handlers.mates?.page(normal.value.session.id, undefined),
+        ).rejects.toThrow("Unavailable")
+      } finally {
+        await restored.close()
+      }
+    })
+  })
+
   it("selects an explicitly configured active Mate and pins its revision", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const mateStore = createSqliteMateStore(join(rootDir, "mates.sqlite"))

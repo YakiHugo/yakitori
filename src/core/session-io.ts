@@ -124,8 +124,9 @@ export type SessionOp =
       type: "agent_message"
       messageId: string
       text: string
+      idleOnly?: boolean
       reply: {
-        readonly resolve: () => void
+        readonly resolve: (delivered: boolean) => void
         readonly reject: (error: unknown) => void
       }
     }>

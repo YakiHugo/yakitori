@@ -9,7 +9,12 @@ import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import type { StoredEventEnvelope } from "../kernel/index.ts"
-import type { MateModeState, MateWorkMode } from "../protocol/mate-mode.ts"
+import type {
+  MateDirectory,
+  MateModeState,
+  MateTaskPage,
+  MateWorkMode,
+} from "../protocol/mate-mode.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
@@ -135,6 +140,12 @@ export type ThreadServerHandlerOptions = Readonly<{
 
 export type ServerHandlers = {
   automations?: import("./automations.ts").Automations
+  mates?: {
+    list(): Promise<MateDirectory>
+    create(profile: unknown): Promise<{ mateId: string }>
+    open(mateId: unknown): Promise<{ sessionId: string }>
+    page(sessionId: unknown, before: unknown): Promise<MateTaskPage>
+  }
   listWorkbench(
     input?: unknown,
   ): Promise<ApplicationResult<WorkbenchListResponse>>
@@ -165,6 +176,7 @@ export type ServerHandlers = {
   createSession(
     input?: unknown,
     reservedThreadId?: string,
+    owner?: Pick<SessionCreateDefaults, "mateId" | "mateRevisionId">,
   ): Promise<ApplicationResult<ApiCreateSessionResponse>>
   listSessions(
     input?: unknown,

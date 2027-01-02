@@ -23,5 +23,6 @@ export const providerConfigurationChangedMethod =
 export const configChangedMethod = "config/changed"
 export const clientStateChangedMethod = "clientState/changed"
 export const weixinChangedMethod = "weixin/changed"
+export const mateChangedMethod = "mate/changed"
 export const memoryChangedMethod = "memory/changed"
 export const sessionPermissionRequestMethod = "session/permission/request"

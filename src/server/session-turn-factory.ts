@@ -8,6 +8,7 @@ import {
 } from "node:path"
 import { realpath } from "node:fs/promises"
 import { createReadFileTool } from "../runtime/tools/read-file.ts"
+import { createManageTaskTool } from "../runtime/tools/thread-collaboration.ts"
 import { automationTool } from "./weixin/automation-tool.ts"
 import { findExecutable } from "./engines/discovery.ts"
 import type { StoredThread } from "../core/index.ts"
@@ -317,6 +318,9 @@ export function createSessionTurnFactory({
                 READ_ONLY_CHANNEL_TOOLS.has(name),
               )
             : [
+                ...(!sideConversation && !isSubagent
+                  ? [createManageTaskTool()]
+                  : []),
                 ...createTrustedTools(
                   sessionShellEnv,
                   !sideConversation,

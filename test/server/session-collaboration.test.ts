@@ -81,6 +81,253 @@ const task = {
   title: "Independent review",
 }
 
+it("isolates managed workers, defers notices until idle and recovers an unfinished receipt without rerunning work", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "yakitori-tasks-"))
+  onTestFinished(() => rm(rootDir, { recursive: true, force: true }))
+  const workers = new Map(
+    ["one", "two", "three"].map((name) => [
+      name,
+      Promise.withResolvers<void>(),
+    ]),
+  )
+  const foreground = Promise.withResolvers<void>()
+  const calls: { name: string; input: Record<string, string> }[] = []
+  const results: string[] = []
+  const started = new Set<string>()
+  let recovered = false
+  let replayed = false
+  let hold = false
+  const open = () =>
+    createYakitoriApplication({
+      rootDir,
+      workspace: rootDir,
+      userConfigPath: join(rootDir, "config.toml"),
+      provider: "openai",
+      model: "gpt-6-sol",
+      stream: async function* (request) {
+        const coordinator = request.system.some(
+          ({ id }) => id === "mate-super-agent",
+        )
+        if (!coordinator) {
+          if (recovered) replayed = true
+          const input = JSON.stringify(request.messages)
+          const match = [...workers].find(([name]) =>
+            input.includes(`job-${name}`),
+          )
+          if (!match) throw new Error("Unexpected worker prompt")
+          const [name, worker] = match
+          started.add(name)
+          request.signal?.addEventListener("abort", () => worker?.resolve(), {
+            once: true,
+          })
+          await worker?.promise
+          if (request.signal?.aborted) return
+        } else {
+          const last = request.messages.at(-1)
+          if (last?.role === "tool") results.push(toolContentText(last.content))
+          const call = calls.shift()
+          if (call) {
+            yield {
+              type: "response",
+              response: {
+                stopReason: ModelStopReason.ToolUse,
+                content: [
+                  {
+                    type: "tool_call",
+                    id: `action_${results.length}`,
+                    ...call,
+                  },
+                ],
+              },
+            }
+            return
+          }
+          if (hold) await foreground.promise
+        }
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.EndTurn,
+            content: [{ type: "text", text: "done" }],
+          },
+        }
+      },
+    })
+  let app = await open()
+  onTestFinished(async () => {
+    foreground.resolve()
+    for (const worker of workers.values()) worker.resolve()
+    await app.close()
+  })
+  const create = async () => {
+    const created = await app.handlers.createSession()
+    if (!created.ok) throw new Error(created.error.message)
+    const sessionId = created.value.session.id
+    expect(
+      await app.handlers.mateMode({ sessionId, mode: "super_agent" }),
+    ).toMatchObject({ ok: true })
+    return sessionId
+  }
+  const owner = await create()
+  const ask = async (requestId: string, sessionId = owner) => {
+    const result = await app.handlers.admitInput({
+      sessionId,
+      requestId,
+      content: inputFixture([{ type: "text", text: requestId }]),
+    })
+    if (!result.ok) throw new Error(result.error.message)
+  }
+  const idle = (id: string) =>
+    expect
+      .poll(() => app.threadManager.getThread(id)?.activeTurnId)
+      .toBeUndefined()
+  const notices = async () =>
+    (await app.threadStore.readThread(owner))?.rollout.flatMap(({ item }) =>
+      item.type === "agent_message" ? [item.messageId] : [],
+    )
+  for (const request_id of ["one", "two"])
+    calls.push({
+      name: "create_thread",
+      input: {
+        engine: "yakitori",
+        model: "openai/gpt-6-sol",
+        message: `job-${request_id}`,
+        request_id,
+      },
+    })
+  await ask("delegate")
+  await idle(owner)
+  expect(results.map((text) => JSON.parse(text))).toMatchObject([
+    { taskId: "T1" },
+    { taskId: "T2" },
+  ])
+  await expect.poll(() => started.size).toBe(2)
+  expect((await app.handlers.mates?.list())?.conversations).toMatchObject([
+    { sessionId: owner, running: 2 },
+  ])
+  const first = JSON.parse(results[0] ?? "{}")
+  const second = JSON.parse(results[1] ?? "{}")
+  const other = await create()
+  expect((await app.handlers.mates?.page(other, undefined))?.tasks).toEqual([])
+  const stop = { name: "manage_task", input: { action: "stop", task_id: "T2" } }
+  calls.push(stop)
+  await ask("wrong-owner", other)
+  await idle(other)
+  expect(results.at(-1)).toContain("unknown_task")
+  calls.push({
+    name: "send_message_to_thread",
+    input: { thread_id: second.threadId, message: "unrelated" },
+  })
+  await ask("foreign-worker", other)
+  await idle(other)
+  expect(results.at(-1)).toContain("not_idle")
+  expect(app.threadManager.getThread(second.threadId)?.activeTurnId).toBe(
+    second.turnId,
+  )
+
+  hold = true
+  calls.push({
+    name: "send_message_to_thread",
+    input: { thread_id: first.threadId, message: "read only" },
+  })
+  await ask("supplement")
+  await expect.poll(() => results.length).toBe(5)
+  expect(JSON.parse(results.at(-1) ?? "{}")).toMatchObject({
+    turnId: first.turnId,
+    delivery: "steered",
+  })
+  workers.get("one")?.resolve()
+  await idle(first.threadId)
+  expect(await notices()).toEqual([])
+  await expect
+    .poll(
+      async () =>
+        (await app.handlers.mates?.list())?.conversations.find(
+          (chat) => chat.sessionId === owner,
+        )?.running,
+    )
+    .toBe(1)
+  foreground.resolve()
+  await idle(owner)
+  await expect.poll(notices).toHaveLength(1)
+  calls.push({
+    name: "send_message_to_thread",
+    input: { thread_id: first.threadId, message: "late supplement" },
+  })
+  await ask("late")
+  await idle(owner)
+  expect(results.at(-1)).toContain("task_finished")
+  expect(
+    app.threadManager.getThread(first.threadId)?.activeTurnId,
+  ).toBeUndefined()
+  calls.push(stop)
+  await ask("stop-second")
+  await idle(owner)
+  expect(JSON.parse(results.at(-1) ?? "{}")).toMatchObject({
+    status: "requested",
+  })
+  await idle(second.threadId)
+  await expect.poll(notices).toHaveLength(2)
+  const accept = {
+    name: "manage_task",
+    input: { action: "accept", task_id: "T1" },
+  }
+  calls.push(accept)
+  await ask("unread")
+  await idle(owner)
+  expect(results.at(-1)).toContain("unread_answer")
+  calls.push(
+    {
+      name: "read_thread",
+      input: { thread_id: first.threadId, turn_id: first.turnId },
+    },
+    accept,
+  )
+  await ask("review")
+  await idle(owner)
+  expect(JSON.parse(results.at(-1) ?? "{}")).toMatchObject({
+    taskId: "T1",
+    accepted: true,
+  })
+  expect(
+    (await app.handlers.mates?.page(owner, undefined))?.tasks,
+  ).toMatchObject([
+    { taskId: "T2", threadId: second.threadId, accepted: false },
+    {
+      taskId: "T1",
+      threadId: first.threadId,
+      accepted: true,
+      status: "completed",
+    },
+  ])
+  calls.push({
+    name: "create_thread",
+    input: {
+      engine: "yakitori",
+      model: "openai/gpt-6-sol",
+      message: "job-three",
+      request_id: "three",
+    },
+  })
+  await ask("third")
+  await idle(owner)
+  await expect.poll(() => started.size).toBe(3)
+  await app.close()
+  recovered = true
+  app = await open()
+  await expect.poll(notices).toHaveLength(3)
+  calls.push({ name: "manage_task", input: { action: "list" } })
+  await ask("history")
+  await idle(owner)
+  expect(JSON.parse(results.at(-1) ?? "{}").tasks).toMatchObject([
+    { taskId: "T3", status: "interrupted" },
+    { taskId: "T2", status: "interrupted" },
+    { taskId: "T1", status: "completed", accepted: true },
+  ])
+  expect(new Set(await notices()).size).toBe(3)
+  expect(replayed).toBe(false)
+})
+
 it("a native turn creates a visible ACP session, selects the new model's effort and reads its observed answer", async () => {
   const results: string[] = []
   const { app, rpc } = await openEngine({

@@ -49,6 +49,11 @@ export type CreateThreadRequest = Readonly<{
   requestId: string
 }>
 export type BoundThreadCollaboration = {
+  task?(
+    request:
+      | { action: "list"; before?: number }
+      | { action: "stop" | "accept"; taskId: string },
+  ): Promise<JsonValue>
   list(request?: ListThreadsInput): Promise<JsonValue>
   read(request: ReadThreadInput): Promise<JsonValue>
   send(request: {
@@ -74,7 +79,7 @@ export type ThreadCollaboration = {
   bind(
     sourceThreadId: string,
     turnId?: string,
-    waitPolicy?: "observe",
+    mode?: "super_agent",
   ): BoundThreadCollaboration
 }
 
@@ -106,7 +111,9 @@ export function createThreadCollaboration(input: {
     isSideSession(id: string): boolean
     send(
       source: string,
-      request: Parameters<BoundThreadCollaboration["send"]>[0],
+      request: Parameters<BoundThreadCollaboration["send"]>[0] & {
+        guard?: { expectedTurnId?: string }
+      },
     ): Promise<ThreadRequest & { accepted: boolean; delivery: string }>
     subscribe(id: string, changed: () => void): { close(): void }
     result(source: string, request: ThreadRequest): ThreadRequestResult
@@ -114,7 +121,7 @@ export function createThreadCollaboration(input: {
 }) {
   const reader = createThreadReader(input)
   return {
-    bind(sourceThreadId: string, _turnId?: string, waitPolicy?: "observe") {
+    bind(sourceThreadId: string, _turnId?: string, mode?: "super_agent") {
       return {
         list: reader.list,
         read: reader.read,
@@ -123,6 +130,7 @@ export function createThreadCollaboration(input: {
           requestId: string
           message: string
           modelSelection?: ModelSelection
+          guard?: { expectedTurnId?: string }
         }) {
           validateThreadMessage(request)
           if (sourceThreadId === request.threadId)
@@ -241,9 +249,11 @@ export function createThreadCollaboration(input: {
             )
           // A first message may set the model. Never apply it as a steering
           // override to a user turn that raced a delayed creation retry.
-          const admitted = request.modelSelection
-            ? await target.startIfIdle(turnInput)
-            : await target.startOrSteer(turnInput)
+          const admitted = request.guard?.expectedTurnId
+            ? await target.steer(turnInput, request.guard.expectedTurnId)
+            : request.modelSelection || request.guard
+              ? await target.startIfIdle(turnInput)
+              : await target.startOrSteer(turnInput)
           if (admitted.type === "not_submitted")
             throw new ThreadCollaborationError(
               admitted.reason,
@@ -277,7 +287,7 @@ export function createThreadCollaboration(input: {
             )
           // Foreground coordination can observe receipts, never park the
           // conversation waiting for a worker. Still reject invalid timeouts.
-          if (waitPolicy === "observe") timeoutMs = 0
+          if (mode === "super_agent") timeoutMs = 0
           const manager = input.getThreadManager()
           let generation = 0
           let notify = () => {}
