@@ -11,6 +11,7 @@ export function createSessionMateMode(options: {
   database: DatabaseSync
   store: ThreadStore
   mateKernel: MateKernel
+  changed(): void
   isRestricted(id: string): boolean
   isBusy(id: string): boolean
   withLock<T>(id: string, run: () => Promise<T>): Promise<T>
@@ -78,6 +79,7 @@ export function createSessionMateMode(options: {
           .prepare("DELETE FROM super_agent_sessions WHERE session_id=?")
           .run(id)
       }
+      options.changed()
     }
     return {
       available: true,

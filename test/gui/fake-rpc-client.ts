@@ -170,6 +170,11 @@ export class FakeRpcClient {
     for (const listener of this.engineSummaryListeners) listener(summary)
   }
   sidebarResponse: SessionSidebar = { sections: [], entries: {} }
+  readonly mateChangeListeners = new Set<() => void>()
+  subscribeToMateChanges(listener: () => void) {
+    this.mateChangeListeners.add(listener)
+    return () => this.mateChangeListeners.delete(listener)
+  }
   readonly sidebarChangeListeners = new Set<
     (notification: SidebarChangedNotification) => void
   >()

@@ -151,12 +151,25 @@ export class AgentThread {
   }
 
   async deliverAgentMessage(messageId: string, text: string): Promise<void> {
+    await this.#deliverMessage(messageId, text, false)
+  }
+
+  deliverAgentMessageIfIdle(messageId: string, text: string): Promise<boolean> {
+    return this.#deliverMessage(messageId, text, true)
+  }
+
+  #deliverMessage(
+    messageId: string,
+    text: string,
+    idleOnly: boolean,
+  ): Promise<boolean> {
     return new Promise((resolve, reject) => {
       void this.#endpoints
         .send({
           type: "agent_message",
           messageId,
           text,
+          idleOnly,
           reply: { resolve, reject },
         })
         .catch(reject)

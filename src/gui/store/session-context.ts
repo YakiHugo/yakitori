@@ -3,6 +3,7 @@ import type { ApiSessionSummary } from "../../protocol/application.ts"
 import type { ThreadGoal } from "../../protocol/goal.ts"
 import type { QueuedInput } from "../../protocol/input-queue.ts"
 import { inputContentText } from "../../protocol/user-input.ts"
+import { reduceExecutionView } from "../../shared/execution-view.ts"
 import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,
@@ -160,6 +161,26 @@ export function createSessionContext(
     get().sessionSelectionIntentRevision === selection.revision &&
     get().selection.sessionId === selection.sessionId
 
+  // The queue notification and the RPC receipt can arrive in either order.
+  // Only remove the optimistic row. A real input may already have started.
+  const confirmQueuedInput = (selection: SessionSelection, requestId: string) => {
+    confirmAdmissionRequest(requestId)
+    const action = { type: "input_pending_discarded", requestId } as const
+    const state = get()
+    if (state.selection.sessionId === selection.sessionId) {
+      const execution = reduceExecutionView(state.execution, action)
+      if (execution !== state.execution) set({ execution })
+    } else {
+      const key = executionViewKey(selection.apiBase, selection.sessionId)
+      const cached = state.streamCache.executionViews.get(key)
+      if (cached)
+        state.streamCache.executionViews.set(key, {
+          ...cached,
+          execution: reduceExecutionView(cached.execution, action),
+        })
+    }
+  }
+
   const applyQueue = (
     selection: SessionSelection,
     items: readonly QueuedInput[],
@@ -181,13 +202,13 @@ export function createSessionContext(
       },
     }))
     for (const item of items) {
-      confirmAdmissionRequest(item.input.submissionId)
       const admission = inputRecoveryMemory.readAdmissionByRequestId(
         selection.apiBase,
         selection.sessionId,
         item.input.submissionId,
       )
       if (admission === undefined) continue
+      confirmQueuedInput(selection, item.input.submissionId)
       recovery.recordPromotedContent(admission.content, item.input.content)
       if (admission.restored)
         recovery.reconcileRecoveredInput(selection.sessionId, admission.content)
@@ -438,6 +459,7 @@ export function createSessionContext(
     authoritativeTurnRevisions,
     authoritativeTurns,
     confirmAdmissionRequest,
+    confirmQueuedInput,
     currentSelection,
     get,
     goalSnapshots,

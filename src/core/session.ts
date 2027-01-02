@@ -552,10 +552,14 @@ export class Session {
     }
     if (operation.type === "agent_message") {
       try {
+        if (operation.idleOnly && this.#activeTurn) {
+          operation.reply.resolve(false)
+          return
+        }
         if (this.#pendingTurnStart !== undefined)
           throw new Error("The previous Turn must be persisted first.")
         await this.#recordAgentMessage(operation.messageId, operation.text)
-        operation.reply.resolve()
+        operation.reply.resolve(true)
       } catch (error) {
         operation.reply.reject(error)
       }

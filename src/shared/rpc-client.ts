@@ -59,6 +59,7 @@ import {
   sidebarChangedMethod,
   websocketRpcPath,
   weixinChangedMethod,
+  mateChangedMethod,
 } from "../protocol/rpc-wire.ts"
 import type { SessionTurnSummary } from "../protocol/session-turns.ts"
 
@@ -242,6 +243,7 @@ export type AppRpcClient = {
   ): () => void
   subscribeToProviderChanges(listener: () => void): () => void
   subscribeToWeixinChanges(listener: () => void): () => void
+  subscribeToMateChanges(listener: () => void): () => void
   subscribeToConfigChanges(listener: () => void): () => void
   subscribeToClientStateChanges(
     listener: (notification: ClientStateChangedNotification | undefined) => void,
@@ -427,6 +429,7 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
   >()
   const providerChangeListeners = new Set<() => void>()
   const weixinChangeListeners = new Set<() => void>()
+  const mateChangeListeners = new Set<() => void>()
   const configChangeListeners = new Set<() => void>()
   const clientStateChangeListeners = new Set<
     (notification: ClientStateChangedNotification | undefined) => void
@@ -620,6 +623,7 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
           for (const record of previousStreams) resetStreamHistory(record)
           for (const listener of providerChangeListeners) listener()
           for (const listener of weixinChangeListeners) listener()
+          for (const listener of mateChangeListeners) listener()
           for (const listener of configChangeListeners) listener()
           for (const listener of clientStateChangeListeners) listener(undefined)
           for (const listener of goalChangeListeners) listener(undefined)
@@ -903,6 +907,9 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     if (message.method === weixinChangedMethod) {
       for (const listener of weixinChangeListeners) listener()
     }
+    if (message.method === mateChangedMethod) {
+      for (const listener of mateChangeListeners) listener()
+    }
     if (message.method === configChangedMethod) {
       for (const listener of configChangeListeners) listener()
     }
@@ -1180,6 +1187,10 @@ export function createAppRpcClient(options: AppRpcClientOptions): AppRpcClient {
     subscribeToWeixinChanges(listener) {
       weixinChangeListeners.add(listener)
       return () => weixinChangeListeners.delete(listener)
+    },
+    subscribeToMateChanges(listener) {
+      mateChangeListeners.add(listener)
+      return () => mateChangeListeners.delete(listener)
     },
     subscribeToConfigChanges(listener) {
       configChangeListeners.add(listener)

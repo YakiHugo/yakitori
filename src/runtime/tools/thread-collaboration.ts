@@ -325,7 +325,42 @@ export function createThreadCollaborationTools(options?: {
   ]
 }
 
+// Native foreground capability only. Never publish this via the peer ACP relay.
+export function createManageTaskTool() {
+  return tool(
+    "manage_task",
+    "List this foreground conversation's delegated tasks, request a stop for one exact task or record acceptance after reviewing a complete result. Use nextBefore to page. A stop request does not confirm interruption. Use send_message_to_thread with the task's threadId for a running task supplement.",
+    {
+      action: { type: "string", enum: ["list", "stop", "accept"] },
+      task_id: {
+        type: "string",
+        description:
+          "Task ID returned by create_thread or list. Required for stop and accept.",
+      },
+      before: { type: "integer", minimum: 1 },
+    },
+    ["action"],
+    async (input, control) => {
+      if (!control.task) throw unavailable()
+      const action = string(input, "action")
+      if (action === "list" && input.task_id === undefined) {
+        const before =
+          input.before === undefined ? undefined : integer(input, "before")
+        if (before !== undefined && before < 1) throw invalid("before")
+        return control.task({ action, ...(before && { before }) })
+      }
+      if (
+        (action === "stop" || action === "accept") &&
+        input.before === undefined
+      )
+        return control.task({ action, taskId: string(input, "task_id") })
+      throw invalid("action")
+    },
+  )
+}
+
 const collaborationSearch = {
+  manage_task: "后台任务 查询进度 停止 验收 list stop review delegated tasks",
   list_models: "跨引擎 模型列表 思考强度 list engines models reasoning effort",
   create_thread:
     "跨引擎 创建会话 新建聊天 指定模型 独立审阅 create session another AI",
@@ -359,12 +394,19 @@ function tool(
     search: { source: "threads", searchText: collaborationSearch[name] },
     description,
     approvalRequirement:
-      name === "create_thread" || name === "send_message_to_thread"
-        ? (input) => ({
-            kind: "approval",
-            action: name,
-            subject: JSON.stringify(input),
-          })
+      name === "create_thread" ||
+      name === "send_message_to_thread" ||
+      name === "manage_task"
+        ? (input) =>
+            name === "manage_task" &&
+            isJsonObject(input) &&
+            input.action === "list"
+              ? noToolApprovalRequired
+              : {
+                  kind: "approval",
+                  action: name,
+                  subject: JSON.stringify(input),
+                }
         : noToolApprovalRequired,
     effect: isObserve ? "observe" : "opaque",
     supportsParallelToolCalls: isObserve,

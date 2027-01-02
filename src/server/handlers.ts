@@ -111,11 +111,14 @@ export function createThreadServerHandlers(
   const handlers: ThreadServerHandlers = {
     close: coordinator.close,
     ...createSideSessionHandlers(options, coordinator),
-    async createSession(input = {}, reservedThreadId) {
+    async createSession(input = {}, reservedThreadId, owner) {
       try {
+        // Only internal callers can select a different, server-resolved profile.
         const request = await applySessionCreateDefaults(
           requireCreateSessionRequest(input),
-          options.sessionDefaults,
+          owner && options.sessionDefaults
+            ? { ...options.sessionDefaults, ...owner }
+            : options.sessionDefaults,
         )
         let resolvedProjectId = request.projectId
         if (resolvedProjectId !== undefined) {
@@ -584,6 +587,11 @@ export function createThreadServerHandlers(
             },
           )
         }
+        if (
+          admission !== "start_if_idle" &&
+          (await options.mateMode?.(request.sessionId))?.mode === "super_agent"
+        )
+          return await handlers.queueInput(input, "start_or_queue")
         return await admitTurnInput(request, (thread, content) => {
           const submission = {
             submissionId: request.requestId,

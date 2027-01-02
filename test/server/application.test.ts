@@ -2348,6 +2348,7 @@ describe("application composition", () => {
         { assertRequest: () => finish.promise },
         {},
         {},
+        {},
       ])
       const app = await createYakitoriApplication({
         ...options,
@@ -2382,7 +2383,14 @@ describe("application composition", () => {
           await app.handlers.mateMode({ sessionId, mode: "normal" }),
           ApiErrorCode.Conflict,
         )
+        const next = await ask("separate")
+        expectOk(next)
+        expect(next.value).toMatchObject({ turnId: "separate", queued: true })
+        expect(app.threadManager.getThread(sessionId)?.activeTurnId).toBe(
+          "foreground",
+        )
         finish.resolve()
+        await vi.waitFor(() => expect(faux.requests).toHaveLength(2))
         await waitForThreadIdle(app, sessionId)
         await createThreadCollaboration({
           navigation: app.sidebar,
@@ -2400,7 +2408,7 @@ describe("application composition", () => {
           systems.map((system) =>
             system.some(({ id }) => id === "mate-super-agent"),
           ),
-        ).toEqual([true, false, false])
+        ).toEqual([true, true, false, false])
         for (const system of systems) {
           expect(system.find(({ id }) => id === "mate-profile")).toMatchObject({
             revision: owner.mateRevisionId,
@@ -2410,6 +2418,66 @@ describe("application composition", () => {
       } finally {
         finish.resolve()
         await app.close()
+      }
+    })
+  })
+
+  it("keeps the coding default and the selected Mate chat separate across restart", async () => {
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const options = testApplicationOptions({ rootDir, workspace })
+      const app = await createYakitoriApplication(options)
+      const server = app.createHttpServer()
+      const owner = app.activeMate.mateId
+      let mateId: string
+      let sessionId: string
+      try {
+        const rpc = await createRpcTestClient(await listen(server))
+        try {
+          const profile = await rpc.request("mate/create", {
+            name: "Second",
+            role: "Reviewer",
+            instructions: "Review only.",
+          })
+          mateId = profile.mateId
+          const [one, two] = await Promise.all([
+            rpc.request("mate/open", { mateId }),
+            rpc.request("mate/open", { mateId }),
+          ])
+          sessionId = one.sessionId
+          expect(two.sessionId).toBe(sessionId)
+          expect(
+            (await app.threadStore.readThreadMetadata(sessionId))?.mateId,
+          ).toBe(mateId)
+          await rpc.request("session/mateMode", {
+            sessionId,
+            mode: "super_agent",
+          })
+        } finally {
+          rpc.close()
+        }
+      } finally {
+        await closeServer(server)
+        await app.close()
+      }
+      const restored = await createYakitoriApplication(options)
+      try {
+        expect(await restored.handlers.mates?.list()).toMatchObject({
+          defaultMateId: owner,
+          conversations: [{ sessionId, mateId, mode: "super_agent" }],
+        })
+        const normal = await restored.handlers.createSession()
+        expectOk(normal)
+        expect(normal.value.session.mateId).toBe(owner)
+        expect(
+          await restored.handlers.mateMode({
+            sessionId: normal.value.session.id,
+          }),
+        ).toMatchObject({ value: { mode: "normal" } })
+        await expect(
+          restored.handlers.mates?.page(normal.value.session.id, undefined),
+        ).rejects.toThrow("Unavailable")
+      } finally {
+        await restored.close()
       }
     })
   })

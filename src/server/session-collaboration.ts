@@ -41,6 +41,7 @@ import {
   sendExternalMessage,
 } from "./external-thread-messages.ts"
 import { type createModelRouter, ModelRouteError } from "./model-router.ts"
+import { createMateTasks, type TaskNotice } from "./mate-tasks.ts"
 import type { ServerHandlers } from "./session-handler-contract.ts"
 import { isUserSession } from "./session-navigation.ts"
 import type { ThreadDefaultsConfiguration } from "./user-config.ts"
@@ -191,6 +192,9 @@ export function createSessionCollaboration(
     router: ModelRouter
     getHandlers(): ServerHandlers
     notifyCreated(id: string): void
+    notifyTask(notice: TaskNotice): void
+    onMateChange(): void
+    onTaskError(error: unknown): void
     readThreadDefaults?(
       workspace: Readonly<{ cwd?: string; projectId?: string }>,
     ): Promise<ThreadDefaultsConfiguration | undefined>
@@ -210,7 +214,11 @@ export function createSessionCollaboration(
         }>
       | undefined
   },
-): ThreadCollaboration {
+): ThreadCollaboration & {
+  recover(): void
+  close(): Promise<void>
+  mateTasks: Pick<ReturnType<typeof createMateTasks>, "runningCounts" | "page">
+} {
   const { engines, database, router, store } = input
   const native = createThreadCollaboration({
     ...input,
@@ -232,6 +240,13 @@ export function createSessionCollaboration(
   CREATE INDEX IF NOT EXISTS thread_creation_reserved
     ON thread_creation_requests(reserved_id)`)
   const pending = new Map<string, Promise<JsonValue>>()
+  const tasks = createMateTasks({
+    ...input,
+    collaboration: native,
+    notify: input.notifyTask,
+    changed: input.onMateChange,
+    onError: input.onTaskError,
+  })
 
   async function readSourceWorkspace(source: string) {
     if (engines.hasSession(source)) {
@@ -313,6 +328,13 @@ export function createSessionCollaboration(
         return {
           cwd: thread.metadata.workingDirectory,
           projectId: thread.metadata.projectId,
+          owner:
+            thread.metadata.mateId && thread.metadata.mateRevisionId
+              ? {
+                  mateId: thread.metadata.mateId,
+                  mateRevisionId: thread.metadata.mateRevisionId,
+                }
+              : undefined,
           approvalIntent: sourceApprovalIntent(
             source,
             thread.metadata.workingDirectory,
@@ -327,18 +349,29 @@ export function createSessionCollaboration(
   }
 
   return {
-    bind(source, turnId, waitPolicy) {
-      const local = native.bind(source, turnId, waitPolicy)
+    recover: tasks.recover,
+    mateTasks: tasks,
+    close: tasks.close,
+    bind(source, turnId, mode) {
+      const local = native.bind(source, turnId, mode)
+      const foreground = mode === "super_agent" && turnId !== undefined
+      // Keep only contiguous read offsets for the current foreground turn.
+      // A terminal receipt alone is insufficient evidence for acceptance.
+      const reads = new Map<string, number | "complete">()
+      const readKey = (thread: string, turn: string, item: string) =>
+        JSON.stringify([thread, turn, item])
       const scope = () => input.collaborationScope?.(source, turnId)
       const forbidden = () =>
         new ThreadCollaborationError(
           "invalid_source",
           "This operation is outside the conversation's delegation settings.",
         )
-      function requireRecipient(id: string) {
+      function canAccess(id: string) {
         const access = scope()
-        if (access && (!access.targets.length || !access.owns(id)))
-          throw forbidden()
+        return !access || (access.targets.length > 0 && access.owns(id))
+      }
+      function requireRecipient(id: string) {
+        if (!canAccess(id)) throw forbidden()
       }
       async function create(
         request: CreateThreadRequest,
@@ -358,7 +391,7 @@ export function createSessionCollaboration(
               request.reasoningEffort !== target.reasoningEffort))
         )
           throw forbidden()
-        const { cwd, projectId, approvalIntent } = await sourceWorkspace(
+        const { cwd, projectId, approvalIntent, owner } = await sourceWorkspace(
           source,
           turnId,
         )
@@ -410,7 +443,11 @@ export function createSessionCollaboration(
             if (!(await store.readThread(threadId))) {
               const result = await input
                 .getHandlers()
-                .createSession({ ...params, workingDirectory: cwd }, threadId)
+                .createSession(
+                  { ...params, workingDirectory: cwd },
+                  threadId,
+                  owner,
+                )
               if (!result.ok)
                 throw new ThreadCollaborationError(
                   "creation_failed",
@@ -449,19 +486,48 @@ export function createSessionCollaboration(
             throw forbidden()
           access.remember(threadId)
         }
-        const send = { threadId, message, requestId }
-        const receipt = await local.send({
-          ...send,
-          ...(modelSelection && { modelSelection }),
-        })
-        return {
-          ...receipt,
-          engine,
-          model,
-          ...(reasoningEffort && { reasoningEffort }),
+        const task = foreground
+          ? tasks.reserve(
+              source,
+              turnId,
+              threadId,
+              requestId,
+              title ?? requestId,
+            )
+          : undefined
+        try {
+          const receipt = await local.send({
+            threadId,
+            message,
+            requestId,
+            ...(task && { guard: {} }),
+            ...(modelSelection && { modelSelection }),
+          })
+          return {
+            ...receipt,
+            ...(task && { taskId: `T${task.id}` }),
+            engine,
+            model,
+            ...(reasoningEffort && { reasoningEffort }),
+          }
+        } finally {
+          // A lost acknowledgement can still have a durable receipt.
+          if (task) tasks.track(task)
         }
       }
       return {
+        ...(foreground && {
+          task: (command) =>
+            engineOperation(() =>
+              tasks.control(
+                source,
+                command,
+                canAccess,
+                (thread, turn, item) =>
+                  reads.get(readKey(thread, turn, item)) === "complete",
+              ),
+            ),
+        }),
         models: (id) =>
           engineOperation(async () => {
             const access = scope()
@@ -549,14 +615,30 @@ export function createSessionCollaboration(
         },
         async read(request) {
           requireRecipient(request.threadId)
-          return engines.hasSession(request.threadId)
+          const page = engines.hasSession(request.threadId)
             ? readExternalThread(engines.read(request.threadId), request)
-            : local.read(request)
+            : await local.read(request)
+          if (foreground && "items" in page && page.items) {
+            for (const item of page.items) {
+              if (item.role !== "assistant") continue
+              const key = readKey(request.threadId, item.turnId, item.itemId)
+              if ((reads.get(key) ?? 0) === item.offset)
+                reads.set(
+                  key,
+                  item.complete ? "complete" : item.offset + item.text.length,
+                )
+            }
+          }
+          return page
         },
         send: (request) =>
-          engineOperation(() => {
+          engineOperation(async () => {
             requireRecipient(request.threadId)
-            return local.send(request)
+            const guard = foreground
+              ? await tasks.guard(source, request.threadId)
+              : undefined
+            requireRecipient(request.threadId)
+            return local.send({ ...request, ...(guard && { guard }) })
           }),
         async wait(requests, timeout, signal) {
           for (const request of requests) requireRecipient(request.threadId)

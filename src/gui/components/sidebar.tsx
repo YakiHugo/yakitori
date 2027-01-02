@@ -35,6 +35,7 @@ import {
   sidebarLists,
 } from "../store/sidebar-store.ts"
 import { EngineIcon } from "./engine-icon.tsx"
+import { MateEntry } from "./mate-workspace.tsx"
 import { SidebarActivityView } from "./sidebar-activity-view.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
 import { SidebarDragKind } from "./sidebar-drag.tsx"
@@ -207,6 +208,7 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
           <Clock3 size={16} />
           <span>{t("Automations")}</span>
         </button>
+        <MateEntry />
         {automations && (
           <Suspense fallback={null}>
             <Automations onClose={() => setAutomations(false)} />

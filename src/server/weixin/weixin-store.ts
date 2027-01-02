@@ -803,6 +803,12 @@ export class WeixinStore {
       )
   }
 
+  hasOutboxClient(clientId: string) {
+    return !!this.db
+      .prepare("SELECT 1 FROM weixin_outbox WHERE client_id=?")
+      .get(clientId)
+  }
+
   enqueueOutbox(
     entries: readonly NewWeixinOutboxEntry[],
   ): WeixinOutboxRecord[] {

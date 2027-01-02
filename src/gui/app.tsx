@@ -11,6 +11,11 @@ import {
 import { HistoryMatchDialog } from "./components/history-match-dialog.tsx"
 import { NewSessionWelcome } from "./components/new-session-welcome.tsx"
 import {
+  MateBar,
+  MateWorkspace,
+  MateWelcome,
+} from "./components/mate-workspace.tsx"
+import {
   CornerNoticeStack,
   type NoticeItem,
 } from "./components/notice-primitives.tsx"
@@ -222,45 +227,57 @@ export function App() {
     <TooltipProvider>
       <PreferencesEffects />
       <HistoryMatchDialog />
-      <WorkspaceFrame
-        usageTarget={usageTarget}
-        heading={
-          settingsOpen ? null : externalSession !== undefined ? (
-            <EngineSessionHeading />
-          ) : showSessionHeader ? (
-            <SessionHeader />
-          ) : (
-            <span>
-              {hydrating ? t("Loading conversation…") : t("New session")}
-            </span>
-          )
-        }
-      >
-        <main
-          {...interrupt}
-          className="relative flex min-w-0 flex-1 flex-col bg-background"
-        >
-          <CornerNoticeStack items={cornerNotices} />
-          <Suspense
-            fallback={<span role="status">{t("Loading settings…")}</span>}
-          >
-            {showSettings ? (
-              <SettingsPage />
-            ) : externalSession !== undefined ? (
-              <EngineConversation key={externalThreadId} active={mainActive} />
+      <MateWorkspace>
+        <WorkspaceFrame
+          usageTarget={usageTarget}
+          heading={
+            settingsOpen ? null : externalSession !== undefined ? (
+              <EngineSessionHeading />
+            ) : showSessionHeader ? (
+              <SessionHeader />
             ) : (
-              <Transcript
-                active={mainActive}
-                loading={hydrating}
-                emptyState={emptySession ? <NewSessionWelcome /> : undefined}
-              >
-                {hydrating ? null : <GoalBar />}
-                <SessionComposer route={route} />
-              </Transcript>
-            )}
-          </Suspense>
-        </main>
-      </WorkspaceFrame>
+              <span>
+                {hydrating ? t("Loading conversation…") : t("New session")}
+              </span>
+            )
+          }
+        >
+          <main
+            {...interrupt}
+            className="relative flex min-w-0 flex-1 flex-col bg-background"
+          >
+            <CornerNoticeStack items={cornerNotices} />
+            <Suspense
+              fallback={<span role="status">{t("Loading settings…")}</span>}
+            >
+              {showSettings ? (
+                <SettingsPage />
+              ) : externalSession !== undefined ? (
+                <EngineConversation
+                  key={externalThreadId}
+                  active={mainActive}
+                />
+              ) : (
+                <>
+                  <MateBar />
+                  <Transcript
+                    active={mainActive}
+                    loading={hydrating}
+                    emptyState={
+                      emptySession ? (
+                        <MateWelcome fallback={<NewSessionWelcome />} />
+                      ) : undefined
+                    }
+                  >
+                    {hydrating ? null : <GoalBar />}
+                    <SessionComposer route={route} />
+                  </Transcript>
+                </>
+              )}
+            </Suspense>
+          </main>
+        </WorkspaceFrame>
+      </MateWorkspace>
     </TooltipProvider>
   )
 }
