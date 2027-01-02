@@ -203,7 +203,10 @@ export type ServerHandlers = {
   admitQuestionAnswer(
     input: ApiAdmitInputRequest & { readonly questionOrigin: QuestionOrigin },
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
-  queueInput(input: unknown): Promise<ApplicationResult<ApiAdmitInputResponse>>
+  queueInput(
+    input: unknown,
+    mode?: "start_or_queue",
+  ): Promise<ApplicationResult<ApiAdmitInputResponse>>
   listQueuedInputs(
     input: unknown,
   ): Promise<ApplicationResult<{ items: readonly QueuedInput[] }>>

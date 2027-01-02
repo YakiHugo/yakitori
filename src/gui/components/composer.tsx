@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Target,
 } from "lucide-react"
+import { useEffect, useState } from "react"
 import { COMPACT_DIRECTIVE, GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import { canResumeTurn } from "../../protocol/turn-recovery.ts"
 import { inputContentText } from "../../protocol/user-input.ts"
@@ -24,6 +25,7 @@ import {
   trimInputDraft,
 } from "../input-draft.ts"
 import { isTerminalGoal, reviewerForGoal } from "../lib/goal-reviewer.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   useExecutionView,
   useSessionStore,
@@ -148,6 +150,29 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   )
   const fileSearchCwd = workingDirectory ?? projectRoot
   const activeTurnId = view.activeTurnId
+  // Mode is fixed while busy. Keep this hint scoped to the observed turn;
+  // the server still decides where to admit a send that races completion.
+  const [queueOnly, setQueueOnly] = useState<
+    { apiBase: string; sessionId: string; turnId: string } | undefined
+  >()
+  useEffect(() => {
+    if (!sessionId || !activeTurnId) return
+    let stale = false
+    void getAppRpcClient(apiBase)
+      .request("session/mateMode", { sessionId })
+      .then(
+        (work) => {
+          if (!stale && work.mode === "super_agent")
+            setQueueOnly({ apiBase, sessionId, turnId: activeTurnId })
+        },
+        () => {
+          // A failed hint lookup must not change the input route.
+        },
+      )
+    return () => {
+      stale = true
+    }
+  }, [apiBase, sessionId, activeTurnId])
   const unconfirmedDelivery = useSessionStore(
     (state) => state.message === UNCONFIRMED_INPUT_NOTICE,
   )
@@ -167,6 +192,11 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   return (
     <NativeComposer
       view={view}
+      canSteer={
+        queueOnly?.apiBase !== apiBase ||
+        queueOnly.sessionId !== sessionId ||
+        queueOnly.turnId !== activeTurnId
+      }
       model={effectiveModel}
       preview={preview}
       attachmentTarget={() => currentComposer()?.selection}

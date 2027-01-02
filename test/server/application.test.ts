@@ -2348,6 +2348,7 @@ describe("application composition", () => {
         { assertRequest: () => finish.promise },
         {},
         {},
+        {},
       ])
       const app = await createYakitoriApplication({
         ...options,
@@ -2382,7 +2383,14 @@ describe("application composition", () => {
           await app.handlers.mateMode({ sessionId, mode: "normal" }),
           ApiErrorCode.Conflict,
         )
+        const next = await ask("separate")
+        expectOk(next)
+        expect(next.value).toMatchObject({ turnId: "separate", queued: true })
+        expect(app.threadManager.getThread(sessionId)?.activeTurnId).toBe(
+          "foreground",
+        )
         finish.resolve()
+        await vi.waitFor(() => expect(faux.requests).toHaveLength(2))
         await waitForThreadIdle(app, sessionId)
         await createThreadCollaboration({
           navigation: app.sidebar,
@@ -2400,7 +2408,7 @@ describe("application composition", () => {
           systems.map((system) =>
             system.some(({ id }) => id === "mate-super-agent"),
           ),
-        ).toEqual([true, false, false])
+        ).toEqual([true, true, false, false])
         for (const system of systems) {
           expect(system.find(({ id }) => id === "mate-profile")).toMatchObject({
             revision: owner.mateRevisionId,

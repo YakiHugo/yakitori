@@ -584,6 +584,11 @@ export function createThreadServerHandlers(
             },
           )
         }
+        if (
+          admission !== "start_if_idle" &&
+          (await options.mateMode?.(request.sessionId))?.mode === "super_agent"
+        )
+          return await handlers.queueInput(input, "start_or_queue")
         return await admitTurnInput(request, (thread, content) => {
           const submission = {
             submissionId: request.requestId,

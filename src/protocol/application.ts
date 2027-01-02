@@ -367,6 +367,7 @@ export type ApiAdmitInputResponse = {
   // its rollout record. Queue admission acknowledges the separate queue write.
   readonly turnId: string
   readonly inputId: string
+  readonly queued?: true
 }
 
 export type ApiSteerInputRequest = {

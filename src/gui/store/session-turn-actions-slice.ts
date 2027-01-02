@@ -62,6 +62,7 @@ export function createSessionTurnActions(
     authoritativeTurnRevisions,
     authoritativeTurns,
     applyQueue,
+    confirmQueuedInput,
     currentSelection,
     dismissSessionQuestions,
     get,
@@ -342,10 +343,11 @@ export function createSessionTurnActions(
             recordPromotedContent(pendingAdmission.content, response.content)
             releaseUnsentSession(selection.sessionId)
             if (request.confirmed) return
+            const autoQueued = "queued" in response && response.queued === true
             if ("inputId" in response) {
-              // A direct start still waits for input.admitted. The explicit
-              // queue response acknowledges its durable queue write.
-              if (queueAdmission)
+              // Auto can also resolve to a durable queue write.
+              if (autoQueued) confirmQueuedInput(selection, response.requestId)
+              if (queueAdmission || autoQueued)
                 inputRecoveryMemory.acknowledgeAdmission(pendingAdmission)
               if (rejectedAdmissions.delete(pendingAdmission.requestId)) return
             } else {
@@ -411,7 +413,7 @@ export function createSessionTurnActions(
                 restoreUncommittedSteers(selection.sessionId, response.turnId)
             }
             if (!isCurrentSelection(selection)) return
-            if (queueAdmission)
+            if (queueAdmission || autoQueued)
               void refreshAfterQueueWrite(selection, notification)
             void sidebarStore.getState().refreshSidebar()
           } finally {

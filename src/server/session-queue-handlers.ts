@@ -48,7 +48,7 @@ export function createQueueHandlers(
     discardUnacceptedRequestAttachments,
   } = coordinator
   return {
-    async queueInput(input) {
+    async queueInput(input, mode) {
       try {
         const request = requireAdmitInputRequest(
           input,
@@ -57,13 +57,50 @@ export function createQueueHandlers(
         )
         if (request.role !== undefined && request.role !== InputRole.User)
           throw invalidInput("Only user input can be queued.")
+        if (mode === "start_or_queue") await options.prepareModelRouting?.()
         if ((await options.sidebar.presentation(request.sessionId)).archived)
           throw conflict("Restore this conversation before sending a message.")
         requireAvailableProvider(
           request.modelSelection?.provider,
           options.availableProviders,
         )
+        const toTurn = (content: TurnInput["content"]): TurnInput => ({
+          submissionId: request.requestId,
+          content,
+          ...(request.modelSelection && {
+            modelSelection: request.modelSelection,
+          }),
+          ...(request.metadata && { metadata: request.metadata }),
+          ...(request.parentInputId && {
+            parentInputId: request.parentInputId,
+          }),
+        })
         const item = await queuedItems.withLock(request.sessionId, async () => {
+          // Decide and enqueue under one lock. A third send cannot overtake
+          // the second if the active turn finishes during attachment I/O.
+          if (
+            mode === "start_or_queue" &&
+            !queuedItems.list(request.sessionId).length
+          ) {
+            const { submitted, content } = await coordinator.submitTurnInput(
+              request,
+              (thread, promoted) => thread.startIfIdle(toTurn(promoted)),
+            )
+            if (submitted.type !== "not_submitted") {
+              if (submitted.type === "steered" || !submitted.inputItemId)
+                throw internalError("Expected a durable start or replay.")
+              return {
+                requestId: request.requestId,
+                turnId: submitted.turnId,
+                inputId: submitted.inputItemId,
+                content,
+              }
+            }
+            if (submitted.reason !== "not_idle")
+              throw conflict(`Input was not submitted: ${submitted.reason}.`, {
+                reason: submitted.reason,
+              })
+          }
           const stored = await requireStoredThread(
             options.store,
             request.sessionId,
@@ -113,19 +150,7 @@ export function createQueueHandlers(
             request.requestId,
             request.content,
           )
-          const turnInput: TurnInput = {
-            submissionId: request.requestId,
-            content: promoted.content,
-            ...(request.modelSelection === undefined
-              ? {}
-              : { modelSelection: request.modelSelection }),
-            ...(request.metadata === undefined
-              ? {}
-              : { metadata: request.metadata }),
-            ...(request.parentInputId === undefined
-              ? {}
-              : { parentInputId: request.parentInputId }),
-          }
+          const turnInput = toTurn(promoted.content)
           try {
             const queued = queuedItems.enqueue(request.sessionId, turnInput)
             await discardAdmittedDraftAttachments(
@@ -139,12 +164,14 @@ export function createQueueHandlers(
             throw error
           }
         })
+        if ("inputId" in item) return ok(item)
         queuedItems.wake(request.sessionId)
         return ok({
           requestId: request.requestId,
           turnId: request.requestId,
           inputId: item.id,
           content: item.input.content,
+          ...(mode === "start_or_queue" && { queued: true as const }),
         })
       } catch (error) {
         return fail(
